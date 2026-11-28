@@ -141,7 +141,7 @@ async function main(){
       }
 
       if (status === "SUCCESS") {
-        const parsedData = data ? JSON.parse(data) : null;
+        const parsedData = data || null;
         pendingPromise?.resolve(parsedData);
       } else if (status === "REJECTED") {
         pendingPromise?.resolve({

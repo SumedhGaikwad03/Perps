@@ -154,6 +154,7 @@ export function MirrorOpenOrder(order : any) : void {
     filledQty: (order as any).filledQty || "0",
     status: (order as any).status || ((order as any).filledQty && parseFloat((order as any).filledQty) > 0 ? "PARTIALLY_FILLED" : "OPEN"),
   };
+
   // we are naming this field as with the data as order.orderId as a single user can have many orders 
   publisher.hSet(`user:${order.userId}:open_orders`, order.orderId , JSON.stringify(payloadToStore))
   .catch((err)=> console.log("THERE HAS BEEN AN ERROR BROOO.."));
@@ -165,6 +166,7 @@ export function DeleteMirrordOpenOrder(userId : string , orderId : string ){
 
     return ;
   }
+  // we delete that pirtuclar order in the engine 
   publisher.hDel(`user:${userId}:open_orders`, orderId ) 
   .catch((err)=> console.log("THERE HAS BEEN ERROR AS", err));
 }

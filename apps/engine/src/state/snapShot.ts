@@ -1,0 +1,174 @@
+// this is an snapshot file in redis 
+
+import {
+  getAllBalances,
+  setBalance,
+  getAllPositions,
+  setPosition,
+  getAllOrderBooks,
+  setOrderBook,
+  mirrorOrderBookDepth,
+  MirrorOpenOrder,
+} from "../state";
+import type { OrderBook, PriceLevel, Position, UserBalance } from "../types";
+
+export const SNAPSHOT_KEY = "engine:snapshot:latest" ;
+
+export interface EngineSnapShot{
+    // this is used for the code that we have , wahat if the code changes 
+    // then this snapshot shape also becomes irrevant to us 
+    version : number;
+    timestamp : number ;
+    lastProcessedStreamId : string ;
+    // the balances and postions of that is defined int he project 
+    balances : [string , UserBalance][];
+    positions : [string , Position][];
+    orderbooks: {
+    marketId: string;
+    symbol: string;
+    baseToken: string;
+    tickSize: string;
+    stepSize: string;
+    lastTradedPrice: number;
+    bids: [string, PriceLevel][];
+    asks: [string, PriceLevel][];
+  }[];
+}
+
+export async function takeEngineSnapShot( redisClient : any , lastStreamId : string) : Promise<void> {
+
+    // the performance now has millsion presion here 
+    const startTime = performance.now();
+
+    const balances = Array.from(getAllBalances());
+    const positions = Array.from(getAllPositions());
+    const orderbooks = Array.from(getAllOrderBooks()).map(([marketId , book]) => ({
+
+        marketId : book.marketId ,
+        symbol:book.symbol,
+       tickSize: book.tickSize,
+       stepSize: book.stepSize,
+       baseToken : book.baseToken,
+       lastTradedPrice: book.lastTradedPrice,
+       bids: Array.from(book.bids.entries()),
+       asks: Array.from(book.asks.entries()),
+  }));
+
+   const snapshot : EngineSnapShot = {
+
+    version :1 ,
+    timestamp : Date.now(),
+    lastProcessedStreamId : lastStreamId,
+    balances,
+    positions,
+    orderbooks,
+   };
+
+
+   // i am saving this to redis here as a standard key value pair 
+   await redisClient.set(SNAPSHOT_KEY,JSON.stringify(snapshot));
+
+   // as now the snaphot is being aquired then we can safely trim old messages
+   try {
+      if(lastStreamId && lastStreamId !== "0-0"){
+
+        await redisClient.xTrim("engine","MINID",lastStreamId);
+
+      }
+   }catch(err){
+
+    // non blocking code 
+   }
+
+   const elapsed = (performance.now() - startTime).toFixed(2);
+   console.log(`[Snapshot] Saved in-memory state in ${elapsed}ms (Bookmaek ID :${lastStreamId})`);
+}
+
+// this line here restores in memory state from the redis snapshot now 
+
+export async function loadEngineSnapshot(redisClient : any) : Promise<string | null> {
+   // tries to fetch the last snapshot form the key 
+    const raw = await redisClient.get(SNAPSHOT_KEY);
+    if(!raw) return null  ;
+
+    console.log("[Engine Bootstrap] found the latest snapshot now Restoring the state...");
+    const startTime = performance.now();
+    const snapshot : EngineSnapShot = JSON.parse(raw);
+
+    // first we restore the balances of the users 
+    for(const [userId , bal] of snapshot.balances){
+        setBalance(userId,bal);
+    }
+
+    // then set positions 
+    for(const [posKey , pos] of snapshot.positions){
+        setPosition(posKey,pos);
+
+    }
+
+    // then time to restore the orderbook in the engine 
+    for(const ob of snapshot.orderbooks){
+     // we set the two maps for the orderbook now 
+     const bidsMap = new Map<string , PriceLevel>(ob.bids);
+     const asksMap = new Map<string, PriceLevel>(ob.asks);
+
+     const book : OrderBook = {
+
+        marketId : ob.marketId,
+        symbol : ob.symbol,
+        baseToken : ob.baseToken,
+        tickSize : ob.tickSize,
+        stepSize : ob.stepSize,
+        lastTradedPrice : ob.lastTradedPrice,
+        bids : bidsMap,
+        asks : asksMap,
+
+     };
+
+     setOrderBook(ob.marketId,book);
+
+     // we have to remiiror for the sake of front end update 
+     // the dashboard there 
+    for (const [price, level] of bidsMap) {
+      for (const order of level.orders) {
+        MirrorOpenOrder({
+          orderId: order.originalOrderId,
+          userId: order.userId,
+          marketId: ob.marketId,
+          orderSide: "BID",
+          orderType: "LIMIT",
+          price,
+          qty: order.qty,
+          filledQty: order.filledQty,
+          status: "OPEN",
+          lockedMargin: order.lockedMargin,
+        } as any);
+      }
+    }
+    for (const [price, level] of asksMap) {
+      for (const order of level.orders) {
+        MirrorOpenOrder({
+          orderId: order.originalOrderId,
+          userId: order.userId,
+          marketId: ob.marketId,
+          orderSide: "ASK",
+          orderType: "LIMIT",
+          price,
+          qty: order.qty,
+          filledQty: order.filledQty,
+          status: "OPEN",
+          lockedMargin: order.lockedMargin,
+        } as any);
+      }
+    }
+    // Refresh depth hash in Redis
+    mirrorOrderBookDepth(ob.marketId);
+  } 
+
+   const elapsed = (performance.now() - startTime).toFixed(2);
+   
+   console.log(`[Engine Bootstrap] Snapshot restored in ${elapsed}ms.`);
+    // here we return the last procedd id back to the stream 
+   return snapshot.lastProcessedStreamId;
+    
+}
