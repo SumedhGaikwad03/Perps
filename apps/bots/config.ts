@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken";
 
+// these are basically values that we will use in our project 
 // these are all the connecton url that are needed 
 export const API_BASE_URL = process.env.BACKEND_URL || "http://localhost:3000/api/v1";
 export const WS_URL = process.env.WS_URL || "ws://localhost:3001";

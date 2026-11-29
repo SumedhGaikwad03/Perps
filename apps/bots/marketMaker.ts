@@ -1,7 +1,6 @@
 // this is the file that has an 5 level ladder that automatically 
 // refils collateral and all in the inventory 
 
-import { OrderSide } from "db/generated/prisma/client";
 import { ExchangeClient } from "./client";
 import { MM_CONFIG } from "./config";
 
@@ -13,6 +12,7 @@ export class MarketMakerBot {
 
 
     constructor(
+        // the client here is an axios instance 
     private client : ExchangeClient,
     public marketId: string,
     public symbol : string,
@@ -79,10 +79,12 @@ private async refreshQuotes(centerPrice : number){
 
         }
         this.activeOrders = []; 
-
+ 
+        // at this point all the orders are concelled 
         const newActiveOrders : Array<{ id : string ; side : "BID" | "ASK"}> = [];
 
         // this loop will run 5 times as this is the depth we have defined the levels for 
+        // as we will place 5 bids and 5 asks through out the time for this loop 
         for( let i =1 ; i<= MM_CONFIG.levels ; i++){
 
            // the offset is the distance form the fair price 

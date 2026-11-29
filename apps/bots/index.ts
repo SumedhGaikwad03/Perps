@@ -12,6 +12,7 @@ async function main() {
   console.log("Starting Trading Bots ");
   console.log("==========================================");
 
+  // create these two instances as for axios 
  const mmClient = new ExchangeClient(MM_TOKEN,MM_USER_ID);
  const takerClient = new ExchangeClient(TAKER_TOKEN,TAKER_USER_ID);
 
@@ -21,6 +22,7 @@ async function main() {
  let markets : any[] = [] ;
 
  try{
+    // fetch the markets 
     const res = await axios.get(`${API_BASE_URL}/markets`);
     markets = res.data?.data || [] ;
 

@@ -6,8 +6,6 @@ import { API_BASE_URL } from "./config";
 
 export class ExchangeClient {
 
-    
-
     constructor(public token : string , public userId : string){
 
         this.api = axios.create({

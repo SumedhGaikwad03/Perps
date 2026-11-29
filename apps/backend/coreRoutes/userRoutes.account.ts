@@ -85,14 +85,28 @@ userRouter.get("/live", authmiddleware, async (req, res) => {
 // these are all the orders that are useful to the user as to use as in endpoint
 // this endpoint does not need to be in the engine as this can be done by in normal time mostly
 
-userRouter.get("/Account", authmiddleware, (req, res) => {
+userRouter.get("/Account", authmiddleware, async (req, res) => {
   try {
     const userId = req.userId!;
 
-    // we have the user id to work with now lets start to work on the things
-    // this endpoint will essentially give the user the entire snapshot of his current history as
-    // this will have 2 endpoints in the
-  } catch {}
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        username: true,
+        createdAt: true,
+        wallet: true,
+      },
+    });
+
+    if (!user) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    return res.status(200).json({ status: "SUCCESS", data: user });
+  } catch (error) {
+    return res.status(500).json({ message: "Internal server error", error: String(error) });
+  }
 });
 
 userRouter.get("/wallet", authmiddleware, async (req, res) => {
