@@ -4,6 +4,7 @@ import { startBinanceWebSocket } from "./src/market-data";
 import { startFundingRatePoller, startLiquidationPoller } from "./src/risk";
 import { startEngineConsumer, publisher } from "./src/streams";
 import { bootstrapEngine } from "./src/bootstrap/hydrate";
+import { loadEngineSnapshot } from "./src/state";
 
 export { SUPPORTED_BASE_TOKEN, type BaseToken } from "./src/types";
 
@@ -20,6 +21,17 @@ try {
   if (!error?.message?.includes("BUSYGROUP")) {
     throw error;
   }
+}
+
+
+// this is the time to implemt hybrid snapshot one with the database 
+// on with the snapshot mechnasim 
+
+const lastSnapshotStreamId = await loadEngineSnapshot(clientRead);
+
+if(!lastSnapshotStreamId){
+
+  console.log("[Engine snapshot was not found bro ]")
 }
 
 // at this point hopefully redis is connected now 

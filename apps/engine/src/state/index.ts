@@ -4,3 +4,5 @@ export * from "./balances";
 export * from "./positions";
 export * from "./orderbooks";
 export * from "./prices";
+export * from "./snapShot"; 
+
