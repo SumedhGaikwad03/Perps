@@ -1,0 +1,37 @@
+import jwt from "jsonwebtoken";
+
+// these are all the connecton url that are needed 
+export const API_BASE_URL = process.env.BACKEND_URL || "http://localhost:3000/api/v1";
+export const WS_URL = process.env.WS_URL || "ws://localhost:3001";
+export const JWT_SECRET = process.env.JWT_SECRET = process.env.JWT_SECRET || "Sumedh123";
+
+// time to define bots that will actually do the trading for the system 
+
+export const MM_USER_ID = "bot_market_maker";
+export const TAKER_USER_ID = "bot_retail_taker";
+
+// time to give then jwt token that are pre minted and that are vaild for a long
+// time
+export const MM_TOKEN = jwt.sign({ userId : MM_USER_ID} , JWT_SECRET , {expiresIn : "3650d"});
+export const TAKER_TOKEN = jwt.sign({userId : TAKER_USER_ID}, JWT_SECRET, {expiresIn : "3650d"});
+
+// this is the market maker grid setting as how would the maker behave 
+// all the variable names are self explanatory 
+export const MM_CONFIG = {
+    levels : 5 ,
+    baseSpreadPercent : 0.001,
+    levelSpacing : 0.0005,
+    requoteDriftThreshold: 0.0004,
+    minAvailableBalances : 500_000,
+    refillAmount : 5_000_000,
+    maxInventoryQty : 10,
+};
+
+// this is the taker bot config that works upon here
+export const TAKER_CONFIG = {
+    intervalMs : 5000,
+    minQty : 0.01,
+    maxQty : 0.05,
+};
+
+
