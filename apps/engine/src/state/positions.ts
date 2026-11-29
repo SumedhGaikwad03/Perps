@@ -88,8 +88,8 @@ export function getPositionsCount(): number {
   return Positions.size; 
 }
 
-// TEMPORARY COMPATIBILITY METHOD: Exposes mutable references through Map entries
-// to preserve Phase 1 compatibility. Will be replaced by immutable snapshots in future phases.
+// this process yeild each user one by one and the .entries() endpoint serves balances of each user one by one 
+// to the main 
 export function getAllPositions(): IterableIterator<[string, Position]> {
   return Positions.entries(); 
 }

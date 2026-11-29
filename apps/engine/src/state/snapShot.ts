@@ -54,18 +54,19 @@ export async function takeEngineSnapShot( redisClient : any , lastStreamId : str
        asks: Array.from(book.asks.entries()),
   }));
 
+  // this is where we actually save the snap shot 
    const snapshot : EngineSnapShot = {
-
     version :1 ,
     timestamp : Date.now(),
     lastProcessedStreamId : lastStreamId,
     balances,
     positions,
     orderbooks,
-   };
+   }; 
 
 
    // i am saving this to redis here as a standard key value pair 
+   // this is like storing an variable in the redis key that we can simpley pull up when needed 
    await redisClient.set(SNAPSHOT_KEY,JSON.stringify(snapshot));
 
    // as now the snaphot is being aquired then we can safely trim old messages
