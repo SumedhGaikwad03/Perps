@@ -20,7 +20,7 @@ export class MarketMakerBot {
     private baseQty : number = 0.05
     ){}
 
-
+//this is the main orchratoer that handles the execution for the teo functions define below 
 async onMarkPriceUpdate(markPrice : number){
 
         if(this.isProcessing || markPrice <=0) return ; 
@@ -39,12 +39,13 @@ async onMarkPriceUpdate(markPrice : number){
             await this.refreshQuotes(markPrice);
             this.lastQuotePrice = markPrice;   
         }catch(err : any){
-         console.log(`[MM ${this.symbol}] Error updating quotes:` , err?.responses.data|| err.messages); 
+         console.log(`[MM ${this.symbol}] Error updating quotes:` , err?.response?.data || err?.message || err); 
         }finally{
             this.isProcessing = false;
         }
 }
  
+//check if the current bot has enough money to support the order 
 private async selfHeal(){
     const live = await this.client.getLiveState();
     if(!live) return ; 
@@ -55,7 +56,7 @@ private async selfHeal(){
         console.log(`[MM Health] Collateral low ($${avail.toFixed(2)}).Auto-refilling $${MM_CONFIG.refillAmount}...`);
         await this.client.onRamp(MM_CONFIG.refillAmount).catch(()=> {});
 
-        const positions = live.positions || live.positions || [] ;
+        const positions = live.postions || live.positions || [] ;
 
         const myPos = positions.find((p :any) => p.marketId === this.marketId);
         if(myPos){
@@ -69,6 +70,7 @@ private async selfHeal(){
     }
 }
 
+//job of this function is to cancel previos quotes 
 private async refreshQuotes(centerPrice : number){
 
         for(const order of this.activeOrders){
