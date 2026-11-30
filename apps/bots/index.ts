@@ -51,12 +51,12 @@ async function main() {
 
     // creates an brand new market maker bot exculsivly for this market 
 
-   const mm = new MarketMakerBot(mmClient, m.id , m.symbol,m.baseToken);
+   const mm = new MarketMakerBot(mmClient, m.id , m.symbol, m.baseToken, m.tickSize || "1", m.stepSize || "0.001");
    // register this bot into the map that we just created 
    mmBots.set(m.baseToken.toUpperCase(),mm);
 
-   // this taker bot genreates random crossing flow 
-   const taker = new TakerBot(takerClient, m.id,m.symbol);
+   // this taker bot genreates rapid, randomized crossing flow 
+   const taker = new TakerBot(takerClient, m.id, m.symbol, m.stepSize || "0.001");
    takerBots.push(taker);
 
    console.log(`[Bot Manager] Registered MM and Taker for ${m.symbol}`);

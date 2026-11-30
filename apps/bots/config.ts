@@ -19,20 +19,23 @@ export const TAKER_TOKEN = jwt.sign({userId : TAKER_USER_ID}, JWT_SECRET, {expir
 // this is the market maker grid setting as how would the maker behave 
 // all the variable names are self explanatory 
 export const MM_CONFIG = {
-    levels : 5 ,
-    baseSpreadPercent : 0.001,
-    levelSpacing : 0.0005,
-    requoteDriftThreshold: 0.0004,
+    levels : 7,
+    baseSpreadPercent : 0.0008,
+    levelSpacing : 0.0004,
+    requoteDriftThreshold: 0.0002,
+    requoteIntervalMs: 1500,
     minAvailableBalances : 500_000,
     refillAmount : 5_000_000,
-    maxInventoryQty : 10,
+    maxInventoryQty : 25,
 };
 
 // this is the taker bot config that works upon here
 export const TAKER_CONFIG = {
-    intervalMs : 5000,
-    minQty : 0.01,
-    maxQty : 0.05,
+    minIntervalMs : 900,
+    maxIntervalMs : 1800,
+    minQty : 0.006,
+    maxQty : 0.024,
+    burstProbability : 0.15,
 };
 
 
