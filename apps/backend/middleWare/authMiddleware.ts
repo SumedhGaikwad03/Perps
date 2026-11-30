@@ -5,7 +5,9 @@ import jwt, { type JwtPayload } from "jsonwebtoken" ;
 
 export function authmiddleware ( req : Request , res: Response , next :NextFunction){
 
-    const token =  req.headers.token as string ;
+    // accept both custom token header or standard bearer authorization bro
+    const authHeader = req.headers.authorization;
+    const token = (req.headers.token as string) || (authHeader ? authHeader.replace(/^Bearer\s+/i, "") : "");
 
     //const {userId} = req.body.userId; 
 
