@@ -3,10 +3,12 @@ import { useMarketStore } from "../../stores/useMarketStore";
 import { formatQty, formatPrice } from "../../utils/format";
 
 export const TradeTape: React.FC = () => {
-  const { trades, activeMarket } = useMarketStore();
+  // we only extract trades and activeMarket so tape does not re-render when book changes bro 
+  const trades = useMarketStore((s) => s.trades);
+  const activeMarket = useMarketStore((s) => s.activeMarket);
 
   return (
-    <div className="flex h-full flex-col bg-panel text-xs">
+    <div className="flex h-full flex-col bg-panel text-xs select-none">
       {/* Header */}
       <div className="shrink-0 flex h-8 items-center justify-between border-b border-borderDark px-3 font-semibold text-slate-400">
         <span>Recent Trades</span>
@@ -35,10 +37,13 @@ export const TradeTape: React.FC = () => {
               second: "2-digit",
             });
             const isBuy = t.side === "BUY";
+            const rowKey = t.makerOrderId
+              ? `${t.makerOrderId}-${t.takerOrderId || idx}`
+              : `${t.timestamp}-${t.price}-${t.qty}-${idx}`;
 
             return (
               <div
-                key={`${t.timestamp}-${idx}`}
+                key={rowKey}
                 className="grid grid-cols-3 px-3 py-0.5 font-mono text-[11px] hover:bg-surface"
               >
                 <span className={`font-medium ${isBuy ? "text-bid" : "text-ask"}`}>

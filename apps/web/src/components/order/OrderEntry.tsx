@@ -23,7 +23,8 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const { activeMarket, markPrice, orderbook } = useMarketStore();
+  const activeMarket = useMarketStore((s) => s.activeMarket);
+  const markPrice = useMarketStore((s) => s.markPrice);
   const { isAuthenticated, wallet, openAuthModal } = useAuthStore();
   const { positions, fetchLiveUser } = useUserStore();
 
@@ -69,9 +70,10 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
   }, [activeMarket?.id, markPrice, activeMarket?.tickSize, activeMarket?.markPrice, activeMarket?.lastTradedPrice]);
 
   const handleMidClick = () => {
+    const ob = useMarketStore.getState().orderbook;
     let midVal = markPrice || activeMarket?.markPrice || activeMarket?.lastTradedPrice || "89000";
-    const bestBid = orderbook.bids?.[0]?.[0];
-    const bestAsk = orderbook.asks?.[0]?.[0];
+    const bestBid = ob.bids?.[0]?.[0];
+    const bestAsk = ob.asks?.[0]?.[0];
     if (bestBid && bestAsk) {
       try {
         const dMid = new Decimal(bestBid).plus(bestAsk).dividedBy(2);

@@ -42,24 +42,40 @@ export const TradingChart: React.FC = () => {
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const candlesRef = useRef<any[]>([]);
+  const persistTimerRef = useRef<any>(null);
 
   const [activeTimeframe, setActiveTimeframe] = useState("1m");
-  const { activeMarket, markPrice, orderbook, trades } = useMarketStore();
 
-  // Determine current Perpetual Market Price (Last Traded Price on Engine)
-  const latestTradePrice = trades[0]?.price ? parseFloat(trades[0].price) : null;
-  const orderbookPrice = orderbook.lastTradedPrice ? parseFloat(orderbook.lastTradedPrice) : null;
+  // we extract specific values so depth book shifts dont re-render this whole chart 
+  const activeMarket = useMarketStore((s) => s.activeMarket);
+  const markPrice = useMarketStore((s) => s.markPrice);
+  const orderbookLastPrice = useMarketStore((s) => s.orderbook.lastTradedPrice);
+  const rawTradePrice = useMarketStore((s) => s.trades[0]?.price);
+
+  // find the current perp price form trades or orderbook or fallback to markprice 
+  const latestTradePrice = rawTradePrice ? parseFloat(rawTradePrice) : null;
+  const orderbookPrice = orderbookLastPrice ? parseFloat(orderbookLastPrice) : null;
   const marketPerpPrice = activeMarket?.lastTradedPrice ? parseFloat(activeMarket.lastTradedPrice) : null;
   const currentMark = parseFloat(markPrice || "0");
 
-  const currentPerpPrice =
-    latestTradePrice && latestTradePrice > 0
-      ? latestTradePrice
-      : (orderbookPrice && orderbookPrice > 0
-        ? orderbookPrice
-        : (marketPerpPrice && marketPerpPrice > 0
-          ? marketPerpPrice
-          : (currentMark > 0 ? currentMark : 89000)));
+  // check if a given price is actually sane compared to the oracle mark price bro
+  // if some rogue trade or test order at 150 happened on btc, we dont want it blowing up the chart
+  const isSane = (p: number | null): p is number => {
+    if (!p || p <= 0) return false;
+    if (currentMark > 0) {
+      const diffRatio = Math.abs(p - currentMark) / currentMark;
+      return diffRatio <= 0.25; // price must be within 25% of mark price bro
+    }
+    return true;
+  };
+
+  const currentPerpPrice = isSane(latestTradePrice)
+    ? latestTradePrice
+    : isSane(orderbookPrice)
+    ? orderbookPrice
+    : isSane(marketPerpPrice)
+    ? marketPerpPrice
+    : (currentMark > 0 ? currentMark : 89000);
 
   const spread = currentMark > 0 && currentPerpPrice > 0 ? currentPerpPrice - currentMark : null;
 
@@ -68,7 +84,9 @@ export const TradingChart: React.FC = () => {
 
     // Initialize Lightweight Chart
     const chart = createChart(chartContainerRef.current, {
-      autoSize: true,
+      autoSize: false,
+      width: chartContainerRef.current.clientWidth,
+      height: chartContainerRef.current.clientHeight,
       layout: {
         background: { type: ColorType.Solid, color: "#0b0e14" },
         textColor: "#94a3b8",
@@ -104,16 +122,18 @@ export const TradingChart: React.FC = () => {
     const storageKey = `perps_chart_perp_candles_${marketSymbol}`;
     let candleData: any[] = [];
 
-    const validBase = currentPerpPrice > 100 ? currentPerpPrice : (currentMark > 100 ? currentMark : 89000);
-    const minAllowed = validBase * 0.8;
-    const maxAllowed = validBase * 1.2;
+    // anchor price should always prioritize mark price if perp price is weird bro
+    const anchorPrice = currentMark > 0 ? currentMark : (currentPerpPrice > 0 ? currentPerpPrice : 89000);
+    const minAllowed = anchorPrice * 0.8;
+    const maxAllowed = anchorPrice * 1.2;
 
     try {
       const saved = localStorage.getItem(storageKey);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          // Strictly filter out historical price outliers within ±20%
+          // strictly filter out historical price outliers within ±20% of anchor price bro
+          // this purges any stale 150 candles saved from previous test runs
           candleData = parsed.filter(
             (c) =>
               c &&
@@ -126,11 +146,11 @@ export const TradingChart: React.FC = () => {
       }
     } catch {}
 
-    // If no saved history exists or if outliers wiped out history, generate clean baseline bars around current perp price
+    // If no saved history exists or if outliers wiped out history, generate clean baseline bars around anchor price bro
     if (!candleData || !Array.isArray(candleData) || candleData.length < 20) {
       const now = Math.floor(Date.now() / 60000) * 60;
       candleData = [];
-      let current = validBase;
+      let current = anchorPrice;
 
       for (let i = 60; i >= 0; i--) {
         const time = now - i * 60;
@@ -213,7 +233,17 @@ export const TradingChart: React.FC = () => {
 
     // Outlier guard: discard anomalous price spikes beyond ±20%
     if (lastCandle && (price < lastCandle.close * 0.8 || price > lastCandle.close * 1.2)) {
-      return;
+      // check if the old lastCandle was from a corrupted or stale state (like the 150 btc bug bro)
+      const anchor = currentMark > 0 ? currentMark : price;
+      const lastCandleDislocated = Math.abs(lastCandle.close - anchor) / anchor > 0.25;
+      const priceIsHealthy = Math.abs(price - anchor) / anchor <= 0.25;
+
+      if (lastCandleDislocated && priceIsHealthy) {
+        // time to self-heal and reset candles around the real live price bro
+        candlesRef.current = [];
+      } else {
+        return;
+      }
     }
 
     if (lastCandle && lastCandle.time === nowSec) {
@@ -248,16 +278,19 @@ export const TradingChart: React.FC = () => {
       } catch {}
     }
 
-    // Persist latest 300 bars to local storage
-    if (activeMarket?.symbol) {
-      try {
-        localStorage.setItem(
-          `perps_chart_perp_candles_${activeMarket.symbol}`,
-          JSON.stringify(candlesRef.current.slice(-300))
-        );
-      } catch {}
+    // we debounce saving candles to localstorage so disk write does not stutter the main thread bro 
+    if (activeMarket?.symbol && !persistTimerRef.current) {
+      persistTimerRef.current = setTimeout(() => {
+        persistTimerRef.current = null;
+        try {
+          localStorage.setItem(
+            `perps_chart_perp_candles_${activeMarket.symbol}`,
+            JSON.stringify(candlesRef.current.slice(-300))
+          );
+        } catch {}
+      }, 4000);
     }
-  }, [trades[0]?.price, orderbook.lastTradedPrice, activeMarket?.symbol, activeTimeframe]);
+  }, [rawTradePrice, orderbookLastPrice, activeMarket?.symbol, activeTimeframe]);
 
   return (
     <div className="relative flex h-full w-full flex-col bg-canvas">
