@@ -13,6 +13,39 @@ class WebSocketManager {
   private reconnectTimeout: any = null;
   private isConnecting = false;
 
+  // we buffer incoming websocket ticks here so the ui updates smoothly on each frame 
+  // this eliminates jitter and makes sure react does not choke when trades happen fast 
+  private pendingMarkPrice: string | null = null;
+  private pendingOrderbook: any = null;
+  private pendingTrades: TradeFill[] = [];
+  private rafId: number | null = null;
+
+  // request animation frame flushes all the buffered data in one clean go 
+  private scheduleFlush() {
+    if (this.rafId !== null) return;
+    this.rafId = requestAnimationFrame(() => {
+      this.rafId = null;
+
+      // update mark price if we got a new tick 
+      if (this.pendingMarkPrice !== null) {
+        useMarketStore.getState().setMarkPrice(this.pendingMarkPrice);
+        this.pendingMarkPrice = null;
+      }
+
+      // update orderbook depth snapshot 
+      if (this.pendingOrderbook !== null) {
+        useMarketStore.getState().setOrderbook(this.pendingOrderbook);
+        this.pendingOrderbook = null;
+      }
+
+      // append all the new trades to the tape in one atomic update 
+      if (this.pendingTrades.length > 0) {
+        useMarketStore.getState().addTrades(this.pendingTrades);
+        this.pendingTrades = [];
+      }
+    });
+  }
+
   public initBinanceFeed() {
     try {
       if (this.binanceWs) return;
@@ -39,7 +72,8 @@ class WebSocketManager {
           const activeBase = (currentMarket?.baseToken || "BTC").toUpperCase();
 
           if (baseToken === activeBase && parseFloat(tick.c) > 0) {
-            useMarketStore.getState().setMarkPrice(String(tick.c));
+            this.pendingMarkPrice = String(tick.c);
+            this.scheduleFlush();
           }
         } catch {}
       };
@@ -171,42 +205,45 @@ class WebSocketManager {
 
     if (type === "pong") return;
 
-    // Real-time mark price from WebSocket
+    // real-time mark price from websocket gateway 
     if (channel && channel.startsWith("markPrice:")) {
       if (data && data.markPrice && parseFloat(data.markPrice) > 0) {
-        useMarketStore.getState().setMarkPrice(String(data.markPrice));
+        this.pendingMarkPrice = String(data.markPrice);
+        this.scheduleFlush();
       }
       return;
     }
 
+    // real-time depth book updates coming from matching engine 
     if (channel && channel.startsWith("depth:")) {
       if (data) {
-        useMarketStore.getState().setOrderbook({
+        this.pendingOrderbook = {
           bids: data.bids || [],
           asks: data.asks || [],
           lastTradedPrice: data.lastTradedPrice,
-        });
-        // only update markPrice if explicit markPrice is provided
+        };
+        // only update markPrice if explicit markPrice is provided here 
         if (data.markPrice && parseFloat(data.markPrice) > 0) {
-          useMarketStore.getState().setMarkPrice(String(data.markPrice));
+          this.pendingMarkPrice = String(data.markPrice);
         }
+        this.scheduleFlush();
       }
       return;
     }
 
+    // real-time trade tape fills coming from matching engine 
     if (channel && channel.startsWith("trades:")) {
-      if (data && data.fills) {
-        data.fills.forEach((fill: any) => {
-          const trade: TradeFill = {
-            price: fill.price,
-            qty: fill.qty,
-            timestamp: data.timestamp || Date.now(),
-            side: fill.takerSide === "BID" ? "BUY" : "SELL",
-            makerOrderId: fill.makerOrderId,
-            takerOrderId: fill.takerOrderId,
-          };
-          useMarketStore.getState().addTrade(trade);
-        });
+      if (data && data.fills && Array.isArray(data.fills)) {
+        const newTrades: TradeFill[] = data.fills.map((fill: any) => ({
+          price: fill.price,
+          qty: fill.qty,
+          timestamp: data.timestamp || Date.now(),
+          side: fill.takerSide === "BID" ? "BUY" : "SELL",
+          makerOrderId: fill.makerOrderId,
+          takerOrderId: fill.takerOrderId,
+        }));
+        this.pendingTrades.unshift(...newTrades);
+        this.scheduleFlush();
       }
       return;
     }
@@ -249,6 +286,10 @@ class WebSocketManager {
   private cleanup() {
     clearInterval(this.pingInterval);
     clearTimeout(this.reconnectTimeout);
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
   }
 
   public disconnect() {

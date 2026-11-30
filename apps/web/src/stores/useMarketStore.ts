@@ -12,6 +12,7 @@ interface MarketState {
   setActiveMarket: (market: Market) => void;
   setOrderbook: (data: Partial<OrderbookData>) => void;
   addTrade: (trade: TradeFill) => void;
+  addTrades: (trades: TradeFill[]) => void;
   setTrades: (trades: TradeFill[]) => void;
   setMarkPrice: (price: string) => void;
   addMarket: (market: Market) => void;
@@ -108,6 +109,7 @@ export const useMarketStore = create<MarketState>((set, get) => ({
     get().fetchDepth(market.id);
   },
 
+  // merges the incoming orderbook snapshot data with the current store
   setOrderbook: (data) => {
     set((state) => ({
       orderbook: {
@@ -117,9 +119,10 @@ export const useMarketStore = create<MarketState>((set, get) => ({
     }));
   },
 
+  // pushes single trade and keeps last 50 trades in the array here 
   addTrade: (trade) => {
     set((state) => ({
-      trades: [trade, ...state.trades.slice(0, 49)], // keep last 50 trades
+      trades: [trade, ...state.trades.slice(0, 49)],
       orderbook: {
         ...state.orderbook,
         lastTradedPrice: trade.price,
@@ -127,7 +130,24 @@ export const useMarketStore = create<MarketState>((set, get) => ({
     }));
   },
 
+  // atomic batch update for multiple fills so react does not re-render 50 times in a row bro 
+  addTrades: (newTrades) => {
+    if (!newTrades || newTrades.length === 0) return;
+    set((state) => {
+      const latestPrice = newTrades[0]?.price || state.orderbook.lastTradedPrice;
+      return {
+        trades: [...newTrades, ...state.trades].slice(0, 50),
+        orderbook: {
+          ...state.orderbook,
+          lastTradedPrice: latestPrice,
+        },
+      };
+    });
+  },
+
   setTrades: (trades) => set({ trades }),
 
-  setMarkPrice: (price) => set({ markPrice: price }),
+  // guard to prevent no-op re-renders if price is identical 
+  setMarkPrice: (price) =>
+    set((state) => (state.markPrice === price ? state : { markPrice: price })),
 }));

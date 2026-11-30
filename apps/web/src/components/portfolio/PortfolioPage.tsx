@@ -32,7 +32,9 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
 }) => {
   const { wallet, user, isAuthenticated, fetchWallet, openAuthModal } = useAuthStore();
   const { positions, openOrders, fetchLiveUser } = useUserStore();
-  const { markets, markPrice, activeMarket } = useMarketStore();
+  const markets = useMarketStore((s) => s.markets);
+  const markPrice = useMarketStore((s) => s.markPrice);
+  const activeMarket = useMarketStore((s) => s.activeMarket);
 
   const [closingMarketId, setClosingMarketId] = useState<string | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);

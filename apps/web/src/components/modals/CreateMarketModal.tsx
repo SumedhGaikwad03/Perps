@@ -37,7 +37,9 @@ export const CreateMarketModal: React.FC<CreateMarketModalProps> = ({ isOpen, on
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const { fetchMarkets, setActiveMarket, markets } = useMarketStore();
+  const fetchMarkets = useMarketStore((s) => s.fetchMarkets);
+  const setActiveMarket = useMarketStore((s) => s.setActiveMarket);
+  const markets = useMarketStore((s) => s.markets);
 
   // Load saved admin token from local storage on modal open
   useEffect(() => {

@@ -6,7 +6,8 @@ import { formatQty } from "../../utils/format";
 
 export const OpenOrdersTable: React.FC = () => {
   const { openOrders, fetchLiveUser } = useUserStore();
-  const { markets, activeMarket } = useMarketStore();
+  const markets = useMarketStore((s) => s.markets);
+  const activeMarket = useMarketStore((s) => s.activeMarket);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [isCancellingAll, setIsCancellingAll] = useState(false);
   const [filterActiveMarket, setFilterActiveMarket] = useState(true);

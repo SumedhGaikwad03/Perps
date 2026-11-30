@@ -32,7 +32,10 @@ export const App: React.FC = () => {
   const [isDepositOpen, setIsDepositOpen] = useState(false);
   const [isWithdrawOpen, setIsWithdrawOpen] = useState(false);
 
-  const { setMarkets, activeMarket, setActiveMarket, markets } = useMarketStore();
+  const setMarkets = useMarketStore((s) => s.setMarkets);
+  const activeMarket = useMarketStore((s) => s.activeMarket);
+  const setActiveMarket = useMarketStore((s) => s.setActiveMarket);
+  const markets = useMarketStore((s) => s.markets);
   const { isAuthenticated, fetchWallet } = useAuthStore();
   const { fetchLiveUser } = useUserStore();
 

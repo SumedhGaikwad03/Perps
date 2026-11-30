@@ -13,7 +13,8 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({ onNavigateToPortfolio })
   const [activeTab, setActiveTab] = useState<"positions" | "orders">("positions");
   const { positions, openOrders, fetchLiveUser } = useUserStore();
   const { wallet, isAuthenticated, fetchWallet } = useAuthStore();
-  const { markPrice, activeMarket } = useMarketStore();
+  const markPrice = useMarketStore((s) => s.markPrice);
+  const activeMarket = useMarketStore((s) => s.activeMarket);
 
   useEffect(() => {
     if (!isAuthenticated) return;

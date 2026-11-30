@@ -12,7 +12,9 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
   onSelectMarket,
   onOpenCreateMarket,
 }) => {
-  const { markets, activeMarket, markPrice } = useMarketStore();
+  const markets = useMarketStore((s) => s.markets);
+  const activeMarket = useMarketStore((s) => s.activeMarket);
+  const markPrice = useMarketStore((s) => s.markPrice);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
 

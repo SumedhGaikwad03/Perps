@@ -32,7 +32,10 @@ export const Header: React.FC<HeaderProps> = ({
   const [countdown, setCountdown] = useState("00:00:00");
   const [fundingRate, setFundingRate] = useState("+0.0100%");
 
-  const { markets, activeMarket, setActiveMarket, markPrice } = useMarketStore();
+  const markets = useMarketStore((s) => s.markets);
+  const activeMarket = useMarketStore((s) => s.activeMarket);
+  const setActiveMarket = useMarketStore((s) => s.setActiveMarket);
+  const markPrice = useMarketStore((s) => s.markPrice);
   const { user, wallet, isAuthenticated, logout, isAuthModalOpen, openAuthModal, closeAuthModal } = useAuthStore();
 
   useEffect(() => {
@@ -51,9 +54,10 @@ export const Header: React.FC<HeaderProps> = ({
         `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
       );
 
-      // Compute dynamic funding rate from mark price vs last traded price if available
-      const markNum = parseFloat(markPrice || "0");
-      const lastNum = parseFloat(activeMarket?.lastTradedPrice || "0");
+      // Read latest mark and perp price cleanly without thrashing timer
+      const currentStore = useMarketStore.getState();
+      const markNum = parseFloat(currentStore.markPrice || "0");
+      const lastNum = parseFloat(currentStore.activeMarket?.lastTradedPrice || "0");
       if (markNum > 0 && lastNum > 0) {
         const premium = (lastNum - markNum) / markNum;
         const clamped = Math.min(Math.max(premium, -0.0005), 0.0005);
@@ -67,7 +71,7 @@ export const Header: React.FC<HeaderProps> = ({
     updateCountdown();
     const interval = setInterval(updateCountdown, 1000);
     return () => clearInterval(interval);
-  }, [markPrice, activeMarket?.lastTradedPrice]);
+  }, []);
 
   const handleSelectMarket = (m: any) => {
     setActiveMarket(m);

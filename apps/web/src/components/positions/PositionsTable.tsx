@@ -6,7 +6,9 @@ import { formatQty } from "../../utils/format";
 
 export const PositionsTable: React.FC = () => {
   const { positions, fetchLiveUser } = useUserStore();
-  const { markPrice, markets, activeMarket } = useMarketStore();
+  const markPrice = useMarketStore((s) => s.markPrice);
+  const markets = useMarketStore((s) => s.markets);
+  const activeMarket = useMarketStore((s) => s.activeMarket);
   const [closingMarketId, setClosingMarketId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [filterActiveMarket, setFilterActiveMarket] = useState(true);
