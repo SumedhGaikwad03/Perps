@@ -73,6 +73,9 @@ export async function sweepLiquadations() {
 
       // delete the postion and the loss is taken up by the exchaange
 
+      // also we have to calculate the total amount that was revceived of more than the liqudation price was received then 
+      // that surplus will go to the insurance fund and if less was received that will be covered from insurance fund 
+      
       liquadatedList.push({
         posKey,
         userId: pos.userId,
