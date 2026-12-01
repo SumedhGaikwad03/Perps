@@ -1,37 +1,31 @@
-import { fundingRate_poller } from "../config";
+import { purgeUserOrderFromBook, executeReverseCloseOrder } from "../orders";
 import {
   getOrderBooksCount,
   getAllOrderBooks,
   getMarkPrice,
   getAllPositions,
+  getPosition,
   getBalance,
   setPosition,
-  deletePosition,
   setBalance,
 } from "../state";
+import { computeLiquidationPrice } from "../positions";
 import { publisher } from "../streams/publisher";
+import { adlPosition } from "./adl";
+import { withEngineLock } from "../utils/engineLock";
 
-// this is the funtion is used for funding rate
-// this is incomplete as the funds needs to transfered in the correct propostion in the system
-// all the other cautions are happening roughtly here
-export async function fundingRate() {
-  // iterata over all the insalised prices in the market
+// stores periodic (perp - mark) / mark samples per market so one last-minute trade cant swing the whole hour bro
+const premiumSamples = new Map<string, number[]>();
 
-  if (getOrderBooksCount() == 0) {
-    return;
-  }
+function recordFundingSample() {
+  if (getOrderBooksCount() === 0) return;
 
   for (const [marketKey, orderbook] of getAllOrderBooks()) {
-    // now we have to ierate over the entrire market one by one
-
     const perpPrice = orderbook.lastTradedPrice;
-
     const rawPrice = getMarkPrice(orderbook.baseToken);
-
     if (!rawPrice) continue;
 
     const markPrice = parseFloat(rawPrice);
-
     if (
       !Number.isFinite(perpPrice) ||
       perpPrice <= 0 ||
@@ -41,187 +35,291 @@ export async function fundingRate() {
       continue;
     }
 
-    let premiumRate = markPrice > 0 ? (perpPrice - markPrice) / markPrice : 0;
+    const spotPremium = (perpPrice - markPrice) / markPrice;
+    const list = premiumSamples.get(marketKey) || [];
+    list.push(spotPremium);
+    // cap samples per market at 360 (1 hour at 10s intervals)
+    if (list.length > 360) list.shift();
+    premiumSamples.set(marketKey, list);
+  }
+}
 
-    //now we have to find who pays who
+// this is the funtion is used for funding rate
+// uses twap premium samples + 3-pass zero-sum collection, payout, and adl cleanup under the engine lock
+export async function fundingRate() {
+  // iterata over all the insalised prices in the market
 
-    premiumRate = Math.min(Math.max(premiumRate, -0.0005), 0.0005);
+  if (getOrderBooksCount() == 0) {
+    return;
+  }
 
-    if (premiumRate === 0) {
-      continue;
-    }
+  await withEngineLock(async () => {
+    if (getOrderBooksCount() == 0) return;
 
-    let totalCollected = 0;
-    const recievers: Array<{ userId: string; paymentValue: number }> = [];
+    for (const [marketKey, orderbook] of getAllOrderBooks()) {
+      // now we have to ierate over the entrire market one by one
 
-    // now as we have the preminum rate we now have to iterate
-    for (const [postionKey, pos] of getAllPositions()) {
-      if (pos.marketId != marketKey) {
+      const perpPrice = orderbook.lastTradedPrice;
+
+      const rawPrice = getMarkPrice(orderbook.baseToken);
+
+      if (!rawPrice) continue;
+
+      const markPrice = parseFloat(rawPrice);
+
+      if (
+        !Number.isFinite(perpPrice) ||
+        perpPrice <= 0 ||
+        !Number.isFinite(markPrice) ||
+        markPrice <= 0
+      ) {
         continue;
       }
 
-      const qty = parseFloat(pos.qty);
+      // use twap over the past hour if we collected samples, otherwise fall back to current spot premium bro
+      const samples = premiumSamples.get(marketKey);
+      let premiumRate = 0;
+      if (samples && samples.length > 0) {
+        const sum = samples.reduce((acc, v) => acc + v, 0);
+        premiumRate = sum / samples.length;
+        premiumSamples.set(marketKey, []);
+      } else {
+        premiumRate = markPrice > 0 ? (perpPrice - markPrice) / markPrice : 0;
+      }
 
-      if (qty <= 0) {
+      //now we have to find who pays who
+
+      premiumRate = Math.min(Math.max(premiumRate, -0.0005), 0.0005);
+
+      if (premiumRate === 0) {
         continue;
       }
 
-      const notinalValue = qty * markPrice;
-      const paymentValue = notinalValue * Math.abs(premiumRate);
+      let totalCollected = 0;
+      const recievers: Array<{ userId: string; paymentValue: number }> = [];
+      const bankruptQueue: Array<{
+        posKey: string;
+        userId: string;
+        marketId: string;
+        side: "LONG" | "SHORT";
+        qty: string;
+        badDebt: number;
+      }> = [];
 
-      // this line of code determines is the curret user is payable
-      const isPayer =
-        premiumRate > 0 ? pos.side === "LONG" : pos.side === "SHORT";
+      // now as we have the preminum rate we now have to iterate
+      for (const [postionKey, pos] of Array.from(getAllPositions())) {
+        if (pos.marketId != marketKey) {
+          continue;
+        }
 
-      if (!isPayer) {
-        recievers.push({ userId: pos.userId, paymentValue });
-        continue;
-      }
+        const qty = parseFloat(pos.qty);
 
-      const userBal = getBalance(pos.userId);
+        if (qty <= 0) {
+          continue;
+        }
 
-      if (!userBal) {
-        continue;
-      }
+        const notinalValue = qty * markPrice;
+        const paymentValue = notinalValue * Math.abs(premiumRate);
 
-      let currentAvail = parseFloat(userBal.available_bal);
-      let currentLocked = parseFloat(userBal.locked_bal);
+        // this line of code determines is the curret user is payable
+        const isPayer =
+          premiumRate > 0 ? pos.side === "LONG" : pos.side === "SHORT";
 
-      if (currentAvail >= paymentValue) {
-        currentAvail -= paymentValue;
-        totalCollected += paymentValue;
-      }
-      // the payee does not have enough to pay the other peer
-      else {
-        const shortfall = paymentValue - currentAvail;
+        if (!isPayer) {
+          recievers.push({ userId: pos.userId, paymentValue });
+          continue;
+        }
 
-        // to recover this shortfall form the paymets margin we have to do this
+        const userBal = getBalance(pos.userId);
 
-        // exhaust his current available
-        currentAvail = 0;
+        if (!userBal) {
+          continue;
+        }
 
-        const currentMargin = parseFloat(pos.margin);
+        let currentAvail = parseFloat(userBal.available_bal);
+        let currentLocked = parseFloat(userBal.locked_bal);
 
-        if (currentMargin > shortfall) {
+        if (currentAvail >= paymentValue) {
+          currentAvail -= paymentValue;
           totalCollected += paymentValue;
-          const newMargin = currentMargin - shortfall;
-          pos.margin = newMargin.toString();
-          // by reducing the margin we are actually increasing the users leverage and makeing the position more vulnerable to
-          // the risk for liquation as  leverage = notional/margin
-          // we updated the position here
+        }
+        // the payee does not have enough to pay the other peer
+        else {
+          const shortfall = paymentValue - currentAvail;
 
-          // we should not remove the balance from the locked bal as that  balance is supposed to be deduted from 
-          // the postion margin ; technically not deducted but assumed that it was deducted on a monitary bases 
-          //currentLocked = Math.max(0, currentLocked);
+          // to recover this shortfall form the paymets margin we have to do this
 
-          const newLeverage = (notinalValue / newMargin).toFixed(2);
-          pos.leverage = newLeverage;
-          setPosition(postionKey, pos);
+          // exhaust his current available
+          currentAvail = 0;
 
-          await publisher.xAdd("db-events", "*", {
-            eventType: "POSITION_UPDATED",
-            payload: JSON.stringify({
-              userId: pos.userId,
-              marketId: pos.marketId,
-              size: pos.side === "LONG" ? pos.qty : `-${pos.qty}`,
-              entryPrice: pos.entryPrice,
-              leverage: Number(newLeverage),
-              liquidationPrice: null,
-            }),
-          });
-        } else {
-          // if even the marigin is not enough then its bad debt wee have to cover it form our side
+          const currentMargin = parseFloat(pos.margin);
 
-          // this is the debt that we have to deduct from the map 
-          const badDebt = shortfall - currentMargin;
+          if (currentMargin > shortfall) {
+            totalCollected += paymentValue;
+            const newMargin = currentMargin - shortfall;
+            pos.margin = newMargin.toString();
+            // by reducing the margin we are actually increasing the users leverage and makeing the position more vulnerable to
+            // the risk for liquation as  leverage = notional/margin
+            // we updated the position here
 
-          // we add whatever the user can pay to us 
-          totalCollected += Math.max(0, paymentValue - badDebt);
+            // we should not remove the balance from the locked bal as that  balance is supposed to be deduted from 
+            // the postion margin ; technically not deducted but assumed that it was deducted on a monitary bases 
+            //currentLocked = Math.max(0, currentLocked);
 
-          pos.margin = "0";
+            const newLeverage = (notinalValue / newMargin).toFixed(2);
+            const newLiqPrice = computeLiquidationPrice(
+              pos.side,
+              pos.entryPrice,
+              newLeverage,
+            );
+            pos.leverage = newLeverage;
+            pos.liquidationPrice = newLiqPrice;
+            setPosition(postionKey, pos);
 
-          // this is also redunant as we should not remove margins form the locked balances 
-          //currentLocked = Math.max(0, currentLocked - currentMargin);
+            await publisher.xAdd("db-events", "*", {
+              eventType: "POSITION_UPDATED",
+              payload: JSON.stringify({
+                userId: pos.userId,
+                marketId: pos.marketId,
+                size: pos.side === "LONG" ? pos.qty : `-${pos.qty}`,
+                entryPrice: pos.entryPrice,
+                leverage: Number(newLeverage),
+                liquidationPrice: newLiqPrice,
+              }),
+            });
+          } else {
+            // if even the marigin is not enough then its bad debt wee have to cover it form our side
 
-          // we have to delete the postion
+            const collectedAmount = await purgeUserOrderFromBook(pos.userId, pos.marketId, orderbook);
 
-          deletePosition(postionKey);
+            currentLocked = Math.max(0, currentLocked - collectedAmount);
 
-          await publisher.xAdd("db-events", "*", {
-            eventType: "POSITION_BANKRUPT",
-            payload: JSON.stringify({
+            const unpaidAfterMargin = shortfall - currentMargin;
+            const recovered = Math.min(collectedAmount, unpaidAfterMargin);
+            const badDebt = unpaidAfterMargin - recovered;
+
+            currentAvail = collectedAmount - recovered;
+
+            // this is the total value colleted form the user 
+            totalCollected += Math.max(0, paymentValue - badDebt);
+
+            pos.margin = "0";
+            setPosition(postionKey, pos);
+            // defer closing & POSITION_BANKRUPT to Pass 3
+            bankruptQueue.push({
+              posKey: postionKey,
               userId: pos.userId,
               marketId: pos.marketId,
               side: pos.side,
               qty: pos.qty,
-              badDebt: badDebt,
-              reason: "FUNDING_INSOLVANCY",
-            }),
-          });
-
-          console.warn(
-            `[FUNDING_INSOLVANCY] has happend for this ${pos.userId} in the market ${pos.marketId} for ${badDebt}`,
-          );
+              badDebt,
+            });
+          }
         }
-      }
 
-      setBalance(pos.userId, {
-        available_bal: currentAvail.toString(),
-        locked_bal: currentLocked.toString(),
-      });
-
-      // time to persisit this data to the db
-      await publisher.xAdd("db-events", "*", {
-        eventType: "WALLET_UPDATE",
-        payload: JSON.stringify({
-          userId: pos.userId,
-          amountAvail: currentAvail.toString(),
-          amountLocked: currentLocked.toString(),
-        }),
-      });
-    }
-
-    // this is the  loop to count how much payement we have to pay 
-    const totalOwed = recievers.reduce((sum, r) => sum + r.paymentValue, 0);
-
-    const payoutScale =
-      totalOwed > 0 && totalCollected > 0
-        ? Math.min(1, totalCollected / totalOwed)
-        : 0;
-
-    if (payoutScale > 0) {
-      for (const r of recievers) {
-        const receverBal = getBalance(r.userId);
-        if (!receverBal) continue;
-
-        const actualCredit = r.paymentValue * payoutScale;
-        const newAvail = parseFloat(receverBal.available_bal) + actualCredit;
-
-        setBalance(r.userId, {
-          available_bal: newAvail.toString(),
-          locked_bal: receverBal.locked_bal,
+        setBalance(pos.userId, {
+          available_bal: currentAvail.toString(),
+          locked_bal: currentLocked.toString(),
         });
 
+        // time to persisit this data to the db
         await publisher.xAdd("db-events", "*", {
           eventType: "WALLET_UPDATE",
           payload: JSON.stringify({
-            userId: r.userId,
-            amountAvail: newAvail.toString(),
-            amountLocked: receverBal.locked_bal,
+            userId: pos.userId,
+            amountAvail: currentAvail.toString(),
+            amountLocked: currentLocked.toString(),
           }),
         });
       }
-    }
 
-  
-  }
+      // this is the  loop to count how much payement we have to pay 
+      const totalOwed = recievers.reduce((sum, r) => sum + r.paymentValue, 0);
+
+      const payoutScale =
+        totalOwed > 0 && totalCollected > 0
+          ? Math.min(1, totalCollected / totalOwed)
+          : 0;
+
+      if (payoutScale > 0) {
+        for (const r of recievers) {
+          const receverBal = getBalance(r.userId);
+          if (!receverBal) continue;
+
+          const actualCredit = r.paymentValue * payoutScale;
+          const newAvail = parseFloat(receverBal.available_bal) + actualCredit;
+
+          setBalance(r.userId, {
+            available_bal: newAvail.toString(),
+            locked_bal: receverBal.locked_bal,
+          });
+
+          await publisher.xAdd("db-events", "*", {
+            eventType: "WALLET_UPDATE",
+            payload: JSON.stringify({
+              userId: r.userId,
+              amountAvail: newAvail.toString(),
+              amountLocked: receverBal.locked_bal,
+            }),
+          });
+        }
+      }
+
+      // PASS 3: close bankrupt positions (Reverse Order -> ADL fallback)
+      for (const item of bankruptQueue) {
+        await executeReverseCloseOrder({
+          userId: item.userId,
+          marketId: item.marketId,
+          qty: item.qty,
+          limitPrice: rawPrice,
+        });
+
+        const remaining = getPosition(item.posKey);
+        if (remaining && parseFloat(remaining.qty) > 0) {
+          await adlPosition(remaining, markPrice);
+        }
+
+        await publisher.xAdd("db-events", "*", {
+          eventType: "POSITION_BANKRUPT",
+          payload: JSON.stringify({
+            userId: item.userId,
+            marketId: item.marketId,
+            side: item.side,
+            qty: item.qty,
+            badDebt: item.badDebt,
+            reason: "FUNDING_INSOLVANCY",
+          }),
+        });
+
+        console.warn(
+          `[FUNDING_INSOLVANCY] has happend for this ${item.userId} in the market ${item.marketId} for ${item.badDebt}`,
+        );
+      }
+    }
+  });
 }
 
-// thisi is used to start the funding rate poller
+// thisi is used to start the funding rate poller aligned to the top of every utc hour (matching the ui countdown)
 export function startFundingRatePoller() {
+  // sample perp vs mark spread every 10s for twap calculation
   setInterval(() => {
-    fundingRate().catch((err) => {
-      console.log("funding rate poller erroe", err);
-    });
-  }, fundingRate_poller);
+    recordFundingSample();
+  }, 10_000);
+
+  const scheduleNextHour = () => {
+    const msPerHour = 60 * 60 * 1000;
+    const msUntilNextHour = msPerHour - (Date.now() % msPerHour);
+
+    setTimeout(async () => {
+      try {
+        await fundingRate();
+      } catch (err) {
+        console.log("funding rate poller erroe", err);
+      } finally {
+        scheduleNextHour();
+      }
+    }, msUntilNextHour);
+  };
+
+  scheduleNextHour();
 }
