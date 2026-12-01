@@ -8,6 +8,7 @@ import {
   handleExitPosition,
   handleCancelOrder,
 } from "../orders";
+import { withEngineLock } from "../utils/engineLock";
 
 // this variable keeps track of the last processed entry id in the stream so we know where we left off broo
 export let lastProcessedEntryId: string = "0-0";
@@ -98,8 +99,11 @@ export async function startEngineConsumer(clientRead: any): Promise<void> {
 
       console.dir(response, { depth: null });
 
-      // now we execute the command through our central executor function here
-      await executeEngineCommand(command, loopbackId, entry.id, clientRead);
+      // now we execute the command through our central executor function inside the engine lock
+      // so background funding or liqudation pollers cant mess with positions mid-order bro
+      await withEngineLock(() =>
+        executeEngineCommand(command, loopbackId, entry.id, clientRead),
+      );
     } catch (err: any) {
       console.error("[Engine Consumer Error]:", err);
       if (err?.message?.includes("NOGROUP")) {

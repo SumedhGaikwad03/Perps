@@ -1,5 +1,5 @@
 import type { toEngine } from "common";
-import type { OpenOrder } from "../types";
+import type { OpenOrder, OrderBook } from "../types";
 import { STREAM_KEY, ENGINE_GROUP } from "../config";
 import { getOrderBook, getOrCreateBalance, setBalance, mirrorOrderBookDepth } from "../state";
 import { publisher } from "../streams/publisher";
@@ -264,3 +264,70 @@ export async function handleCancelOrder(
       await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
       return;
 }
+
+
+export async function purgeUserOrderFromBook( usedId : string , marketId : string , book : OrderBook) : Promise<number> {
+
+  // this function is used for the process  
+   let collectedCollateral = 0 ;
+   let OrdersToDelete : string[] = []; 
+
+   
+
+   // time to itrate over the order book now 
+// this is avariable to log the remaing orders 
+
+   for(const sideBook  of [book.asks , book.bids]){
+    for(const [priceKey, level] of sideBook.entries()){
+      // these are the orders that does not belong to the user 
+           if(!level.orders.some(o => o.userId === usedId)) continue ; 
+           
+           for(const o of level.orders){
+
+            if(o.userId === usedId){
+
+              // this is the order that we have to work on 
+
+              collectedCollateral += parseFloat(o.lockedMargin || "0");
+              OrdersToDelete.push(o.originalOrderId);
+            }
+           }
+            
+           // here we remove the orders 
+           level.orders = level.orders.filter(o=> o.userId !== usedId);
+
+           if(level.orders.length === 0 ){
+
+            sideBook.delete(priceKey);
+
+
+           }else{
+            // we change the total qty of levels 
+            level.totalQty = level.orders.reduce((sum , o) => sum+ (parseFloat(o.qty)- parseFloat(o.filledQty)),0).toString();
+           }
+
+
+          
+    }
+   }
+
+
+   // now time to mirror the orders as 
+
+   if(OrdersToDelete.length > 0 ){
+
+    for(const id of OrdersToDelete){
+
+      DeleteMirrordOpenOrder(usedId, id);
+
+    }
+    mirrorOrderBookDepth(marketId);
+   }
+
+   return collectedCollateral ; 
+
+
+
+
+} 
+

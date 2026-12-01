@@ -9,7 +9,7 @@ import { publisher } from "../streams/publisher";
 import { calculateRealizedPnl } from "./pnl";
 import Decimal from "decimal.js";
 
-function computeLiquidationPrice(
+export function computeLiquidationPrice(
   side: "LONG" | "SHORT",
   entryPrice: number | string,
   leverage: number | string

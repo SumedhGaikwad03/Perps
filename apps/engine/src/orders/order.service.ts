@@ -17,7 +17,7 @@ import {
 // Re-export dedicated services so callers can access all operations seamlessly
 export { handleCreateMarket } from "./market.service";
 export { handleOnRamp, handleOffRamp } from "./collateral.service";
-export { handleExitPosition } from "./exit-position.service";
+export { handleExitPosition, executeReverseCloseOrder } from "./exit-position.service";
 export * from "./order-validation";
 
 export async function handleCreateOrder(

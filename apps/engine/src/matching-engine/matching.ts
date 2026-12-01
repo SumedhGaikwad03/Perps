@@ -139,12 +139,14 @@ export async function executeMatchingFunction(
         }),
       });
 
-      await publisher.xAdd("to-backend", "*", {
-        loopbackId,
-        status: "REJECTED",
-        data: "",
-        error: "THE_FOK_ORDER_IS_NOT_POSSIBLE_BRO_NOT_ENOUGH_QTY",
-      });
+      if (loopbackId) {
+        await publisher.xAdd("to-backend", "*", {
+          loopbackId,
+          status: "REJECTED",
+          data: "",
+          error: "THE_FOK_ORDER_IS_NOT_POSSIBLE_BRO_NOT_ENOUGH_QTY",
+        });
+      }
 
       return;
     }
@@ -668,19 +670,21 @@ export async function executeMatchingFunction(
   }
 
   mirrorOrderBookDepth(marketId);
-  await publisher.xAdd("to-backend", "*", {
-    loopbackId,
-    status: "SUCCESS",
-    data: JSON.stringify({
-      orderId,
-      marketId,
-      status: finalStatus,
-      exuctedQty: executedQtyStr,
-      remaningQty: remaningQtyStr,
-      fills,
-    }),
-    error: " ", // keeping it at top level so its easy to exectue at the top level
-  });
+  if (loopbackId) {
+    await publisher.xAdd("to-backend", "*", {
+      loopbackId,
+      status: "SUCCESS",
+      data: JSON.stringify({
+        orderId,
+        marketId,
+        status: finalStatus,
+        exuctedQty: executedQtyStr,
+        remaningQty: remaningQtyStr,
+        fills,
+      }),
+      error: " ", // keeping it at top level so its easy to exectue at the top level
+    });
+  }
 }
 
 // Creates an empty price level
