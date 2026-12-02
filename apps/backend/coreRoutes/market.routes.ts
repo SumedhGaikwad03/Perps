@@ -13,6 +13,50 @@ redisClient.connect().catch((err) => {
   console.error("Redis connection error in market.routes:", err);
 });
 
+const INSURANCE_FUND_USER_ID = "exchange_insurance_fund";
+
+// grab the live exchange reserve balance from redis first (since the engine mirrors every fee & liq there instantly)
+// and fall back to postgres wallet if redis hasnt synced yet bro
+async function fetchInsuranceFundBalance(): Promise<string> {
+  try {
+    const raw = await redisClient.hGet(`user:${INSURANCE_FUND_USER_ID}:balances`, "data");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.available_bal !== undefined) {
+        return String(parsed.available_bal);
+      }
+    }
+
+    const wallet = await prisma.wallet.findUnique({
+      where: { userId: INSURANCE_FUND_USER_ID },
+      select: { amountAvail: true },
+    });
+    return wallet?.amountAvail ?? "0";
+  } catch {
+    return "0";
+  }
+}
+
+// public dashboard endpoint so anyone can inspect how much reserve the exchange holds right now
+marketRouter.get("/insurance-fund", async (_req, res) => {
+  try {
+    const balance = await fetchInsuranceFundBalance();
+    return res.status(200).json({
+      success: true,
+      data: {
+        accountId: INSURANCE_FUND_USER_ID,
+        balance,
+      },
+    });
+  } catch (error) {
+    console.error("Error in /insurance-fund:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error fetching insurance fund balance",
+    });
+  }
+});
+
 // this endpoint will fetch the depth of the orderbook directly from redis 
 // so that we dont hit the matching engine stream and cause delay for the trades
 
@@ -139,6 +183,7 @@ marketRouter.get("/markets", async (_req, res) => {
           imgUrl: m.imgUrl,
           lastTradedPrice,
           markPrice,
+          fundingRate: depth?.fundingRate ?? "0",
           high24h: high24h === -Infinity ? markPrice : high24h.toString(),
           low24h: low24h === Infinity ? markPrice : low24h.toString(),
           volume24h: volume24h.toFixed(2),
@@ -183,6 +228,7 @@ marketRouter.get("/live", async (_req, res) => {
           baseToken: m.baseToken,
           markPrice,
           lastTradedPrice,
+          fundingRate: depth?.fundingRate ?? "0",
           tickSize: m.tickSize,
           stepSize: m.stepSize,
           status: "TRADING",
@@ -190,11 +236,14 @@ marketRouter.get("/live", async (_req, res) => {
       })
     );
 
+    const insuranceFundBalance = await fetchInsuranceFundBalance();
+
     return res.status(200).json({
       success: true,
       status: "ONLINE",
       timestamp: Date.now(),
       activeMarketsCount: markets.length,
+      insuranceFundBalance,
       markets: liveData,
     });
   } catch (error) {
