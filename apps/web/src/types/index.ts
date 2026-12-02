@@ -8,6 +8,7 @@ export interface Market {
   imgUrl?: string;
   lastTradedPrice?: string;
   markPrice?: string;
+  fundingRate?: string;
   priceChangePercent24h?: string;
   high24h?: string;
   low24h?: string;
@@ -35,6 +36,7 @@ export interface OrderbookData {
   bids: OrderbookLevel[];
   asks: OrderbookLevel[];
   lastTradedPrice?: string;
+  fundingRate?: string;
 }
 
 export interface TradeFill {
@@ -80,6 +82,9 @@ export interface UserWallet {
   amountAvail: string;
   amountLocked: string;
 }
+
+// keep ui maintenance margin ratio matched with engine DefaultMrr (2.5%) bro
+export const DEFAULT_MMR = 0.025;
 
 export interface UserProfile {
   id: string;

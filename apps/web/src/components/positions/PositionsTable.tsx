@@ -3,6 +3,7 @@ import { useUserStore } from "../../stores/useUserStore";
 import { useMarketStore } from "../../stores/useMarketStore";
 import { orderService } from "../../services/api";
 import { formatQty } from "../../utils/format";
+import { DEFAULT_MMR } from "../../types";
 
 export const PositionsTable: React.FC = () => {
   const { positions, fetchLiveUser } = useUserStore();
@@ -154,8 +155,8 @@ export const PositionsTable: React.FC = () => {
             const roe = marginNum > 0 ? (pnl / marginNum) * 100 : 0;
             const isProfitable = pnl >= 0;
 
-            // Estimated liquidation price (MMR = 3%)
-            const mmr = 0.03;
+            // Estimated liquidation price (MMR = 2.5% matching engine DefaultMrr)
+            const mmr = DEFAULT_MMR;
             const estLiqPrice =
               entryNum > 0 && levNum > 0
                 ? isLong

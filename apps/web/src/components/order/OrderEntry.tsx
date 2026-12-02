@@ -5,6 +5,7 @@ import { useAuthStore } from "../../stores/useAuthStore";
 import { useUserStore } from "../../stores/useUserStore";
 import { orderService } from "../../services/api";
 import { snapToTick, normalizeDecimal } from "../../utils/format";
+import { DEFAULT_MMR } from "../../types";
 import Decimal from "decimal.js";
 
 interface OrderEntryProps {
@@ -101,7 +102,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
   const initialMargin = reduceOnly ? 0 : (numericLev > 0 ? notional / numericLev : 0);
 
   // Est. Liquidation Price: Price * (1 - (1/Lev) + MMR) for Long, Price * (1 + (1/Lev) - MMR) for Short
-  const mmr = 0.03; // 3% maintenance margin
+  const mmr = DEFAULT_MMR; // 2.5% maintenance margin matching engine DefaultMrr
   const estLiqPrice =
     effectivePrice > 0 && numericLev > 0
       ? side === "BID"

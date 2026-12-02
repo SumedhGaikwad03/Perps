@@ -221,6 +221,7 @@ class WebSocketManager {
           bids: data.bids || [],
           asks: data.asks || [],
           lastTradedPrice: data.lastTradedPrice,
+          fundingRate: data.fundingRate,
         };
         // only update markPrice if explicit markPrice is provided here 
         if (data.markPrice && parseFloat(data.markPrice) > 0) {

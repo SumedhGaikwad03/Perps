@@ -18,6 +18,7 @@ import { useUserStore } from "../../stores/useUserStore";
 import { useMarketStore } from "../../stores/useMarketStore";
 import { orderService } from "../../services/api";
 import { formatQty } from "../../utils/format";
+import { DEFAULT_MMR } from "../../types";
 
 interface PortfolioPageProps {
   onOpenDeposit: () => void;
@@ -131,7 +132,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
 
   // 4. Risk & Margin Ratio
   const marginUsagePct = totalEquity > 0 ? Math.min(100, Math.max(0, (totalLockedMargin / totalEquity) * 100)) : 0;
-  const maintenanceMargin = totalNotional * 0.03; // 3% MMR
+  const maintenanceMargin = totalNotional * DEFAULT_MMR; // 2.5% MMR matching engine DefaultMrr
   const liquidationBuffer = Math.max(0, totalEquity - maintenanceMargin);
   const effectiveLeverage = totalEquity > 0 ? (totalNotional / totalEquity).toFixed(2) : "0.00";
 
@@ -474,7 +475,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
                     const roe = marginNum > 0 ? (pnl / marginNum) * 100 : 0;
                     const isPosProfitable = pnl >= 0;
 
-                    const mmr = 0.03;
+                    const mmr = DEFAULT_MMR;
                     const estLiqPrice =
                       entryNum > 0 && levNum > 0
                         ? isLong
