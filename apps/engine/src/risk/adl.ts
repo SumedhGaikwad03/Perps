@@ -31,6 +31,7 @@ export async function adlPosition(
   const candidates: Array<{ pos: Position; score: number }> = [];
 
   // the first black box is the way to skip the first item and just , we skip userid and marketId 
+  // the postion in my map is defined as the {userId:maarkeid}, {then all the other data} 
   for (const [, other] of getAllPositions()) {
     if (
       other.marketId !== marketId ||
@@ -47,15 +48,21 @@ export async function adlPosition(
     const pnl = calculateUnrealizedPnl(
       other.side,
       parseFloat(other.entryPrice),
-      settlementPrice,
+      settlementPrice, // this is the price we have to sell it right 
       otherQty,
     );
+    // we keep the 10^8 here as then the margin is never divided by zero by which the divison can never become zero 
+
     const margin = Math.max(parseFloat(other.margin || "0"), 1e-8);
     const lev = parseFloat(other.leverage || "1");
+    // we score the most profitable trader here 
     const score = (pnl / margin) * lev;
 
     candidates.push({ pos: other, score });
-  }
+  
+  }  
+
+
 
   // sort highest profit and highest leverage traders first as they get deleveraged first bro
   candidates.sort((a, b) => b.score - a.score);
@@ -91,6 +98,7 @@ export async function adlPosition(
       bankruptSide,
       matchQtyStr,
       settlePriceStr,
+      // the lev is one so its kind of an reduce inly order in the system 
       "1",
     );
 
