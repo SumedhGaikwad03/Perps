@@ -7,6 +7,10 @@ export const WORKER_NAME = "engine-worker-1";
 export const DefaultMrr = 0.025;
 export const liquadation_intervals = 1000;
 export const fundingRate_poller = 60 * 60 * 1000;
+// own internal reserve account id for collecting fees and paying bad debt bro
+export const INSURANCE_FUND_USER_ID = "exchange_insurance_fund";
+// 0.02% (2 bps) small fee cut per fill that goes straight into the exchange reserve
+export const DEFAULT_TRADE_FEE_RATE = 0.0002;
 
 export const DEFAULT_BASE_TOKEN_MAP: Record<string, string[]> = {
   BTC: ["BTC_USD_PERP"],

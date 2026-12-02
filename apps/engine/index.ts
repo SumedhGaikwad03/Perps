@@ -1,7 +1,7 @@
 import { createClient } from "redis";
 import { STREAM_KEY, ENGINE_GROUP } from "./src/config";
 import { startBinanceWebSocket } from "./src/market-data";
-import { startFundingRatePoller, startLiquidationPoller } from "./src/risk";
+import { startFundingRatePoller, startLiquidationPoller, ensureInsuranceFundAccount } from "./src/risk";
 import { startEngineConsumer, publisher, replayStreamCatchUp, lastProcessedEntryId } from "./src/streams";
 import { bootstrapEngine } from "./src/bootstrap/hydrate";
 import { loadEngineSnapshot, takeEngineSnapShot } from "./src/state";
@@ -37,6 +37,9 @@ if(!lastSnapshotStreamId){
 
   await replayStreamCatchUp(clientRead , lastSnapshotStreamId) ;
 }
+
+// make sure our own exchange insurance fund account exists in db, ram, and redis before trades start coming in
+await ensureInsuranceFundAccount();
 
 console.log("Engine state ready . ");
 
