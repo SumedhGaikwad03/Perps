@@ -4,6 +4,17 @@ import { DEFAULT_BINANCE_FEED_MAP } from "../config";
 // Map for markprices for the markets (used for calculating liquidations and funding rates)
 const markPrices = new Map<string, string>();
 
+// store the latest twap funding rate per marketId so orderbook snapshots & ui stay in sync bro
+const predictedFundingRates = new Map<string, string>();
+
+export function setPredictedFundingRate(marketId: string, rate: string): void {
+  predictedFundingRates.set(marketId, rate);
+}
+
+export function getPredictedFundingRate(marketId: string): string | undefined {
+  return predictedFundingRates.get(marketId);
+}
+
 // Binance feed mapper that maps incoming stream tokens to the engine's base tokens
 const binanceFeedMap: Record<string, string> = { ...DEFAULT_BINANCE_FEED_MAP };
 
@@ -70,6 +81,7 @@ export function getBinanceFeedMap(): Record<string, string> {
 // Clears all mark prices and resets Binance feed mappings (used for test resets).
 export function clearPrices(): void {
   markPrices.clear();
+  predictedFundingRates.clear();
   for (const key of Object.keys(binanceFeedMap)) {
     delete binanceFeedMap[key];
   }

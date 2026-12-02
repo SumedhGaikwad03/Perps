@@ -5,10 +5,12 @@ import {
   getOrCreateBalance,
   setBalance,
 } from "../state";
+import { DefaultMrr } from "../config";
 import { publisher } from "../streams/publisher";
 import { calculateRealizedPnl } from "./pnl";
 import Decimal from "decimal.js";
 
+// use the same DefaultMrr as liquidation sweep so entry liq price matches actual liquidation trigger bro
 export function computeLiquidationPrice(
   side: "LONG" | "SHORT",
   entryPrice: number | string,
@@ -16,7 +18,7 @@ export function computeLiquidationPrice(
 ): string | null {
   const entry = Number(entryPrice);
   const lev = Number(leverage);
-  const mmr = 0.03;
+  const mmr = DefaultMrr;
   if (entry <= 0 || lev <= 0) return null;
   const liq = side === "LONG"
     ? Math.max(0, entry * (1 - 1 / lev + mmr))

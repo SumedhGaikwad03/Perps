@@ -2,7 +2,7 @@ import type { OrderBook } from "../types";
 import { DEFAULT_BASE_TOKEN_MAP } from "../config";
 import type  { OrderAcceptedPayload } from "common";
 import { publisher } from "../streams/publisher";
-import { getMarkPrice } from "./prices";
+import { getMarkPrice, getPredictedFundingRate } from "./prices";
 
 // Master register that keeps all the order books in the engine
 const orderBooks = new Map<string, OrderBook>();
@@ -53,6 +53,7 @@ const depthSnapshot={
   symbol : book.symbol,
   lastTradedPrice : book.lastTradedPrice.toString(),
   markPrice: getMarkPrice(book.baseToken) || book.lastTradedPrice.toString(),
+  fundingRate: getPredictedFundingRate(marketId) ?? "0",
   bids,
   asks,
   timestamp : Date.now()
