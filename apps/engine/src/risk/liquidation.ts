@@ -15,6 +15,7 @@ import { calculateUnrealizedPnl } from "../positions/pnl";
 import { calculateMaintenanceMargin, calculateEquity } from "./margin";
 import { adlPosition } from "./adl";
 import { withEngineLock } from "../utils/engineLock";
+import { creditInsuranceFund } from "./insurance";
 
 // this is the function that is used for liqautating the positions
 // instead of blindly deleting positions out of thin air we purge resting orders first,
@@ -103,6 +104,11 @@ export async function sweepLiquadations() {
           });
         }
 
+        // snapshot free available balance before closing so we only scoop the position's leftover margin surplus, not unrelated wallet cash bro
+        const availBeforeClose = parseFloat(
+          getOrCreateBalance(pos.userId).available_bal,
+        );
+
         // 2. compute bankruptcy price where position equity hits zero so we dont create bad debt on a thin book
         const bankruptcyPrice =
           pos.side === "LONG"
@@ -117,10 +123,34 @@ export async function sweepLiquadations() {
           limitPrice: bankruptcyPrice.toString(),
         });
 
-        // 4. if the book could not absorb all the qty then run adl against the winning opposite side
-        const remaining = getPosition(posKey);
-        if (remaining && parseFloat(remaining.qty) > 0) {
-          await adlPosition(remaining, bankruptcyPrice);
+        // if the book could not absorb all the qty then run adl against the winning opposite side
+        // rem is the qty of the position here 
+        const remainingPostion = getPosition(posKey);
+        if (remainingPostion && parseFloat(remainingPostion.qty) > 0) {
+          await adlPosition(remainingPostion, bankruptcyPrice);
+        }
+
+        // 4. if the book filled better than bankruptcy price, route that leftover maintenance margin surplus to the reserve fund
+        const postCloseBal = getOrCreateBalance(pos.userId);
+        const postCloseAvail = parseFloat(postCloseBal.available_bal);
+        const liquidationSurplus = Math.max(0, postCloseAvail - availBeforeClose);
+
+        if (liquidationSurplus > 0) {
+          setBalance(pos.userId, {
+            available_bal: availBeforeClose.toString(),
+            locked_bal: postCloseBal.locked_bal,
+          });
+
+          await publisher.xAdd("db-events", "*", {
+            eventType: "WALLET_UPDATE",
+            payload: JSON.stringify({
+              userId: pos.userId,
+              amountAvail: availBeforeClose.toString(),
+              amountLocked: postCloseBal.locked_bal,
+            }),
+          });
+
+          await creditInsuranceFund(liquidationSurplus);
         }
 
         // 5. notify db-events so postgres marks any leftover orders cancelled and closes the position row

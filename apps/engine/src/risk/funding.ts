@@ -8,16 +8,20 @@ import {
   getBalance,
   setPosition,
   setBalance,
+  setPredictedFundingRate,
+  mirrorOrderBookDepth,
 } from "../state";
 import { computeLiquidationPrice } from "../positions";
 import { publisher } from "../streams/publisher";
 import { adlPosition } from "./adl";
 import { withEngineLock } from "../utils/engineLock";
+import { drawFromInsuranceFund } from "./insurance";
 
 // stores periodic (perp - mark) / mark samples per market so one last-minute trade cant swing the whole hour bro
 const premiumSamples = new Map<string, number[]>();
 
 function recordFundingSample() {
+  // this section gets pooled every 10 sec 
   if (getOrderBooksCount() === 0) return;
 
   for (const [marketKey, orderbook] of getAllOrderBooks()) {
@@ -40,9 +44,18 @@ function recordFundingSample() {
     list.push(spotPremium);
     // cap samples per market at 360 (1 hour at 10s intervals)
     if (list.length > 360) list.shift();
+    // here the list an array of the samples in the list 
     premiumSamples.set(marketKey, list);
+
+    // compute running twap and mirror into depth snapshot so ui displays the exact engine rate bro
+    const avg = list.reduce((acc, v) => acc + v, 0) / list.length;
+    const clamped = Math.min(Math.max(avg, -0.0005), 0.0005);
+    setPredictedFundingRate(marketKey, clamped.toFixed(6));
+    mirrorOrderBookDepth(marketKey);
   }
-}
+} 
+
+
 
 // this is the funtion is used for funding rate
 // uses twap premium samples + 3-pass zero-sum collection, payout, and adl cleanup under the engine lock
@@ -83,6 +96,8 @@ export async function fundingRate() {
         const sum = samples.reduce((acc, v) => acc + v, 0);
         premiumRate = sum / samples.length;
         premiumSamples.set(marketKey, []);
+        setPredictedFundingRate(marketKey, "0");
+        mirrorOrderBookDepth(marketKey);
       } else {
         premiumRate = markPrice > 0 ? (perpPrice - markPrice) / markPrice : 0;
       }
@@ -96,6 +111,9 @@ export async function fundingRate() {
       }
 
       let totalCollected = 0;
+
+      // these two sections here is the same as the two maps as one of the map is defined as the users who will receive the payment for 
+      // funding rate and the other will be the one that are already bankrupt 
       const recievers: Array<{ userId: string; paymentValue: number }> = [];
       const bankruptQueue: Array<{
         posKey: string;
@@ -139,6 +157,7 @@ export async function fundingRate() {
         let currentAvail = parseFloat(userBal.available_bal);
         let currentLocked = parseFloat(userBal.locked_bal);
 
+        // simple claculation for the user as we just deduct the balance from the user 
         if (currentAvail >= paymentValue) {
           currentAvail -= paymentValue;
           totalCollected += paymentValue;
@@ -154,6 +173,7 @@ export async function fundingRate() {
 
           const currentMargin = parseFloat(pos.margin);
 
+          // scoop the req from the margin now 
           if (currentMargin > shortfall) {
             totalCollected += paymentValue;
             const newMargin = currentMargin - shortfall;
@@ -165,7 +185,7 @@ export async function fundingRate() {
             // we should not remove the balance from the locked bal as that  balance is supposed to be deduted from 
             // the postion margin ; technically not deducted but assumed that it was deducted on a monitary bases 
             //currentLocked = Math.max(0, currentLocked);
-
+   
             const newLeverage = (notinalValue / newMargin).toFixed(2);
             const newLiqPrice = computeLiquidationPrice(
               pos.side,
@@ -188,16 +208,22 @@ export async function fundingRate() {
               }),
             });
           } else {
-            // if even the marigin is not enough then its bad debt wee have to cover it form our side
-
+            // if even the marigin is not enough then its bad debt wee have to cover it form our side , or we just 
+            // remove the users orders from the order book and then see if the locked balced that the user had is enough or not 
+            // this function clears the order book for the resting orders and then gives us the total colleted amout 
             const collectedAmount = await purgeUserOrderFromBook(pos.userId, pos.marketId, orderbook);
 
             currentLocked = Math.max(0, currentLocked - collectedAmount);
 
+            // this is how money uses still owes 
             const unpaidAfterMargin = shortfall - currentMargin;
+
             const recovered = Math.min(collectedAmount, unpaidAfterMargin);
+
+            // this is the money that the user did not had 
             const badDebt = unpaidAfterMargin - recovered;
 
+            // we also set the colleted amount here 
             currentAvail = collectedAmount - recovered;
 
             // this is the total value colleted form the user 
@@ -205,7 +231,7 @@ export async function fundingRate() {
 
             pos.margin = "0";
             setPosition(postionKey, pos);
-            // defer closing & POSITION_BANKRUPT to Pass 3
+            // defer closing & POSITION_BANKRUPT to Pass 3 as this is hte user that is bankrupt 
             bankruptQueue.push({
               posKey: postionKey,
               userId: pos.userId,
@@ -235,6 +261,18 @@ export async function fundingRate() {
 
       // this is the  loop to count how much payement we have to pay 
       const totalOwed = recievers.reduce((sum, r) => sum + r.paymentValue, 0);
+
+      // if bankrupt payers left a funding hole, pull from our exchange reserve first so winners dont get haircut bro
+      const fundingShortfall = Math.max(0, totalOwed - totalCollected);
+      if (fundingShortfall > 0) {
+        const coveredByReserve = await drawFromInsuranceFund(fundingShortfall);
+        totalCollected += coveredByReserve;
+        if (coveredByReserve > 0) {
+          console.warn(
+            `[INSURANCE_FUND] covered $${coveredByReserve.toFixed(4)} funding bad debt in ${marketKey}`,
+          );
+        }
+      }
 
       const payoutScale =
         totalOwed > 0 && totalCollected > 0
@@ -267,6 +305,7 @@ export async function fundingRate() {
 
       // PASS 3: close bankrupt positions (Reverse Order -> ADL fallback)
       for (const item of bankruptQueue) {
+        // this the adl fall back now 
         await executeReverseCloseOrder({
           userId: item.userId,
           marketId: item.marketId,

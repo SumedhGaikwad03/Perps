@@ -12,7 +12,41 @@ import {
   mirrorOrderBookDepth,
 } from "../state";
 import { publisher } from "../streams/publisher";
-import { updatePositionFills } from "../positions";
+import { updatePositionFills, computeLiquidationPrice } from "../positions";
+import { DEFAULT_TRADE_FEE_RATE, INSURANCE_FUND_USER_ID } from "../config";
+import { creditInsuranceFund } from "../risk";
+
+// small helper so both maker and taker fees run through one clean path bro
+// clamps to available_bal so all-in 100% margin orders never go negative or mint fake cash
+async function collectTradeFee(traderUserId: string, notionalUsd: number) {
+  if (traderUserId === INSURANCE_FUND_USER_ID || notionalUsd <= 0) return;
+
+  const bal = getBalance(traderUserId);
+  if (!bal) return;
+
+  const avail = parseFloat(bal.available_bal);
+  const rawFee = notionalUsd * DEFAULT_TRADE_FEE_RATE;
+  const actualFee = Math.min(avail, rawFee);
+
+  if (actualFee <= 0) return;
+
+  const updatedAvail = (avail - actualFee).toString();
+  setBalance(traderUserId, {
+    available_bal: updatedAvail,
+    locked_bal: bal.locked_bal,
+  });
+
+  await publisher.xAdd("db-events", "*", {
+    eventType: "WALLET_UPDATE",
+    payload: JSON.stringify({
+      userId: traderUserId,
+      amountAvail: updatedAvail,
+      amountLocked: bal.locked_bal,
+    }),
+  });
+
+  await creditInsuranceFund(actualFee);
+}
 
 export async function executeMatchingFunction(
   command: Extract<toEngine, { messageType: "CREATE_ORDER" }>,
@@ -391,6 +425,9 @@ export async function executeMatchingFunction(
         makerLeverage.toString(),
       );
 
+      // take a tiny 0.02% cut from the maker after position fills finish so closing trades can pay out of released pnl
+      await collectTradeFee(fill.makerUserId, fillQty * fillPrice);
+
       // now to record the taker and the maker id for db updation of postion
       // as its a set all the dublicated values are already handled
 
@@ -405,19 +442,14 @@ export async function executeMatchingFunction(
 
       const currentPosition = getPosition(posKey);
 
-      let liqPriceStr: string | null = null;
-      if (currentPosition) {
-        const entry = Number(currentPosition.entryPrice || 0);
-        const lev = Number(currentPosition.leverage || 1);
-        const mmr = 0.03;
-        if (entry > 0 && lev > 0) {
-          const liq =
-            currentPosition.side === "LONG"
-              ? Math.max(0, entry * (1 - 1 / lev + mmr))
-              : entry * (1 + 1 / lev - mmr);
-          liqPriceStr = liq.toFixed(2);
-        }
-      }
+      // reuse computeLiquidationPrice so db sync uses DefaultMrr just like position state
+      const liqPriceStr = currentPosition
+        ? computeLiquidationPrice(
+            currentPosition.side,
+            currentPosition.entryPrice,
+            currentPosition.leverage,
+          )
+        : null;
 
       // if the postion exist then we can just push that current postion to the db if the postion does not exist then that means
       // the postionn was deleted by the in memory array so we just update the size of the postion to be zero
@@ -581,6 +613,16 @@ export async function executeMatchingFunction(
         amountLocked: newLockedBal,
       }),
     });
+  }
+
+  // charge the taker trade fee on normal user/bot orders (skip internal liq/ADL closes where loopbackId is empty)
+  const isInternalRiskClose = loopbackId === "";
+  if (fills.length > 0 && !isInternalRiskClose) {
+    const totalFillNotional = fills.reduce(
+      (sum, f) => sum + parseFloat(f.qty) * parseFloat(f.price),
+      0,
+    );
+    await collectTradeFee(userId, totalFillNotional);
   }
   // the full order is now completed its order
 
