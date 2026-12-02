@@ -8,6 +8,7 @@ interface MarketState {
   orderbook: OrderbookData;
   trades: TradeFill[];
   markPrice: string;
+  insuranceFundBalance: string;
   setMarkets: (markets: Market[]) => void;
   setActiveMarket: (market: Market) => void;
   setOrderbook: (data: Partial<OrderbookData>) => void;
@@ -18,6 +19,7 @@ interface MarketState {
   addMarket: (market: Market) => void;
   fetchMarkets: () => Promise<Market[]>;
   fetchDepth: (marketId: string) => Promise<void>;
+  fetchInsuranceFund: () => Promise<void>;
 }
 
 export const useMarketStore = create<MarketState>((set, get) => ({
@@ -26,6 +28,7 @@ export const useMarketStore = create<MarketState>((set, get) => ({
   orderbook: { bids: [], asks: [] },
   trades: [],
   markPrice: "0",
+  insuranceFundBalance: "0",
 
   setMarkets: (markets) => {
     set((state) => {
@@ -87,6 +90,7 @@ export const useMarketStore = create<MarketState>((set, get) => ({
             bids: depthData.bids || [],
             asks: depthData.asks || [],
             lastTradedPrice: depthData.lastTradedPrice,
+            fundingRate: depthData.fundingRate,
           },
           markPrice:
             depthData.markPrice && parseFloat(depthData.markPrice) > 0
@@ -150,4 +154,19 @@ export const useMarketStore = create<MarketState>((set, get) => ({
   // guard to prevent no-op re-renders if price is identical 
   setMarkPrice: (price) =>
     set((state) => (state.markPrice === price ? state : { markPrice: price })),
+
+  // pull the latest reserve fund balance from backend so header + markets page stay fresh
+  fetchInsuranceFund: async () => {
+    try {
+      const data = await marketService.getInsuranceFund();
+      if (data?.balance !== undefined) {
+        set((state) => {
+          const next = String(data.balance);
+          return state.insuranceFundBalance === next ? state : { insuranceFundBalance: next };
+        });
+      }
+    } catch (e) {
+      console.error("Failed to fetch insurance fund balance:", e);
+    }
+  },
 }));

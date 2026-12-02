@@ -39,6 +39,11 @@ export const marketService = {
     const res = await api.get(`/market/depth?marketId=${marketId}`);
     return res.data?.data || res.data;
   },
+  // fetch the live exchange insurance fund balance for the dashboard banner bro
+  getInsuranceFund: async () => {
+    const res = await api.get("/insurance-fund");
+    return res.data?.data || res.data;
+  },
   createMarket: async (
     data: {
       symbol: string;

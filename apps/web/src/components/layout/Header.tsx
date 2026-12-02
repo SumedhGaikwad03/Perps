@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { ChevronDown, Plus, Minus, LogOut, Wallet, User as UserIcon, PlusCircle, PieChart } from "lucide-react";
+import { ChevronDown, Plus, Minus, LogOut, Wallet, User as UserIcon, PlusCircle, PieChart, ShieldCheck } from "lucide-react";
 import { useMarketStore } from "../../stores/useMarketStore";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { wsManager } from "../../services/websocket";
@@ -36,7 +36,16 @@ export const Header: React.FC<HeaderProps> = ({
   const activeMarket = useMarketStore((s) => s.activeMarket);
   const setActiveMarket = useMarketStore((s) => s.setActiveMarket);
   const markPrice = useMarketStore((s) => s.markPrice);
+  const insuranceFundBalance = useMarketStore((s) => s.insuranceFundBalance);
+  const fetchInsuranceFund = useMarketStore((s) => s.fetchInsuranceFund);
   const { user, wallet, isAuthenticated, logout, isAuthModalOpen, openAuthModal, closeAuthModal } = useAuthStore();
+
+  // poll the exchange reserve balance every 10s so traders can see the safety cushion live bro
+  useEffect(() => {
+    fetchInsuranceFund();
+    const timer = setInterval(fetchInsuranceFund, 10000);
+    return () => clearInterval(timer);
+  }, [fetchInsuranceFund]);
 
   useEffect(() => {
     const updateCountdown = () => {
@@ -54,17 +63,25 @@ export const Header: React.FC<HeaderProps> = ({
         `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
       );
 
-      // Read latest mark and perp price cleanly without thrashing timer
+      // Read live TWAP funding rate synced from engine first, fallback to spot estimate only if absent bro
       const currentStore = useMarketStore.getState();
-      const markNum = parseFloat(currentStore.markPrice || "0");
-      const lastNum = parseFloat(currentStore.activeMarket?.lastTradedPrice || "0");
-      if (markNum > 0 && lastNum > 0) {
-        const premium = (lastNum - markNum) / markNum;
-        const clamped = Math.min(Math.max(premium, -0.0005), 0.0005);
-        const pct = (clamped * 100).toFixed(4);
-        setFundingRate(`${clamped >= 0 ? "+" : ""}${pct}%`);
+      const rawEngineRate = currentStore.orderbook.fundingRate ?? currentStore.activeMarket?.fundingRate;
+      const engineRateNum = rawEngineRate !== undefined ? parseFloat(rawEngineRate) : NaN;
+
+      if (Number.isFinite(engineRateNum)) {
+        const pct = (engineRateNum * 100).toFixed(4);
+        setFundingRate(`${engineRateNum >= 0 ? "+" : ""}${pct}%`);
       } else {
-        setFundingRate("+0.0100%");
+        const markNum = parseFloat(currentStore.markPrice || "0");
+        const lastNum = parseFloat(currentStore.activeMarket?.lastTradedPrice || "0");
+        if (markNum > 0 && lastNum > 0) {
+          const premium = (lastNum - markNum) / markNum;
+          const clamped = Math.min(Math.max(premium, -0.0005), 0.0005);
+          const pct = (clamped * 100).toFixed(4);
+          setFundingRate(`${clamped >= 0 ? "+" : ""}${pct}%`);
+        } else {
+          setFundingRate("+0.0000%");
+        }
       }
     };
 
@@ -244,6 +261,19 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="hidden lg:block shrink-0">
               <div className="text-[10px] text-slate-400">Funding / Countdown</div>
               <div className="font-mono text-accent">{fundingRate} / {countdown}</div>
+            </div>
+
+            <div className="hidden lg:block shrink-0" title="Exchange Reserve Account (collects 0.02% trade fees & covers bad debt)">
+              <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                <ShieldCheck className="h-3 w-3 text-emerald-400" />
+                <span>Insurance Fund</span>
+              </div>
+              <div className="font-mono font-semibold text-emerald-400">
+                ${parseFloat(insuranceFundBalance || "0").toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </div>
             </div>
           </div>
         </div>

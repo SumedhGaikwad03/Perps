@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Search, TrendingUp, Activity, BarChart2, Zap, ArrowUpRight, Plus } from "lucide-react";
+import { Search, TrendingUp, Activity, BarChart2, Zap, ArrowUpRight, Plus, ShieldCheck } from "lucide-react";
 import { useMarketStore } from "../../stores/useMarketStore";
 import type { Market } from "../../types";
 
@@ -15,6 +15,7 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
   const markets = useMarketStore((s) => s.markets);
   const activeMarket = useMarketStore((s) => s.activeMarket);
   const markPrice = useMarketStore((s) => s.markPrice);
+  const insuranceFundBalance = useMarketStore((s) => s.insuranceFundBalance);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
 
@@ -65,7 +66,7 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
         </div>
 
         {/* Hero Stats Row */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
           <div className="rounded-xl border border-borderDark bg-panel p-4 shadow-sm">
             <div className="flex items-center justify-between text-slate-400">
               <span className="text-xs font-medium">24h Platform Volume</span>
@@ -117,6 +118,21 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
             </div>
             <div className="mt-1 text-[11px] text-slate-400 font-mono">
               ${parseFloat(markPrice && parseFloat(markPrice) > 0 ? markPrice : (activeMarket?.markPrice || activeMarket?.lastTradedPrice || "0")).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+            </div>
+          </div>
+
+          {/* Exchange reserve balance card so people can see how funded the insurance backstop is bro */}
+          <div className="rounded-xl border border-borderDark bg-panel p-4 shadow-sm">
+            <div className="flex items-center justify-between text-slate-400">
+              <span className="text-xs font-medium">Insurance Fund</span>
+              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+            </div>
+            <div className="mt-2 text-xl font-black text-emerald-400 font-mono">
+              ${parseFloat(insuranceFundBalance || "0").toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              <span className="text-xs font-normal text-slate-400 ml-1">USDC</span>
+            </div>
+            <div className="mt-1 text-[11px] text-slate-400">
+              0.02% trade fees & liq surplus
             </div>
           </div>
         </div>
@@ -252,9 +268,13 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
                           <div className="text-[10px] text-slate-500 font-sans">USDC</div>
                         </td>
 
-                        {/* Funding Rate */}
+                        {/* Funding Rate (live TWAP from engine) */}
                         <td className="py-3 px-4 font-mono text-accent">
-                          +0.0100%
+                          {(() => {
+                            const r = parseFloat(m.fundingRate || "0");
+                            if (!Number.isFinite(r)) return "+0.0000%";
+                            return `${r >= 0 ? "+" : ""}${(r * 100).toFixed(4)}%`;
+                          })()}
                         </td>
 
                         {/* Tick / Step */}
