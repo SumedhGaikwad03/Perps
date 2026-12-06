@@ -45,3 +45,6 @@ generated/
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Local runner logs
+logs/

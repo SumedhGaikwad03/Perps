@@ -2,6 +2,8 @@
   "name": "Perps",
   "private": true,
   "scripts": {
+    "start": "bun run scripts/start-all.ts",
+    "start:tabs": "bun run scripts/start-all.ts --tabs",
     "build": "turbo run build",
     "dev": "turbo run dev",
     "lint": "turbo run lint",
