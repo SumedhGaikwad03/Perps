@@ -36,10 +36,11 @@ export const OpenOrdersTable: React.FC = () => {
     setCancellingOrderId(order.orderId);
     try {
       await orderService.cancelOrder(order.orderId, order.marketId, order.side);
-      await fetchLiveUser();
     } catch (e) {
       console.error("Failed to cancel order:", e);
     } finally {
+      // always refresh live state even on 404 so already-filled ghost orders disappear right away bro
+      await fetchLiveUser();
       setCancellingOrderId(null);
     }
   };

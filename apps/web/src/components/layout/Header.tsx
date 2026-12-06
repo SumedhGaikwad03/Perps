@@ -105,9 +105,9 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      <header className="flex h-12 w-full shrink-0 items-center justify-between border-b border-borderDark bg-panel px-3 sm:px-4">
+      <header className="flex h-12 w-full shrink-0 items-center justify-between gap-2 border-b border-borderDark bg-panel px-3 sm:px-4">
         {/* Left: Brand + Market Selector + Key Stats */}
-        <div className="flex items-center gap-3 lg:gap-5 min-w-0">
+        <div className="flex items-center gap-2 xl:gap-3 min-w-0 overflow-hidden">
           {/* Brand Logo */}
           <div className="flex items-center gap-2 shrink-0">
             <span className="h-2.5 w-2.5 rounded-full bg-bid animate-pulse shadow-sm shadow-bid" />
@@ -224,12 +224,12 @@ export const Header: React.FC<HeaderProps> = ({
               className="flex items-center gap-1 rounded-lg border border-borderDark bg-canvas px-2 py-1 text-xs font-semibold text-slate-300 hover:border-accent hover:text-accent transition"
             >
               <PlusCircle className="h-3.5 w-3.5 text-accent" />
-              <span className="hidden sm:inline">Add Market</span>
+              <span className="hidden 2xl:inline">Add Market</span>
             </button>
           </div>
 
           {/* Real-time Ticker Metrics */}
-          <div className="hidden items-center gap-4 lg:gap-5 text-xs md:flex min-w-0">
+          <div className="hidden items-center gap-2.5 2xl:gap-4 text-xs md:flex min-w-0">
             <div className="shrink-0">
               <div className="text-[10px] text-slate-400">Mark Price</div>
               <div className={`font-mono font-bold ${isPositive ? "text-bid" : "text-ask"}`}>
@@ -244,14 +244,14 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             </div>
 
-            <div className="hidden xl:block shrink-0">
+            <div className="hidden 2xl:block shrink-0">
               <div className="text-[10px] text-slate-400">24h High</div>
               <div className="font-mono text-slate-200">
                 ${parseFloat(activeMarket?.high24h || "89500").toLocaleString()}
               </div>
             </div>
 
-            <div className="hidden xl:block shrink-0">
+            <div className="hidden 2xl:block shrink-0">
               <div className="text-[10px] text-slate-400">24h Low</div>
               <div className="font-mono text-slate-200">
                 ${parseFloat(activeMarket?.low24h || "87200").toLocaleString()}
@@ -263,12 +263,15 @@ export const Header: React.FC<HeaderProps> = ({
               <div className="font-mono text-accent">{fundingRate} / {countdown}</div>
             </div>
 
-            <div className="hidden lg:block shrink-0" title="Exchange Reserve Account (collects 0.02% trade fees & covers bad debt)">
-              <div className="flex items-center gap-1 text-[10px] text-slate-400">
+            <div
+              className="hidden md:block shrink-0 rounded-md bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5"
+              title="Exchange Reserve Account (collects 0.02% trade fees & covers bad debt)"
+            >
+              <div className="flex items-center gap-1 text-[10px] text-slate-300 leading-tight">
                 <ShieldCheck className="h-3 w-3 text-emerald-400" />
                 <span>Insurance Fund</span>
               </div>
-              <div className="font-mono font-semibold text-emerald-400">
+              <div className="font-mono text-[11px] font-semibold text-emerald-400 leading-tight">
                 ${parseFloat(insuranceFundBalance || "0").toLocaleString(undefined, {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,

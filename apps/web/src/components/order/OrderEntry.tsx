@@ -110,15 +110,17 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
         : effectivePrice * (1 + 1 / numericLev - mmr)
       : 0;
 
-  // Quick percentage sizing: if reduceOnly and position exists, size from position; otherwise from available margin
+  // Quick percentage sizing: floor to stepSize so Max never rounds above available balance bro
   const handlePercentageSize = (pct: number) => {
-    const step = parseFloat(activeMarket?.stepSize || "0.001");
-    const decimals = step < 1 ? (step.toString().split(".")[1] || "").length : 0;
+    const stepStr = activeMarket?.stepSize || "0.001";
+    const step = parseFloat(stepStr) || 0.001;
+    const decimals = stepStr.includes(".") ? (stepStr.split(".")[1] || "").length : 0;
 
     if (reduceOnly && activeMarketPosition) {
       const posQty = parseFloat(activeMarketPosition.qty || "0");
       if (posQty > 0) {
-        setQty((posQty * pct).toFixed(decimals));
+        const floored = Math.floor((posQty * pct) / step + 1e-12) * step;
+        setQty(floored.toFixed(decimals));
         return;
       }
     }
@@ -129,17 +131,25 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
     const targetMargin = availBal * pct;
     const targetNotional = targetMargin * lev;
     const calcQty = targetNotional / effectivePrice;
-    setQty(calcQty.toFixed(decimals));
+    const floored = Math.floor(calcQty / step + 1e-12) * step;
+    setQty(floored.toFixed(decimals));
   };
 
   const isLong = side === "BID";
 
-  // Direction validation for Reduce Only
+  // Direction & size validation for Reduce Only
+  const activePosQty = parseFloat(activeMarketPosition?.qty || "0");
   const isReduceDirectionInvalid =
     reduceOnly &&
     (!activeMarketPosition ||
       (activeMarketPosition.side === "SHORT" && !isLong) ||
       (activeMarketPosition.side === "LONG" && isLong));
+
+  const isReduceQtyExceeded =
+    reduceOnly &&
+    !!activeMarketPosition &&
+    !isReduceDirectionInvalid &&
+    numericQty > activePosQty;
 
   const reduceDirectionError = !activeMarketPosition
     ? `No active ${activeMarket?.symbol || "BTC_USDC"} position found to reduce.`
@@ -147,6 +157,8 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
     ? "You hold a SHORT position. Switch to Long / Buy to reduce it."
     : activeMarketPosition.side === "LONG" && isLong
     ? "You hold a LONG position. Switch to Short / Sell to reduce it."
+    : isReduceQtyExceeded
+    ? `Reduce quantity (${numericQty}) cannot exceed your open position (${activeMarketPosition.qty}).`
     : null;
 
   const isMarginExceeded = !reduceOnly && initialMargin > parseFloat(wallet.amountAvail || "0");
@@ -170,8 +182,8 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
       return;
     }
 
-    if (reduceOnly && isReduceDirectionInvalid) {
-      setError(reduceDirectionError || "Cannot place reduce-only order: invalid direction.");
+    if (reduceOnly && (isReduceDirectionInvalid || isReduceQtyExceeded)) {
+      setError(reduceDirectionError || "Cannot place reduce-only order: invalid direction or size.");
       return;
     }
 
@@ -187,8 +199,11 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
     setError(null);
     setSuccess(null);
 
-    const finalPrice = orderType === "LIMIT" ? normalizeDecimal(price.trim()) : undefined;
-    const finalQty = normalizeDecimal(qty.trim());
+    const finalPrice =
+      orderType === "LIMIT"
+        ? snapToTick(normalizeDecimal(price.trim()), activeMarket?.tickSize || "1")
+        : undefined;
+    const finalQty = snapToTick(normalizeDecimal(qty.trim()), activeMarket?.stepSize || "0.001");
 
     try {
       const res = await orderService.placeOrder({
@@ -265,7 +280,13 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
         </button>
         <button
           type="button"
-          onClick={() => setOrderType("MARKET")}
+          onClick={() => {
+            setOrderType("MARKET");
+            // market orders cant rest on the book as gtc so auto-switch to ioc bro
+            if (timeInForce === "GTC") {
+              setTimeInForce("IOC");
+            }
+          }}
           className={`text-xs font-semibold ${
             orderType === "MARKET" ? "text-accent border-b-2 border-accent pb-1" : "text-slate-400"
           }`}
@@ -301,6 +322,11 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                   step="any"
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
+                  onBlur={() => {
+                    if (price && parseFloat(price) > 0) {
+                      setPrice(snapToTick(price, activeMarket?.tickSize || "1"));
+                    }
+                  }}
                   placeholder="89000.00"
                   className="w-full rounded-lg border border-borderDark bg-canvas py-2 pl-3 pr-12 font-mono font-medium text-white focus:border-accent focus:outline-none"
                 />
@@ -327,6 +353,11 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                 step="any"
                 value={qty}
                 onChange={(e) => setQty(e.target.value)}
+                onBlur={() => {
+                  if (qty && parseFloat(qty) > 0) {
+                    setQty(snapToTick(qty, activeMarket?.stepSize || "0.001"));
+                  }
+                }}
                 placeholder="1.0"
                 className="w-full rounded-lg border border-borderDark bg-canvas py-2 pl-3 pr-14 font-mono font-medium text-white focus:border-accent focus:outline-none"
               />
@@ -353,9 +384,9 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
           </div>
 
           {/* Leverage Slider */}
-          <div>
+          <div className={reduceOnly ? "opacity-45 pointer-events-none" : ""}>
             <div className="flex justify-between text-[11px] text-slate-400">
-              <span>Leverage</span>
+              <span>Leverage {reduceOnly && <span className="text-[10px] text-slate-500">(N/A on Reduce Only)</span>}</span>
               <span className="font-mono font-bold text-accent">{leverage}x</span>
             </div>
             <input
@@ -363,9 +394,10 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
               min="1"
               max="50"
               step="1"
+              disabled={reduceOnly}
               value={leverage}
               onChange={(e) => setLeverage(e.target.value)}
-              className="mt-2 h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-surface accent-accent"
+              className="mt-2 h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-surface accent-accent disabled:cursor-not-allowed"
             />
             <div className="mt-1 flex justify-between text-[10px] text-slate-500 font-mono">
               <span>1x</span>
@@ -382,20 +414,30 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
               <span className="font-mono text-[10px] text-accent font-semibold">{timeInForce}</span>
             </div>
             <div className="grid grid-cols-3 gap-1 rounded-lg bg-canvas p-1 border border-borderDark">
-              {(["GTC", "IOC", "FOK"] as const).map((tif) => (
-                <button
-                  key={tif}
-                  type="button"
-                  onClick={() => setTimeInForce(tif)}
-                  className={`rounded py-1 text-center font-mono text-[11px] font-semibold transition ${
-                    timeInForce === tif
-                      ? "bg-accent/20 text-accent font-bold border border-accent/40"
-                      : "text-slate-400 hover:bg-surface hover:text-white"
-                  }`}
-                >
-                  {tif}
-                </button>
-              ))}
+              {(["GTC", "IOC", "FOK"] as const).map((tif) => {
+                // block gtc when order type is market since market orders execute immediately
+                const isBlocked = orderType === "MARKET" && tif === "GTC";
+                return (
+                  <button
+                    key={tif}
+                    type="button"
+                    disabled={isBlocked}
+                    title={isBlocked ? "Market orders cannot use GTC" : undefined}
+                    onClick={() => {
+                      if (!isBlocked) setTimeInForce(tif);
+                    }}
+                    className={`rounded py-1 text-center font-mono text-[11px] font-semibold transition ${
+                      isBlocked
+                        ? "opacity-35 cursor-not-allowed text-slate-600"
+                        : timeInForce === tif
+                        ? "bg-accent/20 text-accent font-bold border border-accent/40"
+                        : "text-slate-400 hover:bg-surface hover:text-white"
+                    }`}
+                  >
+                    {tif}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -490,8 +532,8 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
           </div>
         </div>
 
-        {/* Reduce Only Direction Warning */}
-        {reduceOnly && isReduceDirectionInvalid && (
+        {/* Reduce Only Direction / Size Warning */}
+        {reduceOnly && (isReduceDirectionInvalid || isReduceQtyExceeded) && (
           <div className="mt-1 rounded bg-amber-500/10 border border-amber-500/20 px-2.5 py-1.5 text-[11px] text-amber-400">
             {reduceDirectionError}
           </div>
@@ -510,9 +552,9 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
           ) : (
             <button
               type="submit"
-              disabled={loading || (reduceOnly ? isReduceDirectionInvalid : isMarginExceeded)}
+              disabled={loading || (reduceOnly ? (isReduceDirectionInvalid || isReduceQtyExceeded) : isMarginExceeded)}
               className={`w-full rounded-lg py-2.5 text-sm font-bold shadow-lg transition disabled:opacity-50 disabled:cursor-not-allowed ${
-                reduceOnly && isReduceDirectionInvalid
+                reduceOnly && (isReduceDirectionInvalid || isReduceQtyExceeded)
                   ? "bg-slate-700 text-amber-300 border border-amber-500/30"
                   : isMarginExceeded
                   ? "bg-slate-700 text-slate-400 border border-slate-600"
