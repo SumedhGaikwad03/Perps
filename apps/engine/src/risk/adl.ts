@@ -91,6 +91,8 @@ export async function adlPosition(
     );
 
     // now reduce the winning counterparty's postion by the exact same qty at settlePriceStr
+    // techniclly this is the losing counter here 
+    
     await updatePositionFills(
       target.userId,
       marketId,

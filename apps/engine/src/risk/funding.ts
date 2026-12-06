@@ -50,6 +50,7 @@ function recordFundingSample() {
     // compute running twap and mirror into depth snapshot so ui displays the exact engine rate bro
     const avg = list.reduce((acc, v) => acc + v, 0) / list.length;
     const clamped = Math.min(Math.max(avg, -0.0005), 0.0005);
+    // this is the place where we actully set the funding rate here 
     setPredictedFundingRate(marketKey, clamped.toFixed(6));
     mirrorOrderBookDepth(marketKey);
   }

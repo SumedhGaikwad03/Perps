@@ -9,8 +9,10 @@ export type TimeInForce = "GTC" | "FOK" | "IOC"
 export type OrderType = "LIMIT" | "MARKET"
 
 // the as const at the end makes this specifically as read only tokens 
+// it narrows the type here for the base token 
 export const SUPPORTED_BASE_TOKEN = ["BTC","SOL","ETH"] as const; 
 
+// by this logic we can do this as supported base token [0] is an type here 
 export type BaseToken = typeof SUPPORTED_BASE_TOKEN[number];
 
 
@@ -21,23 +23,28 @@ export type toEngine =  {
     amount : string  // this is the type 
 
 } |{
+    // this cancel order is only for the order in the orderbook 
     messageType : "CANCEL_ORDER",
     userId : string ,
-    orderId : string , // in a tradition sense we should let the http layer decide what need to be done but here we want high
-    // frequenct trades so we are making sure the number of jumps are limited and minimum 
+    orderId : string , 
+    // in a tradition sense we should let the http layer decide what need to be done but here we want high
+    // by checking the at what places the order exists and at what places it does not 
+    // frequenct trades so we are making sure the number of jumps are limited and minimum
+    // that is we would spicfy the order as much as we can here  
      marketId : string ,
-
      side : string ,
-}|{
+}
+|
+{
     messageType: "CREATE_MARKET", 
 
-    marketId : string ,
+    marketId : string,
 
     imgUrl? : string,
 
     slug : string , 
 
-    baseToken : BaseToken , 
+    baseToken : BaseToken, 
 
     symbol : string ,
 
@@ -46,8 +53,8 @@ export type toEngine =  {
     stepSize : string
 
 }
-
-| {
+| 
+{ 
 
     messageType : "CREATE_ORDER"
 
@@ -86,25 +93,10 @@ export type toEngine =  {
         userId : string ,
  
 
-    } | {
-
-        // i dont think this will be used that much ig this is a test endpoint now 
-
-        messageType : "MODIFY_ORDER"
-
-        userId : string ,
-
-        marketId : string ,
-
-        orderId : string ,
-
-        reduceOnly : true ,
-
-        side : orderSide,
-
-
-    } | {
-
+    } |
+    
+    {
+        
         messageType : "OFF_RAMP"
 
         userId: string ,
@@ -117,6 +109,7 @@ export type toEngine =  {
 
         loopbackId : string ;
         payload : string ;
+    
     }
 
     export type EngineResponseStatus = "SUCCESS" | "REJECTED" | "ERROR"
@@ -128,17 +121,18 @@ export type toEngine =  {
         status : EngineResponseStatus;
         data?: unknown;
         error?:string
+    
     } 
 
 
-    export interface Tradefill {
+export interface Tradefill {
 
     price : string ;
     qty : string ;
     makerUserId : string ;
     makerOrderId : string ;
     makerUserLeverage : string ;
-}
+} 
 
 export interface TradeExecutedPayload {
 

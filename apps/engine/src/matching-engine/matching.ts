@@ -19,6 +19,8 @@ import { creditInsuranceFund } from "../risk";
 // small helper so both maker and taker fees run through one clean path bro
 // clamps to available_bal so all-in 100% margin orders never go negative or mint fake cash
 async function collectTradeFee(traderUserId: string, notionalUsd: number) {
+  // if the bal of the trader is gone to 0 after making a trade then we will not chagre the trader as that would result in 
+  // in the minting of fake money in the system 
   if (traderUserId === INSURANCE_FUND_USER_ID || notionalUsd <= 0) return;
 
   const bal = getBalance(traderUserId);
@@ -51,7 +53,6 @@ async function collectTradeFee(traderUserId: string, notionalUsd: number) {
 export async function executeMatchingFunction(
   command: Extract<toEngine, { messageType: "CREATE_ORDER" }>,
   loopbackId: string,
-  streamEntryId: string,
 ) {
   // THE EXTRACT KEY WORD is used to narrow down the union types in the in the commons
   // this matching function is used by two of the endpoints in the system that makes this an common way
@@ -99,6 +100,7 @@ export async function executeMatchingFunction(
   }> = [];
 
   // we extract the type of order and then also find the matching sode that we would swap our order with
+  // bid is an buy order here tbh 
   const isBid = side === "BID";
 
   const opposingBook = isBid ? book.asks : book.bids;
@@ -137,11 +139,13 @@ export async function executeMatchingFunction(
       if (available_qty >= numQty) {
         break;
       }
+
     }
 
     // even at this point the availble qty is not enough to make the order
     // worth it to take this order now
     if (available_qty < numQty) {
+
       // TO MAKE THE TAKER GET BACK HIS COLLATERAL AS
 
       const bal = getOrCreateBalance(userId);
@@ -192,12 +196,9 @@ export async function executeMatchingFunction(
     // THIS LOOP WILL KEEP ON FILLING ORDER UNITL THE REMANING QTY IS ZERO OR THREE ARE NO SUTABLE ORDERS TO SWAP AGAINST
 
     // this remaing qty is for the current order that the user has
-    if (remaningQty <= 0){
-    
-     break ;
-    
+    if (remaningQty <= 0) {
+      break;
     } 
-
     const levelPrice = parseFloat(priceKey); // WE HAVE THE CURRENT BEST PRICE
     // the prices were already sorted so this made sense
 
@@ -205,9 +206,8 @@ export async function executeMatchingFunction(
       // at limit orders the best price for each table is defined as as we cant find a better price then we break it off
 
       if (isBid && levelPrice > numPrice) break; // ask price is greater than num price that is given to the system by user
-     
+
       if (!isBid && levelPrice < numPrice) break; // bid price is greater
-    
     }
 
     // is all is set for limit or simply the order is for market then
@@ -313,7 +313,9 @@ export async function executeMatchingFunction(
       } else {
         // update maker resting order in redis open_orders mirror with new filledQty and status
         publisher
-          .hSet(
+        // this hash set has 3 values that it takes as the hash value, the id  and then the  actual response for the object 
+
+              .hSet(
             `user:${restingOrder.userId}:open_orders`,
             restingOrder.originalOrderId,
             JSON.stringify({
@@ -753,7 +755,7 @@ export async function executeOrder(
   loopbackId: string,
   streamEntryId: string,
 ) {
-  return executeMatchingFunction(command, loopbackId, streamEntryId);
+  return executeMatchingFunction(command, loopbackId);
 }
 
 // Precision validation re-exports

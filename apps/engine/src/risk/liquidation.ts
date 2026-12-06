@@ -23,6 +23,9 @@ import { creditInsuranceFund } from "./insurance";
 export async function sweepLiquadations() {
   if (getPositionsCount() === 0 || getMarkPricesCount() === 0) return;
 
+  // this engine lock function doesnt let anyone interfear with the engine while it is process and chagine some thing in the 
+  // engine itself 
+  
   await withEngineLock(async () => {
     if (getPositionsCount() === 0 || getMarkPricesCount() === 0) return;
 

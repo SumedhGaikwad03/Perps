@@ -15,7 +15,8 @@ redisClient.connect().catch((err) => {
 
 const INSURANCE_FUND_USER_ID = "exchange_insurance_fund";
 
-// grab the live exchange reserve balance from redis first (since the engine mirrors every fee & liq there instantly)
+// grab the live exchange reserve balance from redis first (since the engine mirrors 
+// every fee & liq there instantly)
 // and fall back to postgres wallet if redis hasnt synced yet bro
 async function fetchInsuranceFundBalance(): Promise<string> {
   try {

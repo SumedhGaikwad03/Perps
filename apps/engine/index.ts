@@ -38,7 +38,8 @@ if(!lastSnapshotStreamId){
   await replayStreamCatchUp(clientRead , lastSnapshotStreamId) ;
 }
 
-// make sure our own exchange insurance fund account exists in db, ram, and redis before trades start coming in
+// make sure our own exchange insurance fund account exists in db, ram, and redis
+//  before trades start coming in
 await ensureInsuranceFundAccount();
 
 console.log("Engine state ready . ");

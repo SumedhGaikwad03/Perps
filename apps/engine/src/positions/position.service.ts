@@ -191,5 +191,4 @@ export async function updatePositionFills(
       liquidationPrice: computeLiquidationPrice(existingPosition.side, existingPosition.entryPrice, currentLevStr),
     });
   }
-
 }

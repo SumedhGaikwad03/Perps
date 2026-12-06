@@ -6,6 +6,7 @@ import { publisher } from "../streams/publisher";
 
 // basically this file manages the exchange's own reserve / insurance fund account bro
 // every trade throws a tiny 0.02% cut in here, plus leftover margin from liquidations,
+// we dont wait for the full liquadation but we live on the an margin of 2.5 percent margin here 
 // and whenever someone goes bankrupt on funding we pull from here before cutting winners short
 
 // make sure the exchange reserve user exists in postgres and ram on startup bro
@@ -46,7 +47,8 @@ export async function ensureInsuranceFundAccount(): Promise<void> {
     const bal = getOrCreateBalance(INSURANCE_FUND_USER_ID);
     setBalance(INSURANCE_FUND_USER_ID, bal);
   }
-}
+} 
+
 
 // quick getter so anything in the engine can check how much money the reserve has right now
 export function getInsuranceFundBalance(): number {
@@ -92,6 +94,8 @@ export async function drawFromInsuranceFund(neededAmount: number): Promise<numbe
   const dCovered = Decimal.min(dAvail, new Decimal(neededAmount));
   const newAvail = dAvail.minus(dCovered).toString();
 
+  // the balace here rm=amps uo auto maticalyy when we credit thr trades from the user and the taker
+  // in the taker users transactions 
   setBalance(INSURANCE_FUND_USER_ID, {
     available_bal: newAvail,
     locked_bal: bal.locked_bal,
