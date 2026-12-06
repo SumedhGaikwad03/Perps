@@ -44,7 +44,7 @@ export class MarketMakerBot {
         public baseToken: string,
         public tickSize: string = "1",
         public stepSize: string = "0.001",
-        private baseQty: number = 0.05
+        private baseQty: number = 0.15
     ) {}
 
     // this is the main orchratoer that handles the execution for the two functions define below

@@ -26,15 +26,15 @@ export const MM_CONFIG = {
     requoteIntervalMs: 1500,
     minAvailableBalances : 500_000,
     refillAmount : 5_000_000,
-    maxInventoryQty : 25,
+    maxInventoryQty : 75,
 };
 
 // this is the taker bot config that works upon here
 export const TAKER_CONFIG = {
     minIntervalMs : 900,
     maxIntervalMs : 1800,
-    minQty : 0.006,
-    maxQty : 0.024,
+    minQty : 0.018,
+    maxQty : 0.072,
     burstProbability : 0.15,
 };
 
