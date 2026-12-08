@@ -7,6 +7,9 @@ import { getMarkPrice, getPredictedFundingRate } from "./prices";
 // Master register that keeps all the order books in the engine
 const orderBooks = new Map<string, OrderBook>();
 
+// in-memory index of resting open orders per userId so USER_SNAPSHOT builds in O(1) from RAM bro
+const userOpenOrders = new Map<string, Map<string, any>>();
+
 // Base token market map: Maps base token ("BTC", "ETH", "SOL") to marketIds
 const baseTokenToMarkets = new Map<string, string[]>(
   Object.entries(DEFAULT_BASE_TOKEN_MAP),
@@ -129,35 +132,65 @@ export function addMarketToBaseToken(baseToken: string, marketId: string): void 
 // Clears all order books and resets base token mappings (used for test resets).
 export function clearOrderBooks(): void {
   orderBooks.clear();
+  userOpenOrders.clear();
   baseTokenToMarkets.clear();
   for (const [token, markets] of Object.entries(DEFAULT_BASE_TOKEN_MAP)) {
     baseTokenToMarkets.set(token, [...markets]);
   }
 }
 
-// this is the function that would mirror open order back to the 
-export function MirrorOpenOrder(order : any) : void {
-  if(!publisher.isOpen){
-    return;
-  } 
-  const payloadToStore = {
-    ...order,
-    filledQty: (order as any).filledQty || "0",
-    status: (order as any).status || ((order as any).filledQty && parseFloat((order as any).filledQty) > 0 ? "PARTIALLY_FILLED" : "OPEN"),
-  };
-
-  // we are naming this field as with the data as order.orderId as a single user can have many orders 
-  publisher.hSet(`user:${order.userId}:open_orders`, order.orderId , JSON.stringify(payloadToStore))
-  .catch((err)=> console.log("THERE HAS BEEN AN ERROR BROOO.."));
+// returns all resting open orders for a user straight from engine RAM bro
+export function getUserOpenOrdersSnapshot(userId: string): any[] {
+  const userOrders = userOpenOrders.get(userId);
+  return userOrders ? Array.from(userOrders.values()) : [];
 }
 
-export function DeleteMirrordOpenOrder(userId : string , orderId : string ){
+// this is the function that would mirror open order back to the 
+export function MirrorOpenOrder(order: any): void {
+  const book = orderBooks.get(order.marketId);
+  const payloadToStore = {
+    ...order,
+    symbol: order.symbol || book?.symbol || "",
+    filledQty: (order as any).filledQty || "0",
+    status:
+      (order as any).status ||
+      ((order as any).filledQty && parseFloat((order as any).filledQty) > 0
+        ? "PARTIALLY_FILLED"
+        : "OPEN"),
+  };
 
-  if(!publisher.isOpen){
+  // keep RAM open_orders index in sync even before async redis hSet finishes bro
+  let ordersMap = userOpenOrders.get(order.userId);
+  if (!ordersMap) {
+    ordersMap = new Map<string, any>();
+    userOpenOrders.set(order.userId, ordersMap);
+  }
+  ordersMap.set(order.orderId, payloadToStore);
 
-    return ;
+  if (!publisher.isOpen) {
+    return;
+  }
+
+  // we are naming this field as with the data as order.orderId as a single user can have many orders 
+  publisher
+    .hSet(`user:${order.userId}:open_orders`, order.orderId, JSON.stringify(payloadToStore))
+    .catch((err) => console.log("THERE HAS BEEN AN ERROR BROOO..", err));
+}
+
+export function DeleteMirrordOpenOrder(userId: string, orderId: string) {
+  const ordersMap = userOpenOrders.get(userId);
+  if (ordersMap) {
+    ordersMap.delete(orderId);
+    if (ordersMap.size === 0) {
+      userOpenOrders.delete(userId);
+    }
+  }
+
+  if (!publisher.isOpen) {
+    return;
   }
   // we delete that pirtuclar order in the engine 
-  publisher.hDel(`user:${userId}:open_orders`, orderId ) 
-  .catch((err)=> console.log("THERE HAS BEEN ERROR AS", err));
+  publisher
+    .hDel(`user:${userId}:open_orders`, orderId)
+    .catch((err) => console.log("THERE HAS BEEN ERROR AS", err));
 }

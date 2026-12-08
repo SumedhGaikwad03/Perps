@@ -10,6 +10,7 @@ import {
   setBalance,
   setPredictedFundingRate,
   mirrorOrderBookDepth,
+  publishUserSnapshot,
 } from "../state";
 import { computeLiquidationPrice } from "../positions";
 import { publisher } from "../streams/publisher";
@@ -124,6 +125,8 @@ export async function fundingRate() {
         qty: string;
         badDebt: number;
       }> = [];
+
+      const affectedFundingUsers = new Set<string>();
 
       // now as we have the preminum rate we now have to iterate
       for (const [postionKey, pos] of Array.from(getAllPositions())) {
@@ -248,6 +251,7 @@ export async function fundingRate() {
           available_bal: currentAvail.toString(),
           locked_bal: currentLocked.toString(),
         });
+        affectedFundingUsers.add(pos.userId);
 
         // time to persisit this data to the db
         await publisher.xAdd("db-events", "*", {
@@ -292,6 +296,7 @@ export async function fundingRate() {
             available_bal: newAvail.toString(),
             locked_bal: receverBal.locked_bal,
           });
+          affectedFundingUsers.add(r.userId);
 
           await publisher.xAdd("db-events", "*", {
             eventType: "WALLET_UPDATE",
@@ -334,6 +339,11 @@ export async function fundingRate() {
         console.warn(
           `[FUNDING_INSOLVANCY] has happend for this ${item.userId} in the market ${item.marketId} for ${item.badDebt}`,
         );
+      }
+
+      // push fresh wallet/position snapshots for all non-bot users touched by this funding tick bro
+      for (const uid of affectedFundingUsers) {
+        publishUserSnapshot(uid);
       }
     }
   });

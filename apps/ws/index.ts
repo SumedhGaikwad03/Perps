@@ -110,6 +110,63 @@ for(const ws of sockets ){
 
 }); 
 
+// push cached balances, positions, and open orders to an authenticated ws client so it hydrates on connect bro
+async function sendUserSnapshot(
+  ws: ServerWebSocket<SocketData>,
+  userId: string,
+): Promise<void> {
+  try {
+    const [rawBalances, rawPositions, rawOpenOrders] = await Promise.all([
+      redisReader.hGet(`user:${userId}:balances`, "data"),
+      redisReader.hGetAll(`user:${userId}:positions`),
+      redisReader.hGetAll(`user:${userId}:open_orders`),
+    ]);
+
+    const balances = rawBalances
+      ? JSON.parse(rawBalances)
+      : { available_bal: "0", locked_bal: "0" };
+
+    const positions = rawPositions
+      ? Object.values(rawPositions).map((s) => JSON.parse(s))
+      : [];
+
+    const openOrders = rawOpenOrders
+      ? Object.values(rawOpenOrders)
+          .map((s) => {
+            try {
+              return JSON.parse(s);
+            } catch {
+              return null;
+            }
+          })
+          .filter((o) => {
+            if (!o) return false;
+            if (o.status === "FILLED" || o.status === "CANCELLED") return false;
+            const q = parseFloat(o.qty || "0");
+            const f = parseFloat(o.filledQty || "0");
+            if (q > 0 && f >= q) return false;
+            return true;
+          })
+      : [];
+
+    if (ws.readyState === 1) {
+      ws.send(
+        JSON.stringify({
+          channel: userId,
+          data: {
+            eventType: "USER_SNAPSHOT",
+            balances,
+            positions,
+            openOrders,
+          },
+        }),
+      );
+    }
+  } catch (err) {
+    console.error(`[WS] Failed to send initial USER_SNAPSHOT for ${userId}:`, err);
+  }
+}
+
 // we now need to stat the bun server to init in the system 
 // need to start to understad this form here 
 
@@ -153,6 +210,7 @@ const server = Bun.serve<SocketData>({
             }
             // if the user has a websocket then we just add this websockrt to the users list 
             userSocket.get(ws.data.userId)!.add(ws);
+            sendUserSnapshot(ws, ws.data.userId).catch(() => {});
         }
         // this web socket then sends the connected data to the newly made socket here 
         ws.send(JSON.stringify({type: "connected", id: ws.data.id}));
@@ -187,6 +245,7 @@ const server = Bun.serve<SocketData>({
         userSocket.get(decoded.userId)?.add(ws);
 
         ws.send(JSON.stringify({type : "authenticated" , userId : decoded.userId}));
+        await sendUserSnapshot(ws, decoded.userId);
 
     }catch(err){
         ws.send(JSON.stringify({type: "error", message : "token not vaild broo" }));

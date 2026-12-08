@@ -4,6 +4,7 @@ import {
   getOrCreateBalance,
   getBalance,
   setBalance,
+  publishUserSnapshot,
 } from "../state";
 import { publisher } from "../streams/publisher";
 
@@ -75,15 +76,8 @@ export async function handleOnRamp(
         }),
       });
 
-      // publish to real-time websocket user channel so frontend updates immediately with the new bal 
-      publisher.publish(
-        `pub:user:${userId}`,
-        JSON.stringify({
-          eventType: "WALLET_UPDATE",
-          amountAvail: newBalance,
-          amountLocked: currentBalances.locked_bal,
-        })
-      );
+      // push full user snapshot so frontend updates wallet immediately without extra http poll bro
+      publishUserSnapshot(userId);
 
       await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
       return;
@@ -152,6 +146,8 @@ export async function handleOffRamp(
         error: "",
         data: "THE_AMOUNT_WAS_TRANSFERED_BRO",
       });
+
+      publishUserSnapshot(userId);
 
       await clientRead.xAck(STREAM_KEY,ENGINE_GROUP,streamEntryId);
      return; 

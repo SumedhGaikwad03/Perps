@@ -10,6 +10,7 @@ import {
   MirrorOpenOrder,
   DeleteMirrordOpenOrder,
   mirrorOrderBookDepth,
+  publishUserSnapshot,
 } from "../state";
 import { flushDbEvents, publisher } from "../streams/publisher";
 import { updatePositionFills, computeLiquidationPrice } from "../positions";
@@ -63,7 +64,6 @@ function collectTradeFee(
 export async function executeMatchingFunction(
   command: Extract<toEngine, { messageType: "CREATE_ORDER" }>,
   loopbackId: string,
-  batchDbEvents?: DbEventEntry[],
 ) {
   // THE EXTRACT KEY WORD is used to narrow down the union types in the in the commons
   // this matching function is used by two of the endpoints in the system that makes this an common way
@@ -73,8 +73,8 @@ export async function executeMatchingFunction(
   const { userId, marketId, side, qty, price, orderType, leverage, orderId } =
     command;
 
-  // when batchDbEvents is passed in (e.g. BATCH_QUOTES), append into it and let the caller flush once bro
-  const dbEvents: DbEventEntry[] = batchDbEvents ?? []; 
+    const dbEvents : DbEventEntry[]=[]; 
+    const snapshotUsers = new Set<string>([userId]);
 
   // time to destruture the counts here
 
@@ -204,26 +204,19 @@ export async function executeMatchingFunction(
       //   }),
       // });
 
-      if (!batchDbEvents) {
-        if (loopbackId) {
-          await publisher.xAdd("to-backend", "*", {
-            loopbackId,
-            status: "REJECTED",
-            data: "",
-            error: "THE_FOK_ORDER_IS_NOT_POSSIBLE_BRO_NOT_ENOUGH_QTY",
-          });
-        }
-
-        await flushDbEvents(dbEvents);
+      if (loopbackId) {
+        await publisher.xAdd("to-backend", "*", {
+          loopbackId,
+          status: "REJECTED",
+          data: "",
+          error: "THE_FOK_ORDER_IS_NOT_POSSIBLE_BRO_NOT_ENOUGH_QTY",
+        });
       }
 
-      return {
-        orderId,
-        status: "CANCELLED" as const,
-        executedQty: "0",
-        remainingQty: qty,
-        fills,
-      };
+      await flushDbEvents(dbEvents);
+      publishUserSnapshot(userId);
+
+      return;
     }
   }
 
@@ -348,31 +341,21 @@ export async function executeMatchingFunction(
           restingOrder.originalOrderId,
         );
       } else {
-        // update maker resting order in redis open_orders mirror with new filledQty and status
-        publisher
-        // this hash set has 3 values that it takes as the hash value, the id  and then the  actual response for the object 
-
-              .hSet(
-            `user:${restingOrder.userId}:open_orders`,
-            restingOrder.originalOrderId,
-            JSON.stringify({
-              orderId: restingOrder.originalOrderId,
-              userId: restingOrder.userId,
-              marketId,
-              orderType: "LIMIT",
-              side: isBid ? "ASK" : "BID",
-              price: priceKey,
-              qty: restingOrder.qty,
-              filledQty: restingOrder.filledQty,
-              status: "PARTIALLY_FILLED",
-              lockedMargin: restingOrder.lockedMargin,
-              reduceOnly: restingOrder.reduceOnly,
-              createdAt: Date.now(),
-            }),
-          )
-          .catch((err) =>
-            console.error("Error updating maker open order in Redis:", err),
-          );
+        // update maker resting order via MirrorOpenOrder so BOTH RAM index and redis open_orders stay synced bro
+        MirrorOpenOrder({
+          orderId: restingOrder.originalOrderId,
+          userId: restingOrder.userId,
+          marketId,
+          orderType: "LIMIT",
+          side: isBid ? "ASK" : "BID",
+          price: priceKey,
+          qty: restingOrder.qty,
+          filledQty: restingOrder.filledQty,
+          status: "PARTIALLY_FILLED",
+          lockedMargin: restingOrder.lockedMargin,
+          reduceOnly: restingOrder.reduceOnly,
+          createdAt: Date.now(),
+        });
       }
 
       // if all the oders at the order book are eaten then we delete that price level
@@ -489,6 +472,7 @@ export async function executeMatchingFunction(
 
       affectedUsers.add(userId);
       affectedUsers.add(fill.makerUserId);
+      snapshotUsers.add(fill.makerUserId);
     }
 
     // now the loop to update the postion as
@@ -777,37 +761,31 @@ export async function executeMatchingFunction(
       .catch((err) => console.error("Error publishing trades by symbol:", err));
   }
 
-  // skip per-order depth/db flush when running inside a batch — caller flushes once for all quotes bro
-  if (!batchDbEvents) {
-    mirrorOrderBookDepth(marketId);
+  mirrorOrderBookDepth(marketId);
 
-    // flush all queued matching db-events in one atomic redis multi() round-trip bro
-    await flushDbEvents(dbEvents);
-
-    if (loopbackId) {
-      await publisher.xAdd("to-backend", "*", {
-        loopbackId,
-        status: "SUCCESS",
-        data: JSON.stringify({
-          orderId,
-          marketId,
-          status: finalStatus,
-          exuctedQty: executedQtyStr,
-          remaningQty: remaningQtyStr,
-          fills,
-        }),
-        error: " ", // keeping it at top level so its easy to exectue at the top level
-      });
-    }
+  // push full RAM state snapshots to every touched non-bot user so UI doesnt need to poll /user/live bro
+  for (const uid of snapshotUsers) {
+    publishUserSnapshot(uid);
   }
 
-  return {
-    orderId,
-    status: finalStatus,
-    executedQty: executedQtyStr,
-    remainingQty: remaningQtyStr,
-    fills,
-  };
+  // flush all queued matching db-events in one atomic redis multi() round-trip bro
+  await flushDbEvents(dbEvents);
+
+  if (loopbackId) {
+    await publisher.xAdd("to-backend", "*", {
+      loopbackId,
+      status: "SUCCESS",
+      data: JSON.stringify({
+        orderId,
+        marketId,
+        status: finalStatus,
+        exuctedQty: executedQtyStr,
+        remaningQty: remaningQtyStr,
+        fills,
+      }),
+      error: " ", // keeping it at top level so its easy to exectue at the top level
+    });
+  }
 }
 
 // Creates an empty price level

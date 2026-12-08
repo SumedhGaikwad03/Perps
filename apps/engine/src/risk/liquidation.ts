@@ -9,6 +9,7 @@ import {
   getMarkPrice,
   getOrCreateBalance,
   setBalance,
+  publishUserSnapshot,
 } from "../state";
 import { type DbEventEntry } from "../types";
 import { publisher , flushDbEvents } from "../streams/publisher";
@@ -177,6 +178,8 @@ export async function sweepLiquadations() {
         console.warn(
           `[LIQUIDATION] closed ${pos.userId} ${pos.side} ${pos.qty} in ${pos.marketId} (mark: ${rawPrice}, bankruptcy: ${bankruptcyPrice.toFixed(2)})`,
         );
+
+        publishUserSnapshot(pos.userId);
       }
     }
 

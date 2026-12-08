@@ -94,6 +94,17 @@ export function getAllPositions(): IterableIterator<[string, Position]> {
   return Positions.entries(); 
 }
 
+// Returns all active open positions for a single user straight from RAM bro
+export function getUserPositionsSnapshot(userId: string): Position[] {
+  const result: Position[] = [];
+  for (const pos of Positions.values()) {
+    if (pos.userId === userId && parseFloat(pos.qty || "0") > 0) {
+      result.push(pos);
+    }
+  }
+  return result;
+}
+
 // Clears all positions from memory (used for test teardown/resets).
 export function clearPositions(): void {
   Positions.clear();

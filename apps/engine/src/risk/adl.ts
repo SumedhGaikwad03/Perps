@@ -4,6 +4,7 @@ import {
   getAllPositions,
   getPosition,
   deletePosition,
+  publishUserSnapshot,
 } from "../state";
 import {
   updatePositionFills,
@@ -135,6 +136,8 @@ export async function adlPosition(
       eventType: "POSITION_UPDATED",
       payload: JSON.stringify(targetPayload),
     });
+
+    publishUserSnapshot(target.userId);
 
     dLeftQty = dLeftQty.minus(dMatchQty);
   }
