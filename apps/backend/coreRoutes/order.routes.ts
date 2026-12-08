@@ -228,3 +228,89 @@ orderRouter.post(`/exitPosition`, authmiddleware, async (req: any, res) => {
     return res.status(500).json({ message: "Internal Server Error", details: String(error) });
   }
 });
+
+// batch cancel + place quotes in one shot so market makers dont fire 28 http requests per requote bro
+orderRouter.post(`/order/batch`, authmiddleware, async (req: any, res) => {
+  try {
+    const userId = req.userId;
+    const { marketId, cancels = [], orders = [] } = req.body;
+
+    if (!marketId || typeof marketId !== "string" || marketId.trim() === "") {
+      return res.status(400).json({ message: "Invalid marketId" });
+    }
+
+    if (!Array.isArray(cancels) || !Array.isArray(orders)) {
+      return res.status(400).json({ message: "cancels and orders must be arrays" });
+    }
+
+    // cap batch size so one request cant hog the engine lock for too long bro
+    if (cancels.length > 50 || orders.length > 50) {
+      return res.status(400).json({ message: "Batch size exceeds max limit of 50" });
+    }
+
+    const validCancels: Array<{ orderId: string; side: "BID" | "ASK" }> = [];
+    for (const c of cancels) {
+      if (!c?.orderId || typeof c.orderId !== "string" || (c.side !== "BID" && c.side !== "ASK")) {
+        return res.status(400).json({ message: "Invalid cancel entry in batch" });
+      }
+      validCancels.push({ orderId: c.orderId, side: c.side });
+    }
+
+    const preparedOrders: Array<{
+      orderId: string;
+      side: "BID" | "ASK";
+      price: string;
+      qty: string;
+      leverage: string;
+    }> = [];
+
+    for (const o of orders) {
+      if (o?.side !== "BID" && o?.side !== "ASK") {
+        return res.status(400).json({ message: "Invalid side in batch orders" });
+      }
+      const numQty = Number(o.qty);
+      const numPrice = Number(o.price);
+      const numLev = Number(o.leverage ?? 10);
+      if (
+        !Number.isFinite(numQty) ||
+        numQty <= 0 ||
+        !Number.isFinite(numPrice) ||
+        numPrice <= 0 ||
+        !Number.isFinite(numLev) ||
+        numLev <= 0
+      ) {
+        return res.status(400).json({ message: "Invalid qty, price, or leverage in batch orders" });
+      }
+
+      preparedOrders.push({
+        orderId: Bun.randomUUIDv7(),
+        side: o.side,
+        price: o.price.toString(),
+        qty: o.qty.toString(),
+        leverage: numLev.toString(),
+      });
+    }
+
+    const engineReply: any = await loopback({
+      messageType: "BATCH_QUOTES",
+      userId,
+      marketId,
+      cancels: validCancels,
+      orders: preparedOrders,
+    });
+
+    if (engineReply?.status === "REJECTED") {
+      return res.status(400).json({ message: engineReply.error || "Batch quotes rejected" });
+    }
+
+    const parsedReply = typeof engineReply === "string" ? JSON.parse(engineReply) : engineReply;
+
+    return res.status(200).json({
+      message: "Batch quotes processed",
+      data: parsedReply,
+    });
+  } catch (error) {
+    console.error("batch quotes error:", error);
+    return res.status(500).json({ message: "Internal Server Error", details: String(error) });
+  }
+});
