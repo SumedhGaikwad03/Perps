@@ -102,22 +102,6 @@ export type toEngine =  {
         userId: string ,
         
         amount : string ,
-    } | {
-        // single message batch replace for market makers so 1 redis msg swaps the whole ladder bro
-        messageType : "BATCH_QUOTES",
-        userId : string ,
-        marketId : string ,
-        cancels : Array<{
-            orderId : string ,
-            side : orderSide ,
-        }>,
-        orders : Array<{
-            orderId : string ,
-            qty : string ,
-            price : string ,
-            side : orderSide ,
-            leverage : string ,
-        }>,
     }
 
 
