@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { useUserStore } from "../../stores/useUserStore";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useMarketStore } from "../../stores/useMarketStore";
+import { wsManager } from "../../services/websocket";
 import { PositionsTable } from "../positions/PositionsTable";
 import { OpenOrdersTable } from "../positions/OpenOrdersTable";
 import { TradeHistoryTable } from "../positions/TradeHistoryTable";
@@ -13,29 +14,22 @@ interface BottomTabsProps {
 export const BottomTabs: React.FC<BottomTabsProps> = ({ onNavigateToPortfolio }) => {
   const [activeTab, setActiveTab] = useState<"positions" | "orders" | "trades">("positions");
   const { positions, openOrders, tradeHistory, fetchLiveUser, fetchTradeHistory } = useUserStore();
-  const { wallet, isAuthenticated, fetchWallet } = useAuthStore();
+  const { wallet, isAuthenticated, setWallet } = useAuthStore();
   const markPrice = useMarketStore((s) => s.markPrice);
   const activeMarket = useMarketStore((s) => s.activeMarket);
 
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    const interval = setInterval(() => {
-      fetchLiveUser();
-      fetchWallet();
-    }, 3000);
-    return () => clearInterval(interval);
-  }, [isAuthenticated]);
-
-  const handleTabChange = (tab: "positions" | "orders" | "trades") => {
+  // no 3s polling loop anymore since ws pushes USER_SNAPSHOT live from the engine bro
+  const handleTabChange = async (tab: "positions" | "orders" | "trades") => {
     setActiveTab(tab);
-    if (isAuthenticated) {
-      if (tab === "trades") {
-        // fetch past fills on tab click instead of hammering postgres every 3s bro
-        fetchTradeHistory();
-      } else {
-        fetchLiveUser();
-        fetchWallet();
-      }
+    if (!isAuthenticated) return;
+
+    if (tab === "trades") {
+      // fetch past fills from postgres only on demand
+      fetchTradeHistory();
+    } else if (!wsManager.isConnected()) {
+      // http fallback only when ws is temporarily disconnected
+      const latestWallet = await fetchLiveUser();
+      if (latestWallet) setWallet(latestWallet);
     }
   };
 

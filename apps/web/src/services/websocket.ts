@@ -177,6 +177,10 @@ class WebSocketManager {
     this.subscribeToMarket(newSymbol);
   }
 
+  public isConnected(): boolean {
+    return Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
+  }
+
   public authenticate(token: string) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.send({ action: "auth", token });
@@ -249,13 +253,21 @@ class WebSocketManager {
       return;
     }
 
+    // full user state snapshot pushed straight from engine RAM or ws initial auth (zero http polling bro)
+    if (data && data.eventType === "USER_SNAPSHOT") {
+      const wallet = useUserStore.getState().hydrateSnapshot(data);
+      if (wallet) {
+        useAuthStore.getState().setWallet(wallet);
+      }
+      return;
+    }
+
     // real-time wallet update (WALLET_UPDATE)
     if (data && data.eventType === "WALLET_UPDATE") {
       useAuthStore.getState().setWallet({
         amountAvail: String(data.amountAvail ?? data.available_bal ?? "0"),
         amountLocked: String(data.amountLocked ?? data.locked_bal ?? "0"),
       });
-      useUserStore.getState().fetchLiveUser();
     }
 
     // private user order updates (ORDER_UPDATE, ORDER_CANCELLED)
@@ -265,9 +277,6 @@ class WebSocketManager {
         status: data.status,
         filledQty: data.executeQty,
       });
-      // refresh user state to update balances & positions
-      useUserStore.getState().fetchLiveUser();
-      useAuthStore.getState().fetchWallet();
     }
   }
 

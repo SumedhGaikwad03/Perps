@@ -36,7 +36,7 @@ export const App: React.FC = () => {
   const activeMarket = useMarketStore((s) => s.activeMarket);
   const setActiveMarket = useMarketStore((s) => s.setActiveMarket);
   const markets = useMarketStore((s) => s.markets);
-  const { isAuthenticated, fetchWallet } = useAuthStore();
+  const { isAuthenticated, setWallet } = useAuthStore();
   const { fetchLiveUser } = useUserStore();
 
   const handleNavigate = (page: "live" | "markets" | "portfolio", symbol?: string) => {
@@ -109,8 +109,9 @@ export const App: React.FC = () => {
         }
 
         if (isAuthenticated) {
-          fetchWallet();
-          fetchLiveUser();
+          // single initial sync on login; live updates stream over ws USER_SNAPSHOT bro
+          const latestWallet = await fetchLiveUser();
+          if (latestWallet) setWallet(latestWallet);
         }
       } catch (err) {
         console.warn("Could not load markets from API, connecting WS fallback:", err);
