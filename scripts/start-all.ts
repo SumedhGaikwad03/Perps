@@ -43,7 +43,7 @@ const BOTS_SERVICE: ServiceDef = {
 const IMPORTANT_LINE =
   /\b(error|failed|fatal|exception|unhandled|timeout|econnrefused)\b|\[LIQUIDATION\]|\[FUNDING_INSOLVANCY\]/i;
 
-function isPortOpen(port: number, host = "127.0.0.1"): Promise<boolean> {
+function checkHostPort(port: number, host: string): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = net.createConnection({ port, host, timeout: 1000 });
     socket.on("connect", () => {
@@ -56,6 +56,12 @@ function isPortOpen(port: number, host = "127.0.0.1"): Promise<boolean> {
       resolve(false);
     });
   });
+}
+
+async function isPortOpen(port: number, host?: string): Promise<boolean> {
+  if (host) return checkHostPort(port, host);
+  const [v4, v6] = await Promise.all([checkHostPort(port, "127.0.0.1"), checkHostPort(port, "::1")]);
+  return v4 || v6;
 }
 
 async function ensureInfra() {
