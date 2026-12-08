@@ -736,15 +736,18 @@ export async function executeMatchingFunction(
     DeleteMirrordOpenOrder(userId, orderId);
   }
 
-  dbEvents.push({
-    eventType: "TRADE_EXECUTED",
-    payload: {
-      takerUserId: userId,
-      takerOrderId: orderId,
-      marketId,
-      fills,
-    },
-  });
+  // only push TRADE_EXECUTED to db-events when an actual fill happened bro
+  if (fills.length > 0) {
+    dbEvents.push({
+      eventType: "TRADE_EXECUTED",
+      payload: {
+        takerUserId: userId,
+        takerOrderId: orderId,
+        marketId,
+        fills,
+      },
+    });
+  }
 
   // time to broadcast all executed trades to websocket subscribers now
   if (fills.length > 0) {
