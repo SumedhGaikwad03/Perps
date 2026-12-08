@@ -47,6 +47,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
 
       await fetchWallet();
       wsManager.connect();
+      setUsername("");
+      setPassword("");
       onClose();
     } catch (err: any) {
       setError(

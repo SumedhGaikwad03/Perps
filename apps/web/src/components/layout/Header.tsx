@@ -123,19 +123,19 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="flex items-center gap-1 rounded-lg bg-canvas p-0.5 border border-borderDark shrink-0">
             <button
               onClick={() => onNavigate?.("live")}
-              className={`rounded px-2.5 py-1 text-xs font-bold transition flex items-center gap-1.5 ${
+              className={`rounded px-2 py-1 text-xs font-bold transition flex items-center gap-1.5 ${
                 activePage === "live"
                   ? "bg-accent text-white shadow-sm"
                   : "text-slate-400 hover:text-white"
               }`}
             >
               <span className={`h-1.5 w-1.5 rounded-full ${activePage === "live" ? "bg-emerald-400" : "bg-slate-500"}`} />
-              <span>Live Terminal</span>
+              <span>Live<span className="hidden 2xl:inline"> Terminal</span></span>
             </button>
 
             <button
               onClick={() => onNavigate?.("markets")}
-              className={`rounded px-2.5 py-1 text-xs font-bold transition flex items-center gap-1.5 ${
+              className={`rounded px-2 py-1 text-xs font-bold transition flex items-center gap-1.5 ${
                 activePage === "markets"
                   ? "bg-accent text-white shadow-sm"
                   : "text-slate-400 hover:text-white"
@@ -149,7 +149,7 @@ export const Header: React.FC<HeaderProps> = ({
 
             <button
               onClick={() => onNavigate?.("portfolio")}
-              className={`rounded px-2.5 py-1 text-xs font-bold transition flex items-center gap-1.5 ${
+              className={`rounded px-2 py-1 text-xs font-bold transition flex items-center gap-1.5 ${
                 activePage === "portfolio"
                   ? "bg-accent text-white shadow-sm"
                   : "text-slate-400 hover:text-white"
@@ -224,12 +224,12 @@ export const Header: React.FC<HeaderProps> = ({
               className="flex items-center gap-1 rounded-lg border border-borderDark bg-canvas px-2 py-1 text-xs font-semibold text-slate-300 hover:border-accent hover:text-accent transition"
             >
               <PlusCircle className="h-3.5 w-3.5 text-accent" />
-              <span className="hidden 2xl:inline">Add Market</span>
+              <span className="hidden min-[1800px]:inline">Add Market</span>
             </button>
           </div>
 
           {/* Real-time Ticker Metrics */}
-          <div className="hidden items-center gap-2.5 2xl:gap-4 text-xs md:flex min-w-0">
+          <div className="hidden items-center gap-2 xl:gap-3 min-[1800px]:gap-4 text-xs md:flex min-w-0">
             <div className="shrink-0">
               <div className="text-[10px] text-slate-400">Mark Price</div>
               <div className={`font-mono font-bold ${isPositive ? "text-bid" : "text-ask"}`}>
@@ -244,14 +244,14 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             </div>
 
-            <div className="hidden 2xl:block shrink-0">
+            <div className="hidden min-[1800px]:block shrink-0">
               <div className="text-[10px] text-slate-400">24h High</div>
               <div className="font-mono text-slate-200">
                 ${parseFloat(activeMarket?.high24h || "89500").toLocaleString()}
               </div>
             </div>
 
-            <div className="hidden 2xl:block shrink-0">
+            <div className="hidden min-[1800px]:block shrink-0">
               <div className="text-[10px] text-slate-400">24h Low</div>
               <div className="font-mono text-slate-200">
                 ${parseFloat(activeMarket?.low24h || "87200").toLocaleString()}

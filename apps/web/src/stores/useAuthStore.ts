@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { UserProfile, UserWallet } from "../types";
 import { userService } from "../services/api";
 import { wsManager } from "../services/websocket";
+import { useUserStore } from "./useUserStore";
 
 interface AuthState {
   user: UserProfile | null;
@@ -17,30 +18,36 @@ interface AuthState {
 }
 
 export const useAuthStore = create<AuthState>((set) => {
-  // restore from localStorage if exists
-  const savedToken = localStorage.getItem("perps_token");
-  const savedUser = localStorage.getItem("perps_user");
-  const initialUser = savedUser ? JSON.parse(savedUser) : null;
+  // always start logged out on fresh page load so stale tokens/usernames from old sessions never linger
+  localStorage.removeItem("perps_token");
+  localStorage.removeItem("perps_user");
 
   return {
-    user: initialUser,
+    user: null,
     wallet: { amountAvail: "0", amountLocked: "0" },
-    isAuthenticated: !!savedToken,
+    isAuthenticated: false,
     isAuthModalOpen: false,
 
     openAuthModal: () => set({ isAuthModalOpen: true }),
     closeAuthModal: () => set({ isAuthModalOpen: false }),
 
     login: (user: UserProfile) => {
+      // clear any previous user's cached positions/orders/wallet before applying the new session
+      useUserStore.getState().resetUserState();
       localStorage.setItem("perps_token", user.token);
       localStorage.setItem("perps_user", JSON.stringify(user));
-      set({ user, isAuthenticated: true });
+      set({
+        user,
+        isAuthenticated: true,
+        wallet: { amountAvail: "0", amountLocked: "0" },
+      });
       wsManager.authenticate(user.token);
     },
 
     logout: () => {
       localStorage.removeItem("perps_token");
       localStorage.removeItem("perps_user");
+      useUserStore.getState().resetUserState();
       set({
         user: null,
         isAuthenticated: false,
