@@ -22,8 +22,8 @@ export const MM_CONFIG = {
     levels : 7,
     baseSpreadPercent : 0.0008,
     levelSpacing : 0.0004,
-    requoteDriftThreshold: 0.0005, // 5 bps drift avoids rewriting all 14 postgres rows on tiny micro-ticks bro
-    requoteIntervalMs: 2500,
+    requoteDriftThreshold: 0.0006, // 6 bps drift threshold so tiny micro-wiggles dont churn postgres bro
+    requoteIntervalMs: 3000,       // 3s cadence cuts bot engine & db traffic in half while keeping book fresh
     minAvailableBalances : 500_000,
     refillAmount : 5_000_000,
     maxInventoryQty : 75,

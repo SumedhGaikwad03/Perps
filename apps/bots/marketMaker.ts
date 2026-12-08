@@ -127,79 +127,89 @@ export class MarketMakerBot {
             }
         }
 
-        // collect all cancels & new ladder orders across levels 1..N so we send 1 batch request instead of 28 bro
-        const cancels: Array<{ orderId: string; side: "BID" | "ASK" }> = [];
-        const orders: Array<{
-            side: "BID" | "ASK";
-            price: string;
-            qty: string;
-            leverage: string;
-        }> = [];
-        // track which level each queued order belongs to so we update activeBids/activeAsks cleanly from the response
-        const pendingMeta: Array<{
+        // collect only the drifted/missing levels first so we can fire the whole batch in parallel bro
+        type QuoteTask = {
             level: number;
             side: "BID" | "ASK";
-            price: string;
-            qty: string;
-        }> = [];
+            targetPrice: string;
+            targetQty: string;
+            oldQuote?: ActiveQuote;
+        };
+
+        const tasks: QuoteTask[] = [];
 
         for (let i = 1; i <= MM_CONFIG.levels; i++) {
-            // the offset is the distance form the fair price
             const offset = (MM_CONFIG.baseSpreadPercent / 2) + (i - 1) * MM_CONFIG.levelSpacing;
             const targetBidPrice = roundToTick(centerPrice * (1 - offset), this.tickSize);
             const targetAskPrice = roundToTick(centerPrice * (1 + offset), this.tickSize);
             const targetQty = roundToStep(this.baseQty * Math.pow(1.25, i - 1), this.stepSize);
 
             const currentBid = this.activeBids.get(i);
+            // if the current level is already at target price then we just leave it bro no need to cancel
             if (!currentBid || currentBid.price !== targetBidPrice) {
-                if (currentBid) {
-                    cancels.push({ orderId: currentBid.id, side: "BID" });
-                    this.activeBids.delete(i);
-                }
-                orders.push({ side: "BID", price: targetBidPrice, qty: targetQty, leverage: "10" });
-                pendingMeta.push({ level: i, side: "BID", price: targetBidPrice, qty: targetQty });
+                tasks.push({
+                    level: i,
+                    side: "BID",
+                    targetPrice: targetBidPrice,
+                    targetQty,
+                    oldQuote: currentBid,
+                });
             }
 
             const currentAsk = this.activeAsks.get(i);
             if (!currentAsk || currentAsk.price !== targetAskPrice) {
-                if (currentAsk) {
-                    cancels.push({ orderId: currentAsk.id, side: "ASK" });
-                    this.activeAsks.delete(i);
-                }
-                orders.push({ side: "ASK", price: targetAskPrice, qty: targetQty, leverage: "10" });
-                pendingMeta.push({ level: i, side: "ASK", price: targetAskPrice, qty: targetQty });
+                tasks.push({
+                    level: i,
+                    side: "ASK",
+                    targetPrice: targetAskPrice,
+                    targetQty,
+                    oldQuote: currentAsk,
+                });
             }
         }
 
-        if (cancels.length === 0 && orders.length === 0) return;
+        if (tasks.length === 0) return;
 
-        // 1 http call -> 1 redis engine message -> atomic book swap bro
-        const res = await this.client.batchQuotes({
-            marketId: this.marketId,
-            cancels,
-            orders,
+        // place all replacement quotes in parallel so consumer.ts digests them in 1 COUNT:20 batch bro
+        const placementResults = await Promise.all(
+            tasks.map((task) =>
+                this.client
+                    .placeOrder({
+                        marketId: this.marketId,
+                        side: task.side,
+                        orderType: "LIMIT",
+                        price: task.targetPrice,
+                        qty: task.targetQty,
+                    })
+                    .catch(() => null),
+            ),
+        );
+
+        // cancel old displaced quotes in parallel only after their replacement order landed safely
+        const cancelPromises: Promise<unknown>[] = [];
+
+        tasks.forEach((task, idx) => {
+            const res = placementResults[idx];
+            if (!res?.data?.orderId) return;
+
+            const activeMap = task.side === "BID" ? this.activeBids : this.activeAsks;
+            activeMap.set(task.level, {
+                id: res.data.orderId,
+                price: task.targetPrice,
+                qty: task.targetQty,
+            });
+
+            if (task.oldQuote) {
+                cancelPromises.push(
+                    this.client
+                        .cancelOrder(task.oldQuote.id, this.marketId, task.side)
+                        .catch(() => {}),
+                );
+            }
         });
 
-        const placed: Array<{
-            orderId: string;
-            side: "BID" | "ASK";
-            price: string;
-            qty: string;
-            status: string;
-        }> = res.data?.data?.placedOrders || [];
-
-        for (const p of placed) {
-            // only track resting GTC orders (skip orders that filled immediately against the spread)
-            if (p.status === "FILLED" || p.status === "CANCELLED") continue;
-            const meta = pendingMeta.find((m) => m.side === p.side && m.price === p.price);
-            if (!meta) continue;
-
-            const quote = { id: p.orderId, price: p.price, qty: p.qty };
-            if (p.side === "BID") {
-                this.activeBids.set(meta.level, quote);
-            } else {
-                this.activeAsks.set(meta.level, quote);
-            }
+        if (cancelPromises.length > 0) {
+            await Promise.all(cancelPromises);
         }
     }
 }
