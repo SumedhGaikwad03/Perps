@@ -1,24 +1,38 @@
 import { create } from "zustand";
-import type { Position, OpenOrder } from "../types";
+import type { Position, OpenOrder, UserTradeHistoryItem } from "../types";
 import { userService } from "../services/api";
 
 interface UserState {
   positions: Position[];
   openOrders: OpenOrder[];
+  tradeHistory: UserTradeHistoryItem[];
   isLoading: boolean;
+  isTradeHistoryLoading: boolean;
   setPositions: (positions: Position[]) => void;
   setOpenOrders: (orders: OpenOrder[]) => void;
+  resetUserState: () => void;
   fetchLiveUser: () => Promise<void>;
+  fetchTradeHistory: () => Promise<void>;
   updateOrder: (order: Partial<OpenOrder> & { orderId: string }) => void;
 }
 
 export const useUserStore = create<UserState>((set) => ({
   positions: [],
   openOrders: [],
+  tradeHistory: [],
   isLoading: false,
+  isTradeHistoryLoading: false,
 
   setPositions: (positions) => set({ positions }),
   setOpenOrders: (openOrders) => set({ openOrders }),
+  resetUserState: () =>
+    set({
+      positions: [],
+      openOrders: [],
+      tradeHistory: [],
+      isLoading: false,
+      isTradeHistoryLoading: false,
+    }),
 
   updateOrder: (updated) => {
     set((state) => {
@@ -108,6 +122,19 @@ export const useUserStore = create<UserState>((set) => ({
       console.error("Failed to fetch live user state:", err);
     } finally {
       set({ isLoading: false });
+    }
+  },
+
+  fetchTradeHistory: async () => {
+    try {
+      set({ isTradeHistoryLoading: true });
+      const res = await userService.getTradeHistory();
+      const rows = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+      set({ tradeHistory: rows });
+    } catch (err) {
+      console.error("Failed to fetch trade history:", err);
+    } finally {
+      set({ isTradeHistoryLoading: false });
     }
   },
 }));

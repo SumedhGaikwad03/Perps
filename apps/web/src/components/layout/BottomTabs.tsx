@@ -4,14 +4,15 @@ import { useAuthStore } from "../../stores/useAuthStore";
 import { useMarketStore } from "../../stores/useMarketStore";
 import { PositionsTable } from "../positions/PositionsTable";
 import { OpenOrdersTable } from "../positions/OpenOrdersTable";
+import { TradeHistoryTable } from "../positions/TradeHistoryTable";
 
 interface BottomTabsProps {
   onNavigateToPortfolio?: () => void;
 }
 
 export const BottomTabs: React.FC<BottomTabsProps> = ({ onNavigateToPortfolio }) => {
-  const [activeTab, setActiveTab] = useState<"positions" | "orders">("positions");
-  const { positions, openOrders, fetchLiveUser } = useUserStore();
+  const [activeTab, setActiveTab] = useState<"positions" | "orders" | "trades">("positions");
+  const { positions, openOrders, tradeHistory, fetchLiveUser, fetchTradeHistory } = useUserStore();
   const { wallet, isAuthenticated, fetchWallet } = useAuthStore();
   const markPrice = useMarketStore((s) => s.markPrice);
   const activeMarket = useMarketStore((s) => s.activeMarket);
@@ -25,11 +26,16 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({ onNavigateToPortfolio })
     return () => clearInterval(interval);
   }, [isAuthenticated]);
 
-  const handleTabChange = (tab: "positions" | "orders") => {
+  const handleTabChange = (tab: "positions" | "orders" | "trades") => {
     setActiveTab(tab);
     if (isAuthenticated) {
-      fetchLiveUser();
-      fetchWallet();
+      if (tab === "trades") {
+        // fetch past fills on tab click instead of hammering postgres every 3s bro
+        fetchTradeHistory();
+      } else {
+        fetchLiveUser();
+        fetchWallet();
+      }
     }
   };
 
@@ -147,6 +153,22 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({ onNavigateToPortfolio })
               </span>
             ) : null}
           </button>
+
+          <button
+            onClick={() => handleTabChange("trades")}
+            className={`flex items-center gap-1.5 pb-2 pt-2 border-b-2 transition ${
+              activeTab === "trades"
+                ? "border-accent text-white"
+                : "border-transparent text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            <span>Trade History</span>
+            {tradeHistory.length > 0 && (
+              <span className="flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-surface text-[10px] text-slate-300">
+                {tradeHistory.length}
+              </span>
+            )}
+          </button>
         </div>
 
         {/* Right Status Summary & Link to Portfolio */}
@@ -175,6 +197,7 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({ onNavigateToPortfolio })
       <div className="flex-1 min-h-0 overflow-auto">
         {activeTab === "positions" && <PositionsTable />}
         {activeTab === "orders" && <OpenOrdersTable />}
+        {activeTab === "trades" && <TradeHistoryTable />}
       </div>
     </div>
   );

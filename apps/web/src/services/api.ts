@@ -119,4 +119,8 @@ export const userService = {
     const res = await api.get("/user/live");
     return res.data;
   },
+  getTradeHistory: async () => {
+    const res = await api.get("/user/tradeHistory");
+    return res.data;
+  },
 };

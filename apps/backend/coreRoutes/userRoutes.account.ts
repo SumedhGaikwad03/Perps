@@ -182,3 +182,48 @@ userRouter.get("/orderHistory", authmiddleware, async (req, res) => {
     res.status(500).json("There has been an internal service error now bro ");
   }
 });
+
+// fetch past matched fills for this user from postgres so we dont bloat redis with old history bro
+userRouter.get("/tradeHistory", authmiddleware, async (req, res) => {
+  try {
+    const userId = req.userId!;
+
+    // pull the latest 50 fills where this user was either the maker or the taker
+    const fills = await prisma.fill.findMany({
+      where: {
+        OR: [{ taker_id: userId }, { maker_id: userId }],
+      },
+      include: {
+        market: { select: { symbol: true, baseToken: true } },
+        maker_order: { select: { orderSide: true, orderType: true } },
+        taker_order: { select: { orderSide: true, orderType: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+    });
+
+    // shape each fill based on whether the user took or made liquidity on that trade
+    const tradeHistory = fills.map((f) => {
+      const isTaker = f.taker_id === userId;
+      const orderInfo = isTaker ? f.taker_order : f.maker_order;
+
+      return {
+        id: f.id,
+        marketId: f.marketId,
+        symbol: f.market?.symbol || "",
+        baseToken: f.market?.baseToken || "",
+        side: orderInfo?.orderSide || "BID",
+        role: isTaker ? "TAKER" : "MAKER",
+        orderType: orderInfo?.orderType || "LIMIT",
+        price: f.price,
+        qty: f.qty,
+        fee: isTaker ? f.takerFee : f.makerFee,
+        createdAt: f.createdAt,
+      };
+    });
+
+    return res.status(200).json({ status: "SUCCESS", data: tradeHistory });
+  } catch (error) {
+    return res.status(500).json({ message: "Failed to fetch trade history bro" });
+  }
+});

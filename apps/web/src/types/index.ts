@@ -78,6 +78,20 @@ export interface OpenOrder {
   createdAt?: string | number;
 }
 
+export interface UserTradeHistoryItem {
+  id: string;
+  marketId: string;
+  symbol: string;
+  baseToken: string;
+  side: "BID" | "ASK";
+  role: "MAKER" | "TAKER";
+  orderType: "LIMIT" | "MARKET";
+  price: string;
+  qty: string;
+  fee: string;
+  createdAt: string;
+}
+
 export interface UserWallet {
   amountAvail: string;
   amountLocked: string;
