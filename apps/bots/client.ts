@@ -46,6 +46,20 @@ export class ExchangeClient {
       data: { marketId, side },
     });
   }
+
+  // send cancels + new ladder quotes in 1 http request instead of 28 separate calls bro
+  async batchQuotes(params: {
+    marketId: string;
+    cancels: Array<{ orderId: string; side: "BID" | "ASK" }>;
+    orders: Array<{
+      side: "BID" | "ASK";
+      price: string;
+      qty: string;
+      leverage?: string;
+    }>;
+  }) {
+    return this.api.post("/order/batch", params);
+  }
   async getOpenOrders(): Promise<any[]> {
     const res = await this.api.get("/openOrders");
     return res.data?.data || [];

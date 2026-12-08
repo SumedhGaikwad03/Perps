@@ -127,71 +127,78 @@ export class MarketMakerBot {
             }
         }
 
-        // this loop runs sequentially from level 1 outward so it looks good visually
+        // collect all cancels & new ladder orders across levels 1..N so we send 1 batch request instead of 28 bro
+        const cancels: Array<{ orderId: string; side: "BID" | "ASK" }> = [];
+        const orders: Array<{
+            side: "BID" | "ASK";
+            price: string;
+            qty: string;
+            leverage: string;
+        }> = [];
+        // track which level each queued order belongs to so we update activeBids/activeAsks cleanly from the response
+        const pendingMeta: Array<{
+            level: number;
+            side: "BID" | "ASK";
+            price: string;
+            qty: string;
+        }> = [];
+
         for (let i = 1; i <= MM_CONFIG.levels; i++) {
-            // the offset is the distance form the fair price 
+            // the offset is the distance form the fair price
             const offset = (MM_CONFIG.baseSpreadPercent / 2) + (i - 1) * MM_CONFIG.levelSpacing;
             const targetBidPrice = roundToTick(centerPrice * (1 - offset), this.tickSize);
             const targetAskPrice = roundToTick(centerPrice * (1 + offset), this.tickSize);
             const targetQty = roundToStep(this.baseQty * Math.pow(1.25, i - 1), this.stepSize);
 
-            // --- Level i BID ---
             const currentBid = this.activeBids.get(i);
-            // if the current level is already at target price then we just leave it bro no need to cancel
             if (!currentBid || currentBid.price !== targetBidPrice) {
-                // placing the new bid first so orderbook does not drop to zero
-                const res = await this.client.placeOrder({
-                    marketId: this.marketId,
-                    side: "BID",
-                    orderType: "LIMIT",
-                    price: targetBidPrice,
-                    qty: targetQty,
-                }).catch(() => null);
-
-                if (res?.data?.orderId) {
-                    const oldBid = currentBid;
-                    this.activeBids.set(i, {
-                        id: res.data.orderId,
-                        price: targetBidPrice,
-                        qty: targetQty,
-                    });
-                    // now cancel the old displaced order only after the new one is safely placed
-                    if (oldBid) {
-                        await this.client.cancelOrder(oldBid.id, this.marketId, "BID").catch(() => {});
-                    }
+                if (currentBid) {
+                    cancels.push({ orderId: currentBid.id, side: "BID" });
+                    this.activeBids.delete(i);
                 }
+                orders.push({ side: "BID", price: targetBidPrice, qty: targetQty, leverage: "10" });
+                pendingMeta.push({ level: i, side: "BID", price: targetBidPrice, qty: targetQty });
             }
 
-            // --- Level i ASK ---
             const currentAsk = this.activeAsks.get(i);
-            // if already at the exact price then leave it alone
             if (!currentAsk || currentAsk.price !== targetAskPrice) {
-                // placing the new ask first
-                const res = await this.client.placeOrder({
-                    marketId: this.marketId,
-                    side: "ASK",
-                    orderType: "LIMIT",
-                    price: targetAskPrice,
-                    qty: targetQty,
-                }).catch(() => null);
-
-                if (res?.data?.orderId) {
-                    const oldAsk = currentAsk;
-                    this.activeAsks.set(i, {
-                        id: res.data.orderId,
-                        price: targetAskPrice,
-                        qty: targetQty,
-                    });
-                    // now cancel old displaced ask after new one is placed
-                    if (oldAsk) {
-                        await this.client.cancelOrder(oldAsk.id, this.marketId, "ASK").catch(() => {});
-                    }
+                if (currentAsk) {
+                    cancels.push({ orderId: currentAsk.id, side: "ASK" });
+                    this.activeAsks.delete(i);
                 }
+                orders.push({ side: "ASK", price: targetAskPrice, qty: targetQty, leverage: "10" });
+                pendingMeta.push({ level: i, side: "ASK", price: targetAskPrice, qty: targetQty });
             }
+        }
 
-            // tiny delay between levels so orders appear in an clean sequential order on the screen
-            if (i < MM_CONFIG.levels) {
-                await new Promise((r) => setTimeout(r, 12));
+        if (cancels.length === 0 && orders.length === 0) return;
+
+        // 1 http call -> 1 redis engine message -> atomic book swap bro
+        const res = await this.client.batchQuotes({
+            marketId: this.marketId,
+            cancels,
+            orders,
+        });
+
+        const placed: Array<{
+            orderId: string;
+            side: "BID" | "ASK";
+            price: string;
+            qty: string;
+            status: string;
+        }> = res.data?.data?.placedOrders || [];
+
+        for (const p of placed) {
+            // only track resting GTC orders (skip orders that filled immediately against the spread)
+            if (p.status === "FILLED" || p.status === "CANCELLED") continue;
+            const meta = pendingMeta.find((m) => m.side === p.side && m.price === p.price);
+            if (!meta) continue;
+
+            const quote = { id: p.orderId, price: p.price, qty: p.qty };
+            if (p.side === "BID") {
+                this.activeBids.set(meta.level, quote);
+            } else {
+                this.activeAsks.set(meta.level, quote);
             }
         }
     }
