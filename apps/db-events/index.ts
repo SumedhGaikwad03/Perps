@@ -54,7 +54,7 @@ async function startWorker() {
         ],
         {
           BLOCK: 2000, // this makes the worker work at every 2 sec so it does not waste cycles 
-          COUNT: 20, // pulls 20 messages at once so that network flow is optimal here 
+          COUNT: 100, // pull bigger batches so bot fill bursts dont choke db persistence bro
         },
       );
 
@@ -63,32 +63,103 @@ async function startWorker() {
       }
 
       const StreamEntries = response[0].messages;
+      const ackIds: string[] = [];
 
-      // now we iterate over the entries that we have just received
-      // we have rece
+      // coalesce snapshot events in this batch so we only hit postgres once per user/position instead of 20x bro
+      // keep supersededIds attached until the winning upsert actually commits so nothing gets acked early if db fails
+      const walletLatest = new Map<
+        string,
+        { id: string; supersededIds: string[]; payload: Payloads.WalletTransactionPayload }
+      >();
+      const positionLatest = new Map<
+        string,
+        { id: string; supersededIds: string[]; payload: Payloads.PositionUpdatePayload }
+      >();
+
       for (const entry of StreamEntries) {
         const eventType = entry.message.eventType as string;
         const payloadString = entry.message.payload as string;
 
         if (!eventType || !payloadString) {
           console.log(`The received payload is not in the correct form `);
-          // we ack this message and then move on
-          await redis.xAck(STREAM_KEY, CONSUMER_GROUP, entry.id);
+          ackIds.push(entry.id);
           continue;
         }
 
+        let parsed: any;
         try {
-          await processEvent(eventType, payloadString);
+          parsed = JSON.parse(payloadString);
+        } catch (parseErr) {
+          console.error(`[db-worker] bad json on ${entry.id}:`, parseErr);
+          ackIds.push(entry.id);
+          continue;
+        }
 
-          // we have to ack the steam that we just ingested in the redis queue
-          await redis.xAck(STREAM_KEY, CONSUMER_GROUP, entry.id);
+        // keep only the latest wallet snapshot for each user in this batch bro
+        if (eventType === "WALLET_UPDATE") {
+          const prev = walletLatest.get(parsed.userId);
+          const supersededIds = prev ? [...prev.supersededIds, prev.id] : [];
+          walletLatest.set(parsed.userId, { id: entry.id, supersededIds, payload: parsed });
+          continue;
+        }
+
+        // keep only the latest position snapshot per user:market in this batch
+        if (eventType === "POSITION_UPDATED") {
+          const posKey = `${parsed.userId}:${parsed.marketId}`;
+          const prev = positionLatest.get(posKey);
+          const supersededIds = prev ? [...prev.supersededIds, prev.id] : [];
+          positionLatest.set(posKey, { id: entry.id, supersededIds, payload: parsed });
+          continue;
+        }
+
+        // if a liquidation or bankruptcy happened later in this same batch, drop any earlier stale POSITION_UPDATED
+        // and only ack those stale ids after closeUserPositionsAndOrders succeeds below bro
+        let liquidatedStaleIds: string[] = [];
+        if (eventType === "POSITION_LIQUIDATED" || eventType === "POSITION_BANKRUPT") {
+          const posKey = `${parsed.userId}:${parsed.marketId}`;
+          const stalePos = positionLatest.get(posKey);
+          if (stalePos) {
+            liquidatedStaleIds = [...stalePos.supersededIds, stalePos.id];
+            positionLatest.delete(posKey);
+          }
+        }
+
+        try {
+          await processEvent(eventType, parsed);
+          ackIds.push(entry.id, ...liquidatedStaleIds);
         } catch (dbError) {
           console.error(
-            `Db-worker is not working in the event ${eventType} with the id as ${entry}
+            `Db-worker is not working in the event ${eventType} with the id as ${entry.id}
              , the erroe is \n `,
             dbError,
           );
         }
+      }
+
+      // flush all unique wallet & position updates concurrently after structural events finish
+      // only ack [id, ...supersededIds] once the winning postgres write commits bro
+      await Promise.all([
+        ...Array.from(walletLatest.values()).map(async ({ id, supersededIds, payload }) => {
+          try {
+            await handelWalletUpdate(payload);
+            ackIds.push(id, ...supersededIds);
+          } catch (err) {
+            console.error(`[db-worker] WALLET_UPDATE failed (${id}):`, err);
+          }
+        }),
+        ...Array.from(positionLatest.values()).map(async ({ id, supersededIds, payload }) => {
+          try {
+            await handelPositionUpdated(payload);
+            ackIds.push(id, ...supersededIds);
+          } catch (err) {
+            console.error(`[db-worker] POSITION_UPDATED failed (${id}):`, err);
+          }
+        }),
+      ]);
+
+      // ack the whole processed batch in one redis call instead of looping xAck bro
+      if (ackIds.length > 0) {
+        await redis.xAck(STREAM_KEY, CONSUMER_GROUP, ackIds);
       }
     } catch (loopError: any) {
       console.error(`there was an enexpected steam error as `, loopError);
@@ -114,8 +185,7 @@ async function startWorker() {
 
 //1. this is the trade executed for the event handler
 
-async function processEvent(eventType: string, rawPayload: string) {
-  const payload = JSON.parse(rawPayload);
+async function processEvent(eventType: string, payload: any) {
 
   switch (eventType) {
     case "TRADE_EXECUTED":
@@ -161,91 +231,77 @@ async function processEvent(eventType: string, rawPayload: string) {
 async function handelTradeExecuted(payload: Payloads.TradeExecutedPayload) {
   const { takerOrderId, takerUserId, marketId, fills } = payload;
 
-  // now we check the fills that are happening here
-
   if (!fills || fills.length === 0) {
     return;
   }
 
-  await prisma.$transaction(async (tx) => {
-    let totalTakerFillQty = 0; // this is the variablr as we add the amount of fill that happend in the fills
+  // sum filled qty per orderId up front so even multi-fill sweeps update each order cleanly once bro
+  const fillIncrements = new Map<string, number>();
+  let totalTakerFillQty = 0;
 
-    for (const fill of fills) {
-      const fillQtyNum = parseFloat(fill.qty);
+  for (const fill of fills) {
+    const fillQtyNum = parseFloat(fill.qty);
 
-      if (!Number.isFinite(fillQtyNum) || fillQtyNum <= 0) {
-        throw new Error(`invaild fill quantity :${fill.qty}`);
-      }
-
-      // this is just increasing the total taker qty in the the current fill
-      totalTakerFillQty += fillQtyNum;
-
-      // insert a persistance record
-      await tx.fill.create({
-        data: {
-          marketId,
-          price: fill.price,
-          qty: fill.qty,
-          maker_id: fill.makerUserId,
-          taker_id: takerUserId,
-          maker_order_id: fill.makerOrderId,
-          taker_order_id: takerOrderId,
-          makerFee: fill.makerFee ?? "0",
-          takerFee: fill.takerFee ?? "0",
-        },
-      });
-      // this is an persistance
-
-      // we have to update the resiting market order here
-
-      const makerOrder = await tx.order.findUnique({
-        where: { id: fill.makerOrderId },
-      });
-      // this is the order that is resting in the db table, we have to square off it or update it
-
-      if (!makerOrder) {
-        throw new Error(`Maker Order ${fill.makerOrderId} not found`);
-      }
-
-      const updatedFilledQty = Number(makerOrder.filledQty) + fillQtyNum;
-
-      const isFullfilled = updatedFilledQty >= Number(makerOrder.qty);
-
-      await tx.order.update({
-        where: { id: fill.makerOrderId },
-        data: {
-          filledQty: updatedFilledQty.toString(),
-          status: isFullfilled ? "FILLED" : "PARTIALLY_FILLED",
-        },
-      });
+    if (!Number.isFinite(fillQtyNum) || fillQtyNum <= 0) {
+      throw new Error(`invaild fill quantity :${fill.qty}`);
     }
 
-    // now its the time for the taker order it goes like this
+    totalTakerFillQty += fillQtyNum;
+    fillIncrements.set(
+      fill.makerOrderId,
+      (fillIncrements.get(fill.makerOrderId) ?? 0) + fillQtyNum,
+    );
+  }
+  fillIncrements.set(
+    takerOrderId,
+    (fillIncrements.get(takerOrderId) ?? 0) + totalTakerFillQty,
+  );
 
-    const takerOrder = await tx.order.findUnique({
-      where: { id: takerOrderId },
+  await prisma.$transaction(async (tx) => {
+    // bulk insert all fills in one query instead of N separate round-trips bro
+    await tx.fill.createMany({
+      data: fills.map((fill) => ({
+        marketId,
+        price: fill.price,
+        qty: fill.qty,
+        maker_id: fill.makerUserId,
+        taker_id: takerUserId,
+        maker_order_id: fill.makerOrderId,
+        taker_order_id: takerOrderId,
+        makerFee: fill.makerFee ?? "0",
+        takerFee: fill.takerFee ?? "0",
+      })),
     });
 
-    // we have to also mutilate the taker order id here
+    // fetch every touched maker + taker order in a single query
+    const orderIds = Array.from(fillIncrements.keys());
+    const orders = await tx.order.findMany({
+      where: { id: { in: orderIds } },
+    });
+    const orderMap = new Map(orders.map((o) => [o.id, o]));
 
-    if (!takerOrder) {
-      throw new Error(`The taker order ${takerOrderId}`);
-    }
-    if (takerOrder) {
-      const updatedFilledQty = Number(takerOrder.filledQty) + totalTakerFillQty;
-
-      const isFullfilled = updatedFilledQty >= Number(takerOrder.qty);
-
-      await tx.order.update({
-        where: { id: takerOrderId },
-        data: {
-          filledQty: updatedFilledQty.toString(),
-          status: isFullfilled ? "FILLED" : "PARTIALLY_FILLED",
-        },
-      });
+    for (const id of orderIds) {
+      if (!orderMap.has(id)) {
+        throw new Error(`Order ${id} not found for fill update`);
+      }
     }
 
-    // we have handeled the the taker order here
+    // update all affected orders in parallel inside this transaction
+    await Promise.all(
+      orders.map((order) => {
+        const addedQty = fillIncrements.get(order.id) ?? 0;
+        const updatedFilledQty = Number(order.filledQty) + addedQty;
+        const isFullfilled = updatedFilledQty >= Number(order.qty);
+
+        return tx.order.update({
+          where: { id: order.id },
+          data: {
+            filledQty: updatedFilledQty.toString(),
+            status: isFullfilled ? "FILLED" : "PARTIALLY_FILLED",
+          },
+        });
+      }),
+    );
   });
 }
 
