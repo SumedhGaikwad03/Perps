@@ -45,7 +45,9 @@ export function loopback(message: toEngine): Promise<unknown> {
     // Generates a random cryptographically secure uuid for each redis request cycle
     const loopbackId = randomUUIDv7();
 
-    console.log(`loopback id is genreated by the file  ${loopbackId}`);
+    if (process.env.DEBUG_LOOPBACK) {
+      console.log(`loopback id is genreated by the file ${loopbackId}`);
+    }
 
     // We store three things in this object: resolve, reject, and timer id
     const pendingPromise: DefferedPromise = {
@@ -60,23 +62,16 @@ export function loopback(message: toEngine): Promise<unknown> {
     client
       .xAdd("engine", "*", { loopbackId, payload: JSON.stringify(message) })
       .then(() => {
-        console.log(
-          "request  published succesfully by the loopback file  to the engine stream ",
-        );
-
         pendingPromise.timer = setTimeout(() => {
           // This block executes when 10 seconds have elapsed and rejects the promise
-          // the loopBack resovles is a map here that will exist to store a promise in the loop 
           const currentPendingPromise = loopBackResolves.get(loopbackId);
 
           if (currentPendingPromise) {
-
-            if(currentPendingPromise.timer){
-              clearTimeout(pendingPromise.timer);
+            if (currentPendingPromise.timer) {
+              clearTimeout(currentPendingPromise.timer);
             }
 
             loopBackResolves.delete(loopbackId);
-            
 
             currentPendingPromise.reject(
               new Error(
@@ -85,8 +80,6 @@ export function loopback(message: toEngine): Promise<unknown> {
             );
           }
         }, 10000);
-
-        console.log("loopback has been published to a queue");
       })
       .catch((error) => {
         // If the request fails to publish, delete that id from loopback resolves and reject
@@ -97,11 +90,9 @@ export function loopback(message: toEngine): Promise<unknown> {
 }
 
 // Now the loopback also needs to listen to the messages from the engine
-async function main(){
+async function main() {
   while (1) {
-    // The consumer reads from the queue to-backend , that are essentally the requests that are sent by the 
-    // backend 
-    
+    // pull up to 20 engine replies at once so bot bursts dont wait 1-by-1 on redis rtts bro
     const currentMsg = await subscriber.xReadGroup(
       BACKEND_CONSUMER_GROUP,
       WORKER_NAME,
@@ -113,47 +104,56 @@ async function main(){
       ],
       {
         BLOCK: 0,
-        COUNT: 1,
+        COUNT: 20,
       },
     );
 
     try {
-      // This entry retrieves the first message from the redis queue
-      const entry = currentMsg?.[0]?.messages[0];
-
-      if (!entry) {
+      const entries = currentMsg?.[0]?.messages;
+      if (!entries || entries.length === 0) {
         continue;
       }
 
-      // We extract the status and payload from the current stream message
-      const { loopbackId, status, data, error } = entry.message as {
-        loopbackId: string;
-        status: "SUCCESS" | "REJECTED" | "ERROR";
-        data?: string;
-        error?: string;
-      };
+      const ackIds: string[] = [];
 
-      // resolve the promise that was stored in the map earlier 
-      const pendingPromise = loopBackResolves.get(loopbackId);
+      for (const entry of entries) {
+        if (!entry) continue;
 
-      if (pendingPromise) {
-        loopBackResolves.delete(loopbackId);
+        const { loopbackId, status, data, error } = entry.message as {
+          loopbackId: string;
+          status: "SUCCESS" | "REJECTED" | "ERROR";
+          data?: string;
+          error?: string;
+        };
+
+        // resolve or reject the waiting http request and clear its 10s timer so timers dont leak bro
+        const pendingPromise = loopBackResolves.get(loopbackId);
+        if (pendingPromise) {
+          if (pendingPromise.timer) {
+            clearTimeout(pendingPromise.timer);
+          }
+          loopBackResolves.delete(loopbackId);
+        }
+
+        if (status === "SUCCESS") {
+          const parsedData = data || null;
+          pendingPromise?.resolve(parsedData);
+        } else if (status === "REJECTED") {
+          pendingPromise?.resolve({
+            status: "REJECTED",
+            error: error || "ENGINE_REJECTED_ORDER",
+          });
+        } else {
+          pendingPromise?.reject(new Error(error || "engine rejected request "));
+        }
+
+        ackIds.push(entry.id);
       }
 
-      if (status === "SUCCESS") {
-        const parsedData = data || null;
-        pendingPromise?.resolve(parsedData);
-      } else if (status === "REJECTED") {
-        pendingPromise?.resolve({
-          status: "REJECTED",
-          error: error || "ENGINE_REJECTED_ORDER",
-        });
-      } else {
-        pendingPromise?.reject(new Error(error || "engine rejected request "));
+      // acknowledge the whole batch in one redis xAck call bro
+      if (ackIds.length > 0) {
+        await subscriber.xAck("to-backend", BACKEND_CONSUMER_GROUP, ackIds);
       }
-
-      // Acknowledge that the consumer group has successfully handled the message
-      await subscriber.xAck("to-backend", BACKEND_CONSUMER_GROUP, entry.id);
     } catch (error: any) {
       console.log("consumer erroe in backend ", error);
       if (error?.message?.includes("NOGROUP")) {
