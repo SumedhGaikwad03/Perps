@@ -18,19 +18,22 @@ import { creditInsuranceFund } from "../risk";
 
 // small helper so both maker and taker fees run through one clean path bro
 // clamps to available_bal so all-in 100% margin orders never go negative or mint fake cash
-async function collectTradeFee(traderUserId: string, notionalUsd: number) {
+async function collectTradeFee(
+  traderUserId: string,
+  notionalUsd: number,
+): Promise<number> {
   // if the bal of the trader is gone to 0 after making a trade then we will not chagre the trader as that would result in 
   // in the minting of fake money in the system 
-  if (traderUserId === INSURANCE_FUND_USER_ID || notionalUsd <= 0) return;
+  if (traderUserId === INSURANCE_FUND_USER_ID || notionalUsd <= 0) return 0;
 
   const bal = getBalance(traderUserId);
-  if (!bal) return;
+  if (!bal) return 0;
 
   const avail = parseFloat(bal.available_bal);
   const rawFee = notionalUsd * DEFAULT_TRADE_FEE_RATE;
   const actualFee = Math.min(avail, rawFee);
 
-  if (actualFee <= 0) return;
+  if (actualFee <= 0) return 0;
 
   const updatedAvail = (avail - actualFee).toString();
   setBalance(traderUserId, {
@@ -48,6 +51,7 @@ async function collectTradeFee(traderUserId: string, notionalUsd: number) {
   });
 
   await creditInsuranceFund(actualFee);
+  return actualFee;
 }
 
 export async function executeMatchingFunction(
@@ -97,6 +101,10 @@ export async function executeMatchingFunction(
     makerUserLeverage: string;
 
     makerMarginToRealase: string;
+
+    makerFee?: string;
+
+    takerFee?: string;
   }> = [];
 
   // we extract the type of order and then also find the matching sode that we would swap our order with
@@ -428,7 +436,11 @@ export async function executeMatchingFunction(
       );
 
       // take a tiny 0.02% cut from the maker after position fills finish so closing trades can pay out of released pnl
-      await collectTradeFee(fill.makerUserId, fillQty * fillPrice);
+      const makerFeePaid = await collectTradeFee(
+        fill.makerUserId,
+        fillQty * fillPrice,
+      );
+      fill.makerFee = makerFeePaid.toString();
 
       // now to record the taker and the maker id for db updation of postion
       // as its a set all the dublicated values are already handled
@@ -617,14 +629,14 @@ export async function executeMatchingFunction(
     });
   }
 
-  // charge the taker trade fee on normal user/bot orders (skip internal liq/ADL closes where loopbackId is empty)
+  // charge the taker trade fee per fill so db-events records exact takerFee on each fill bro
   const isInternalRiskClose = loopbackId === "";
   if (fills.length > 0 && !isInternalRiskClose) {
-    const totalFillNotional = fills.reduce(
-      (sum, f) => sum + parseFloat(f.qty) * parseFloat(f.price),
-      0,
-    );
-    await collectTradeFee(userId, totalFillNotional);
+    for (const fill of fills) {
+      const fillNotional = parseFloat(fill.qty) * parseFloat(fill.price);
+      const takerFeePaid = await collectTradeFee(userId, fillNotional);
+      fill.takerFee = takerFeePaid.toString();
+    }
   }
   // the full order is now completed its order
 

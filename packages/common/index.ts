@@ -132,6 +132,8 @@ export interface Tradefill {
     makerUserId : string ;
     makerOrderId : string ;
     makerUserLeverage : string ;
+    makerFee? : string ;
+    takerFee? : string ;
 } 
 
 export interface TradeExecutedPayload {

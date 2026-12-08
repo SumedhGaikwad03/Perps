@@ -190,6 +190,8 @@ async function handelTradeExecuted(payload: Payloads.TradeExecutedPayload) {
           taker_id: takerUserId,
           maker_order_id: fill.makerOrderId,
           taker_order_id: takerOrderId,
+          makerFee: fill.makerFee ?? "0",
+          takerFee: fill.takerFee ?? "0",
         },
       });
       // this is an persistance
