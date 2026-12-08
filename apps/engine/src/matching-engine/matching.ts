@@ -63,6 +63,7 @@ function collectTradeFee(
 export async function executeMatchingFunction(
   command: Extract<toEngine, { messageType: "CREATE_ORDER" }>,
   loopbackId: string,
+  batchDbEvents?: DbEventEntry[],
 ) {
   // THE EXTRACT KEY WORD is used to narrow down the union types in the in the commons
   // this matching function is used by two of the endpoints in the system that makes this an common way
@@ -72,7 +73,8 @@ export async function executeMatchingFunction(
   const { userId, marketId, side, qty, price, orderType, leverage, orderId } =
     command;
 
-    const dbEvents : DbEventEntry[]=[]; 
+  // when batchDbEvents is passed in (e.g. BATCH_QUOTES), append into it and let the caller flush once bro
+  const dbEvents: DbEventEntry[] = batchDbEvents ?? []; 
 
   // time to destruture the counts here
 
@@ -202,18 +204,26 @@ export async function executeMatchingFunction(
       //   }),
       // });
 
-      if (loopbackId) {
-        await publisher.xAdd("to-backend", "*", {
-          loopbackId,
-          status: "REJECTED",
-          data: "",
-          error: "THE_FOK_ORDER_IS_NOT_POSSIBLE_BRO_NOT_ENOUGH_QTY",
-        });
+      if (!batchDbEvents) {
+        if (loopbackId) {
+          await publisher.xAdd("to-backend", "*", {
+            loopbackId,
+            status: "REJECTED",
+            data: "",
+            error: "THE_FOK_ORDER_IS_NOT_POSSIBLE_BRO_NOT_ENOUGH_QTY",
+          });
+        }
+
+        await flushDbEvents(dbEvents);
       }
 
-      await flushDbEvents(dbEvents);
-
-      return;
+      return {
+        orderId,
+        status: "CANCELLED" as const,
+        executedQty: "0",
+        remainingQty: qty,
+        fills,
+      };
     }
   }
 
@@ -767,26 +777,37 @@ export async function executeMatchingFunction(
       .catch((err) => console.error("Error publishing trades by symbol:", err));
   }
 
-  mirrorOrderBookDepth(marketId);
+  // skip per-order depth/db flush when running inside a batch — caller flushes once for all quotes bro
+  if (!batchDbEvents) {
+    mirrorOrderBookDepth(marketId);
 
-  // flush all queued matching db-events in one atomic redis multi() round-trip bro
-  await flushDbEvents(dbEvents);
+    // flush all queued matching db-events in one atomic redis multi() round-trip bro
+    await flushDbEvents(dbEvents);
 
-  if (loopbackId) {
-    await publisher.xAdd("to-backend", "*", {
-      loopbackId,
-      status: "SUCCESS",
-      data: JSON.stringify({
-        orderId,
-        marketId,
-        status: finalStatus,
-        exuctedQty: executedQtyStr,
-        remaningQty: remaningQtyStr,
-        fills,
-      }),
-      error: " ", // keeping it at top level so its easy to exectue at the top level
-    });
+    if (loopbackId) {
+      await publisher.xAdd("to-backend", "*", {
+        loopbackId,
+        status: "SUCCESS",
+        data: JSON.stringify({
+          orderId,
+          marketId,
+          status: finalStatus,
+          exuctedQty: executedQtyStr,
+          remaningQty: remaningQtyStr,
+          fills,
+        }),
+        error: " ", // keeping it at top level so its easy to exectue at the top level
+      });
+    }
   }
+
+  return {
+    orderId,
+    status: finalStatus,
+    executedQty: executedQtyStr,
+    remainingQty: remaningQtyStr,
+    fills,
+  };
 }
 
 // Creates an empty price level

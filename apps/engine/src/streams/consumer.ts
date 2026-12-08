@@ -7,6 +7,7 @@ import {
   handleOffRamp,
   handleExitPosition,
   handleCancelOrder,
+  handleBatchQuotes,
 } from "../orders";
 import { withEngineLock } from "../utils/engineLock";
 
@@ -48,6 +49,11 @@ export async function executeEngineCommand(
 
   if (command.messageType == "EXIT_POSITION") {
     await handleExitPosition(command, loopbackId, entryId, clientRead);
+    return;
+  }
+
+  if (command.messageType == "BATCH_QUOTES") {
+    await handleBatchQuotes(command, loopbackId, entryId, clientRead);
     return;
   }
 }

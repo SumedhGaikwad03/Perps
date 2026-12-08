@@ -1,268 +1,159 @@
 import type { toEngine } from "common";
-import type { OpenOrder, OrderBook } from "../types";
+import type { DbEventEntry, OpenOrder, OrderBook } from "../types";
 import { STREAM_KEY, ENGINE_GROUP } from "../config";
-import { getOrderBook, getOrCreateBalance, setBalance, mirrorOrderBookDepth } from "../state";
-import { publisher } from "../streams/publisher";
-import { DeleteMirrordOpenOrder } from "../state";
+import { getOrderBook, getOrCreateBalance, setBalance, mirrorOrderBookDepth, DeleteMirrordOpenOrder } from "../state";
+import { flushDbEvents, publisher } from "../streams/publisher";
 
+// shared sync helper to remove one resting order in ram and return its db-events (no redis calls inside bro)
+export function cancelOrderInMemory(
+  book: OrderBook,
+  userId: string,
+  marketId: string,
+  orderId: string,
+  side: "BID" | "ASK",
+): { cancelled: boolean; unfilledQty: string; events: DbEventEntry[] } {
+  const targetSide = side === "BID" ? book.bids : book.asks;
+  const events: DbEventEntry[] = [];
 
-// this endpoint only work for the orders that are still resting on the book not being matched here 
+  for (const [priceKey, level] of targetSide.entries()) {
+    const idx = level.orders.findIndex(
+      (o: OpenOrder) => o.originalOrderId === orderId && o.userId === userId,
+    );
 
+    if (idx === -1) continue;
+
+    const foundOrder = level.orders.splice(idx, 1)[0]!;
+    const unExecutedQty = parseFloat(foundOrder.qty) - parseFloat(foundOrder.filledQty);
+
+    const userBalance = getOrCreateBalance(userId);
+    const remainingMargin = foundOrder.reduceOnly
+      ? 0
+      : (unExecutedQty * parseFloat(priceKey)) / parseFloat(foundOrder.leverage || "1");
+
+    const marginToUnlock = Math.min(remainingMargin, parseFloat(userBalance?.locked_bal || "0"));
+    const newAvailBal = (parseFloat(userBalance.available_bal) + marginToUnlock).toString();
+    const newLockedBal = Math.max(0, parseFloat(userBalance.locked_bal) - marginToUnlock).toString();
+
+    setBalance(userId, {
+      available_bal: newAvailBal,
+      locked_bal: newLockedBal,
+    });
+
+    DeleteMirrordOpenOrder(userId, orderId);
+
+    level.totalQty = (parseFloat(level.totalQty) - unExecutedQty).toString();
+    if (level.orders.length === 0) {
+      targetSide.delete(priceKey);
+    }
+
+    events.push(
+      {
+        eventType: "WALLET_UPDATE",
+        payload: {
+          userId,
+          amountAvail: newAvailBal,
+          amountLocked: newLockedBal,
+        },
+      },
+      {
+        eventType: "ORDER_CANCELLED",
+        payload: {
+          orderId,
+          userId,
+          marketId,
+          status: "CANCELLED",
+        },
+      },
+    );
+
+    // notify user websocket directly that this order is cancelled now
+    publisher
+      .publish(
+        `pub:user:${userId}`,
+        JSON.stringify({
+          eventType: "ORDER_CANCELLED",
+          orderId,
+          marketId,
+          status: "CANCELLED",
+        }),
+      )
+      .catch((err) => console.error("Error publishing order cancellation:", err));
+
+    return {
+      cancelled: true,
+      unfilledQty: unExecutedQty.toString(),
+      events,
+    };
+  }
+
+  return { cancelled: false, unfilledQty: "0", events };
+}
+
+// this endpoint only work for the orders that are still resting on the book not being matched here
 export async function handleCancelOrder(
   command: Extract<toEngine, { messageType: "CANCEL_ORDER" }>,
   loopbackId: string,
   streamEntryId: string,
   clientRead: { xAck: (key: string, group: string, id: string) => Promise<any> },
 ): Promise<void> {
-      // destructing the incoming request
-      const { userId, marketId, orderId, side } = command;
+  const { userId, marketId, orderId, side } = command;
 
-      // we have to locate the order in the order book
+  const book = getOrderBook(marketId);
 
-      const book = getOrderBook(marketId);
+  if (!book) {
+    await publisher.xAdd("to-backend", "*", {
+      loopbackId,
+      status: "REJECTED",
+      data: "",
+      error: "MARKET_DOES_NOT_EXISTS_BRO",
+    });
+    await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+    return;
+  }
 
-      if (!book) {
-        await publisher.xAdd("to-backend", "*", {
-          loopbackId,
-          status: "REJECTED",
-          data: "",
-          error: "MARKET_DOES_NOT_EXISTS_BRO",
-        });
-        await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
-        return;
-      }
+  if (side !== "BID" && side !== "ASK") {
+    await publisher.xAdd("to-backend", "*", {
+      loopbackId,
+      status: "REJECTED",
+      data: " ",
+      error: "THE PROVIDED SIDE IS NOT VAILD VRO ",
+    });
 
-      let foundOrder: OpenOrder | null = null;
+    await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+    return;
+  }
 
-      let orderPrice: string | null = null;
+  const res = cancelOrderInMemory(book, userId, marketId, orderId, side);
 
-      let unfilledQty = "0";
+  if (!res.cancelled) {
+    await publisher.xAdd("to-backend", "*", {
+      loopbackId,
+      status: "REJECTED",
+      data: "",
+      error: "THE_ORDER_WAS_NOT_FOUND_OR_FILLED",
+    });
 
-      let sideP: "LONG" | "SHORT" = side == "BID" ? "LONG" : "SHORT";
+    await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+    return;
+  }
 
-      let baseToken = book.baseToken;
+  mirrorOrderBookDepth(marketId);
+  await flushDbEvents(res.events);
 
-      if (side !== "BID" && side !== "ASK") {
-        await publisher.xAdd("to-backend", "*", {
-          loopbackId,
-          status: "REJECTED",
-          data: " ",
-          error: "THE PROVIDED SIDE IS NOT VAILD VRO ",
-        });
+  await publisher.xAdd("to-backend", "*", {
+    loopbackId,
+    status: "SUCCESS",
+    data: JSON.stringify({
+      orderId,
+      marketId,
+      status: "CANCELLED",
+      unfilledQty: res.unfilledQty,
+    }),
+    error: "",
+  });
 
-        await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
-        return;
-      }
-
-      if (side === "BID") {
-        // the level here basically signifies that lits a sting and array of orders for that price
-        for (const [priceKey, level] of book.bids.entries()) {
-          // the below map and checks each order if the the order id is matching with the origonal order id
-          // or the user id in the current price level
-          const idx = level.orders.findIndex(
-            (o: OpenOrder) => o.originalOrderId === orderId && o.userId === userId,
-          );
-
-          // if we find the order in the array of orders that is idx is not -1
-          // that means we have found the order on our own
-          if (idx !== -1) {
-            // We have retrived this order here
-            // idx is the id of the order here 
-            foundOrder = level.orders[idx]!;
-
-            orderPrice = priceKey;
-
-            // this is the reamaing qty at the order that was found
-            const unExexcutedQty =
-              parseFloat(foundOrder!.qty) - parseFloat(foundOrder!.filledQty);
-
-            // now we get the user balances for this type
-
-            const UserBalance = getOrCreateBalance(userId); 
-
-            // this is the margi tied to this order by the user - we calauclate pro rated remaining margin
-            const remainingMargin = foundOrder!.reduceOnly
-              ? 0
-              : (unExexcutedQty * parseFloat(priceKey)) /
-                parseFloat(foundOrder!.leverage || "1");
-
-            const marginToUnlock = Math.min(
-              remainingMargin,
-              parseFloat(UserBalance?.locked_bal || "0"),
-            );
-
-            const newAvailBal = (
-              parseFloat(UserBalance.available_bal) + marginToUnlock
-            ).toString();
-            const newLockedBal = Math.max(
-              0,
-              parseFloat(UserBalance.locked_bal) - marginToUnlock,
-            ).toString();
-
-            setBalance(userId, {
-              available_bal: newAvailBal,
-              locked_bal: newLockedBal,
-            });
-
-            // update the postgress wallet balance via redis db events
-            await publisher.xAdd("db-events", "*", {
-              eventType: "WALLET_UPDATE",
-              payload: JSON.stringify({
-                userId,
-                amountAvail: newAvailBal,
-                amountLocked: newLockedBal,
-              }),
-            });
-
-            // time to remove the order now
-
-             DeleteMirrordOpenOrder(userId,orderId);
-            foundOrder = level.orders.splice(idx, 1)[0]!;
-
-            // update the quanty at the level
-            level.totalQty = (
-              parseFloat(level.totalQty) - unExexcutedQty
-            ).toString();
-
-            unfilledQty = unExexcutedQty.toString();
-
-            if (level.orders.length == 0) {
-              book.bids.delete(priceKey);
-            }
-
-            break;
-          }
-        }
-      }
-      // now we search asks if we have not found the order in bids
-      else {
-        // the level here basically signifies that lits a sting and array of orders for that price
-        for (const [priceKey, level] of book.asks.entries()) {
-          // the below map and checks each order if the the order id is matching with the origonal order id
-          // or the user id in the current price level
-          const idx = level.orders.findIndex(
-            (o: OpenOrder) => o.originalOrderId === orderId && o.userId === userId,
-          );
-
-          // if we find the order in the array of orders that is idx is not -1
-          // that means we have found the order on our own
-          if (idx !== -1) {
-            // We have retrived this order here
-            foundOrder = level.orders[idx]!;
-
-            orderPrice = priceKey;
-
-            // this is the reamaing qty at the order that was found
-            const unExexcutedQty =
-              parseFloat(foundOrder!.qty) - parseFloat(foundOrder!.filledQty);
-
-            // now we get the user balances for this type
-
-            const UserBalance = getOrCreateBalance(userId);
-
-            // this is the margi tied to this order by the user - we calauclate pro rated remaining margin
-            const remainingMargin = foundOrder!.reduceOnly
-              ? 0
-              : (unExexcutedQty * parseFloat(priceKey)) /
-                parseFloat(foundOrder!.leverage || "1");
-
-            const marginToUnlock = Math.min(
-              remainingMargin,
-              parseFloat(UserBalance?.locked_bal || "0"),
-            );
-
-            const newAvailBal = (
-              parseFloat(UserBalance.available_bal) + marginToUnlock
-            ).toString();
-            const newLockedBal = Math.max(
-              0,
-              parseFloat(UserBalance.locked_bal) - marginToUnlock,
-            ).toString();
-
-            setBalance(userId, {
-              available_bal: newAvailBal,
-              locked_bal: newLockedBal,
-            });
-
-            // update the postgress wallet balance via redis db events
-            await publisher.xAdd("db-events", "*", {
-              eventType: "WALLET_UPDATE",
-              payload: JSON.stringify({
-                userId,
-                amountAvail: newAvailBal,
-                amountLocked: newLockedBal,
-              }),
-            });
-
-            // time to remove the order now
-
-            DeleteMirrordOpenOrder(userId, orderId);
-            foundOrder = level.orders.splice(idx, 1)[0]!;
-
-            // update the quanty at the level
-            level.totalQty = (
-              parseFloat(level.totalQty) - unExexcutedQty
-            ).toString();
-
-            unfilledQty = unExexcutedQty.toString();
-
-            if (level.orders.length == 0) {
-              book.asks.delete(priceKey);
-            }
-
-            break;
-          }
-        }
-      }
-
-      if (!foundOrder || !orderPrice) {
-        await publisher.xAdd("to-backend", "*", {
-          loopbackId,
-          status: "REJECTED",
-          data: "",
-          error: "THE_ORDER_WAS_NOT_FOUND_OR_FILLED",
-        });
-
-        await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
-        return;
-      }
-      // notigy the db
-
-      await publisher.xAdd("db-events", "*", {
-        eventType: "ORDER_CANCELLED",
-        payload: JSON.stringify({
-          orderId,
-          userId,
-          marketId,
-          status: "CANCELLED",
-        }),
-      });
-      // all is now set what is left is to notify the backend what is hapning
-
-      mirrorOrderBookDepth(marketId);
-
-      // notify user websocket directly that the order is cancelled now
-      publisher.publish(`pub:user:${userId}`, JSON.stringify({
-        eventType: "ORDER_CANCELLED",
-        orderId,
-        marketId,
-        status: "CANCELLED",
-      })).catch((err) => console.error("Error publishing order cancellation:", err));
-
-      await publisher.xAdd("to-backend", "*", {
-        loopbackId,
-        status: "SUCCESS",
-        data: JSON.stringify({
-          orderId,
-          marketId,
-          status: "CANCELLED",
-          unfilledQty: unfilledQty,
-        }),
-        error: "",
-      });
-
-      await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
-      return;
+  await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+  return;
 }
 
 
