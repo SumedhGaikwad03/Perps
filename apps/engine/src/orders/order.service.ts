@@ -143,27 +143,29 @@ export async function handleCreateOrder(
     return;
   }
 
-  // at the this point the order is determined vaild for that it should now exist in the book
-  console.log("ORDER DEBUG:", {
-    userId,
-    orderId,
-    marketId,
-    qty: numQty,
-    price: numPrice,
-    orderType,
-    side,
-    leverage: userLeverage,
-    availableBalance: currentAvailBalance,
-    requiredMargin: reqMargin,
-    reduceOnly: command.reduceOnly,
-  });
+  // gate debug logs behind env flag so bot order bursts dont choke stdout bro
+  if (process.env.DEBUG_ORDERS) {
+    console.log("ORDER DEBUG:", {
+      userId,
+      orderId,
+      marketId,
+      qty: numQty,
+      price: numPrice,
+      orderType,
+      side,
+      leverage: userLeverage,
+      availableBalance: currentAvailBalance,
+      requiredMargin: reqMargin,
+      reduceOnly: command.reduceOnly,
+    });
+  }
   // we reduce the margin here form the available balances
   setBalance(userId, {
     available_bal: (currentAvailBalance - reqMargin).toString(),
     locked_bal: (parseFloat(userBalance.locked_bal) + reqMargin).toString(),
   });
 
-  await executeMatchingFunction(command, loopbackId, streamEntryId);
+  await executeMatchingFunction(command, loopbackId);
 
   // the balances are lockend now
 

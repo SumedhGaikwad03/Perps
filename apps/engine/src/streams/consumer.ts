@@ -68,42 +68,34 @@ export async function startEngineConsumer(clientRead: any): Promise<void> {
         ],
         {
           BLOCK: 0, // waits unitl a new query drops
-          COUNT: 1, // reads one query at a time
+          COUNT: 20, // drain bursts in one redis read instead of 1 msg per rtt bro
         },
       );
 
-      if (!response || !response[0]?.messages[0]) {
-        console.log("nothing found in the queue broo  bad luck ig ");
+      const messages = response?.[0]?.messages;
+      if (!messages || messages.length === 0) {
         continue;
       }
 
-      // this is the entrie redis message that is received by the consermerworkr
-      const entry = response[0]?.messages[0];
+      // execute the whole batch inside one engine lock so background pollers dont slice in mid-burst bro
+      await withEngineLock(async () => {
+        for (const entry of messages) {
+          if (!entry) continue;
 
-      if (!entry) continue;
+          // updating the last processed id so that our snapshot always knows the exact bookmark in the stream broo
+          lastProcessedEntryId = entry.id;
+          const loopbackId = entry.message.loopbackId;
 
-      console.log("engine req is reaching here ");
-
-      // updating the last processed id so that our snapshot always knows the exact bookmark in the stream broo
-      lastProcessedEntryId = entry.id;
-
-      // THE entry message is currently is an strinfied version of the message
-      // we have to destructure it and extract the loopback id of the message
-      const loopbackId = entry.message.loopbackId;
-
-      // this has the data that we are supposed to work on
-      // this is basically an type check for the message we are working with
-      const command: toEngine = JSON.parse(entry.message.payload!);
-
-      //const message : {loopbackId : string } & toEngine = entry.message;
-
-      console.dir(response, { depth: null });
-
-      // now we execute the command through our central executor function inside the engine lock
-      // so background funding or liqudation pollers cant mess with positions mid-order bro
-      await withEngineLock(() =>
-        executeEngineCommand(command, loopbackId, entry.id, clientRead),
-      );
+          try {
+            const command: toEngine = JSON.parse(entry.message.payload!);
+            await executeEngineCommand(command, loopbackId, entry.id, clientRead);
+          } catch (entryErr) {
+            console.error(`[Engine Entry Error] (${entry.id}):`, entryErr);
+            // ack malformed payloads so one bad message doesnt poison-loop the whole queue bro
+            await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, entry.id).catch(() => {});
+          }
+        }
+      });
     } catch (err: any) {
       console.error("[Engine Consumer Error]:", err);
       if (err?.message?.includes("NOGROUP")) {

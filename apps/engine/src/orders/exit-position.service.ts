@@ -67,7 +67,7 @@ export async function executeReverseCloseOrder(params: {
 
   // the dummy order is now created we have to pass this order to the matchiing engine now
   // if the order below fails then we have to implement ADL in the system
-  await executeMatchingFunction(DummyOrder, loopbackId, streamEntryId);
+  await executeMatchingFunction(DummyOrder, loopbackId);
 
   return { executed: true };
 }
