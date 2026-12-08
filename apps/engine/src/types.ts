@@ -3,6 +3,8 @@
 export const SUPPORTED_BASE_TOKEN = ["BTC", "SOL", "ETH"] as const;
 export type BaseToken = (typeof SUPPORTED_BASE_TOKEN)[number];
 
+export type DbEventEntry = { eventType : string , payload : unknown};
+
 export interface UserBalance {
   available_bal: string;
   locked_bal: string;

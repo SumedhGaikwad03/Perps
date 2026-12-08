@@ -1,5 +1,5 @@
 import type { OrderAcceptedPayload, toEngine } from "common";
-import type { OpenOrder, PriceLevel } from "../types";
+import type { DbEventEntry, OpenOrder, PriceLevel } from "../types";
 import Decimal from "decimal.js";
 import {
   getOrderBook,
@@ -11,29 +11,31 @@ import {
   DeleteMirrordOpenOrder,
   mirrorOrderBookDepth,
 } from "../state";
-import { publisher } from "../streams/publisher";
+import { flushDbEvents, publisher } from "../streams/publisher";
 import { updatePositionFills, computeLiquidationPrice } from "../positions";
 import { DEFAULT_TRADE_FEE_RATE, INSURANCE_FUND_USER_ID } from "../config";
 import { creditInsuranceFund } from "../risk";
 
 // small helper so both maker and taker fees run through one clean path bro
 // clamps to available_bal so all-in 100% margin orders never go negative or mint fake cash
-async function collectTradeFee(
+function collectTradeFee(
   traderUserId: string,
   notionalUsd: number,
-): Promise<number> {
+): { fee: number; events: DbEventEntry[] }  {
   // if the bal of the trader is gone to 0 after making a trade then we will not chagre the trader as that would result in 
   // in the minting of fake money in the system 
-  if (traderUserId === INSURANCE_FUND_USER_ID || notionalUsd <= 0) return 0;
+  if (traderUserId === INSURANCE_FUND_USER_ID || notionalUsd <= 0) {
+    return { fee: 0, events: [] };
+  }
 
   const bal = getBalance(traderUserId);
-  if (!bal) return 0;
+  if (!bal) return {fee : 0 , events : []};
 
   const avail = parseFloat(bal.available_bal);
   const rawFee = notionalUsd * DEFAULT_TRADE_FEE_RATE;
   const actualFee = Math.min(avail, rawFee);
 
-  if (actualFee <= 0) return 0;
+  if (actualFee <= 0) return { fee : 0 , events : []};
 
   const updatedAvail = (avail - actualFee).toString();
   setBalance(traderUserId, {
@@ -41,17 +43,21 @@ async function collectTradeFee(
     locked_bal: bal.locked_bal,
   });
 
-  await publisher.xAdd("db-events", "*", {
-    eventType: "WALLET_UPDATE",
-    payload: JSON.stringify({
-      userId: traderUserId,
-      amountAvail: updatedAvail,
-      amountLocked: bal.locked_bal,
-    }),
-  });
-
-  await creditInsuranceFund(actualFee);
-  return actualFee;
+   return {
+    fee: actualFee,
+    events: [
+      {
+        eventType: "WALLET_UPDATE",
+        payload: {
+          userId: traderUserId,
+          amountAvail: updatedAvail,
+          amountLocked: bal.locked_bal,
+        },
+      },
+       // flattenthe array here 
+      ...creditInsuranceFund(actualFee),
+    ],
+  };
 }
 
 export async function executeMatchingFunction(
@@ -65,6 +71,8 @@ export async function executeMatchingFunction(
   // now lets start to implemtn the logic in this function
   const { userId, marketId, side, qty, price, orderType, leverage, orderId } =
     command;
+
+    const dbEvents : DbEventEntry[]=[]; 
 
   // time to destruture the counts here
 
@@ -176,14 +184,23 @@ export async function executeMatchingFunction(
 
       // time for a wallet update
 
-      await publisher.xAdd("db-events", "*", {
-        eventType: "WALLET_UPDATE",
-        payload: JSON.stringify({
-          userId,
-          amountAvail: newAvail,
-          amountLocked: newLocked,
-        }),
-      });
+
+       dbEvents.push({
+        eventType : "WALLET_UPDATE",
+        payload: {
+          userId ,
+          amountAvail : newAvail,
+          amountLocked : newLocked
+        },
+       });
+      // await publisher.xAdd("db-events", "*", {
+      //   eventType: "WALLET_UPDATE",
+      //   payload: JSON.stringify({
+      //     userId,
+      //     amountAvail: newAvail,
+      //     amountLocked: newLocked,
+      //   }),
+      // });
 
       if (loopbackId) {
         await publisher.xAdd("to-backend", "*", {
@@ -193,6 +210,8 @@ export async function executeMatchingFunction(
           error: "THE_FOK_ORDER_IS_NOT_POSSIBLE_BRO_NOT_ENOUGH_QTY",
         });
       }
+
+      await flushDbEvents(dbEvents);
 
       return;
     }
@@ -400,14 +419,26 @@ export async function executeMatchingFunction(
           locked_bal: updatedLockedBalance.toString(),
         });
 
-        await publisher.xAdd("db-events", "*", {
-          eventType: "WALLET_UPDATE",
-          payload: JSON.stringify({
-            userId: fill.makerUserId,
-            amountAvail: makerBal.available_bal,
-            amountLocked: updatedLockedBalance.toString(),
-          }),
+
+        // this is the wya to db updat here as 
+
+        dbEvents.push({
+          eventType : "WALLET_UPDATE",
+          payload : {
+            userId: 
+            fill.makerUserId,
+          amountAvail: makerBal.available_bal,
+          amountLocked : updatedLockedBalance.toString(),
+          },
         });
+        // await publisher.xAdd("db-events", "*", {
+        //   eventType: "WALLET_UPDATE",
+        //   payload: JSON.stringify({
+        //     userId: fill.makerUserId,
+        //     amountAvail: makerBal.available_bal,
+        //     amountLocked: updatedLockedBalance.toString(),
+        //   }),
+        // });
       }
 
       //
@@ -436,12 +467,13 @@ export async function executeMatchingFunction(
       );
 
       // take a tiny 0.02% cut from the maker after position fills finish so closing trades can pay out of released pnl
-      const makerFeePaid = await collectTradeFee(
+      const makerFeeResult = collectTradeFee(
         fill.makerUserId,
         fillQty * fillPrice,
       );
-      fill.makerFee = makerFeePaid.toString();
+      fill.makerFee = makerFeeResult.fee.toString();
 
+      dbEvents.push(...makerFeeResult.events);
       // now to record the taker and the maker id for db updation of postion
       // as its a set all the dublicated values are already handled
 
@@ -488,10 +520,15 @@ export async function executeMatchingFunction(
             liquidationPrice: null,
           };
 
-      await publisher.xAdd("db-events", "*", {
-        eventType: "POSITION_UPDATED",
-        payload: JSON.stringify(payload),
-      });
+
+          dbEvents.push({
+            eventType : "POSITION_UPDATED",
+             payload
+          }); 
+      // await publisher.xAdd("db-events", "*", {
+      //   eventType: "POSITION_UPDATED",
+      //   payload: JSON.stringify(payload),
+      // });
     }
   }
   // this is now the post matching logic , the order that could be swapped is swaped alrady we can move ahead from here so this cycle is over
@@ -619,13 +656,13 @@ export async function executeMatchingFunction(
     });
 
     // sync the taker balance to postgress through db events
-    await publisher.xAdd("db-events", "*", {
+       dbEvents.push({
       eventType: "WALLET_UPDATE",
-      payload: JSON.stringify({
+      payload: {
         userId,
         amountAvail: newAvailBal,
         amountLocked: newLockedBal,
-      }),
+      },
     });
   }
 
@@ -636,6 +673,8 @@ export async function executeMatchingFunction(
       const fillNotional = parseFloat(fill.qty) * parseFloat(fill.price);
       const takerFeePaid = await collectTradeFee(userId, fillNotional);
       fill.takerFee = takerFeePaid.toString();
+
+      dbEvents.push(...takerFeePaid.events);
     }
   }
   // the full order is now completed its order
@@ -677,9 +716,9 @@ export async function executeMatchingFunction(
     )
     .catch((err) => `The error is defined as ${err}`);
 
-  await publisher.xAdd("db-events", "*", {
+  dbEvents.push({
     eventType: "ORDER_ACCEPTED",
-    payload: JSON.stringify(OrderAcceptedPayload),
+    payload: OrderAcceptedPayload,
   });
 
   if (
@@ -697,14 +736,14 @@ export async function executeMatchingFunction(
     DeleteMirrordOpenOrder(userId, orderId);
   }
 
-  await publisher.xAdd("db-events", "*", {
+  dbEvents.push({
     eventType: "TRADE_EXECUTED",
-    payload: JSON.stringify({
+    payload: {
       takerUserId: userId,
       takerOrderId: orderId,
       marketId,
       fills,
-    }),
+    },
   });
 
   // time to broadcast all executed trades to websocket subscribers now
@@ -726,6 +765,10 @@ export async function executeMatchingFunction(
   }
 
   mirrorOrderBookDepth(marketId);
+
+  // flush all queued matching db-events in one atomic redis multi() round-trip bro
+  await flushDbEvents(dbEvents);
+
   if (loopbackId) {
     await publisher.xAdd("to-backend", "*", {
       loopbackId,

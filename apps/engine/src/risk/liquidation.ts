@@ -10,7 +10,8 @@ import {
   getOrCreateBalance,
   setBalance,
 } from "../state";
-import { publisher } from "../streams/publisher";
+import { type DbEventEntry } from "../types";
+import { publisher , flushDbEvents } from "../streams/publisher";
 import { calculateUnrealizedPnl } from "../positions/pnl";
 import { calculateMaintenanceMargin, calculateEquity } from "./margin";
 import { adlPosition } from "./adl";
@@ -27,6 +28,9 @@ export async function sweepLiquadations() {
   // engine itself 
   
   await withEngineLock(async () => {
+
+    const dbEvents : DbEventEntry[] = []; 
+
     if (getPositionsCount() === 0 || getMarkPricesCount() === 0) return;
 
     // take a snapshot of keys first so adl mutating other positions in memory doesnt mess up the loop bro
@@ -97,13 +101,14 @@ export async function sweepLiquadations() {
             locked_bal: newLocked.toString(),
           });
 
-          await publisher.xAdd("db-events", "*", {
+          // push cancelled order margin unlock into the liquidation batch bro
+          dbEvents.push({
             eventType: "WALLET_UPDATE",
-            payload: JSON.stringify({
+            payload: {
               userId: pos.userId,
               amountAvail: newAvail.toString(),
               amountLocked: newLocked.toString(),
-            }),
+            },
           });
         }
 
@@ -144,29 +149,29 @@ export async function sweepLiquadations() {
             locked_bal: postCloseBal.locked_bal,
           });
 
-          await publisher.xAdd("db-events", "*", {
-            eventType: "WALLET_UPDATE",
-            payload: JSON.stringify({
-              userId: pos.userId,
-              amountAvail: availBeforeClose.toString(),
-              amountLocked: postCloseBal.locked_bal,
-            }),
-          });
+               dbEvents.push({
+    eventType: "WALLET_UPDATE",
+    payload: {
+      userId: pos.userId,
+      amountAvail: availBeforeClose.toString(),
+      amountLocked: postCloseBal.locked_bal,
+    },
+  });
 
-          await creditInsuranceFund(liquidationSurplus);
+          dbEvents.push(...creditInsuranceFund(liquidationSurplus));
         }
 
         // 5. notify db-events so postgres marks any leftover orders cancelled and closes the position row
-        await publisher.xAdd("db-events", "*", {
+        dbEvents.push({
           eventType: "POSITION_LIQUIDATED",
-          payload: JSON.stringify({
+          payload: {
             status: "SUCESSS",
             userId: pos.userId,
             marketId: pos.marketId,
-            equity: equity,
+            equity,
             mrr: maintainenceMargin,
             markPrice: getMarkPrice(book.baseToken),
-          }),
+          },
         });
 
         console.warn(
@@ -174,6 +179,9 @@ export async function sweepLiquadations() {
         );
       }
     }
+
+    // flush all liquidation db-events once after scanning all positions bro
+    await flushDbEvents(dbEvents);
   });
 }
 

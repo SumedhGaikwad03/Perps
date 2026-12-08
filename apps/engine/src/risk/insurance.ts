@@ -4,6 +4,7 @@ import { INSURANCE_FUND_USER_ID } from "../config";
 import { getOrCreateBalance, hasBalance, setBalance } from "../state";
 import { publisher } from "../streams/publisher";
 
+import {type DbEventEntry } from "../types";
 // basically this file manages the exchange's own reserve / insurance fund account bro
 // every trade throws a tiny 0.02% cut in here, plus leftover margin from liquidations,
 // we dont wait for the full liquadation but we live on the an margin of 2.5 percent margin here 
@@ -57,8 +58,9 @@ export function getInsuranceFundBalance(): number {
 }
 
 // add trading fees or liquidation surplus into the exchange reserve account
-export async function creditInsuranceFund(amount: number): Promise<void> {
-  if (!Number.isFinite(amount) || amount <= 0) return;
+// cretes an array for db updates for pistgress to work upon here 
+export  function creditInsuranceFund(amount: number ): DbEventEntry[] {
+  if (!Number.isFinite(amount) || amount <= 0) return[];
 
   const bal = getOrCreateBalance(INSURANCE_FUND_USER_ID);
   // use decimal here so tiny 0.02% fees dont accumulate floating point dust over thousands of fills bro
@@ -68,19 +70,35 @@ export async function creditInsuranceFund(amount: number): Promise<void> {
   setBalance(INSURANCE_FUND_USER_ID, {
     available_bal: newAvail,
     locked_bal: bal.locked_bal,
-  });
+  }); 
 
-  // also push to postgres via db-events so the reserve balance survives restarts cleanly
-  await publisher.xAdd("db-events", "*", {
-    eventType: "WALLET_UPDATE",
-    payload: JSON.stringify({
+ return [
+  {
+    eventType : "WALLET_UPDATE",
+    payload: {
       userId: INSURANCE_FUND_USER_ID,
-      amountAvail: newAvail,
-      amountLocked: bal.locked_bal,
-    }),
-  });
+      amountAvail : newAvail,
+      amountLocked : bal.locked_bal,
+    },
+  },
+ ] ;
 }
+   
+   // this here is redundant code 
 
+
+
+  // // also push to postgres via db-events so the reserve balance survives restarts cleanly
+  // await publisher.xAdd("db-events", "*", {
+  //   eventType: "WALLET_UPDATE",
+  //   payload: JSON.stringify({
+  //     userId: INSURANCE_FUND_USER_ID,
+  //     amountAvail: newAvail,
+  //     amountLocked: bal.locked_bal,
+  //   }),
+  // });
+
+ 
 // pull from the exchange reserve to cover bad debt when a user goes insolvent
 // returns however much we actually managed to cover (clamped so reserve never goes negative)
 export async function drawFromInsuranceFund(neededAmount: number): Promise<number> {

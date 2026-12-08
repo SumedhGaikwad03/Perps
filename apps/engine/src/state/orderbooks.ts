@@ -14,7 +14,7 @@ const baseTokenToMarkets = new Map<string, string[]>(
 
 
 // this is now time to write the function that mirrors the orderbook in the engine 
-
+ // this function also piggy banks the the funding rate on the current engine snapshot here 
 export function  mirrorOrderBookDepth(marketId : string , depth = 50): void {
 
 if(!publisher.isOpen){
