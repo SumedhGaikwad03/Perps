@@ -13,74 +13,64 @@ const baseTokenToMarkets = new Map<string, string[]>(
 );
 
 
-// this is now time to write the function that mirrors the orderbook in the engine 
- // this function also piggy banks the the funding rate on the current engine snapshot here 
-export function  mirrorOrderBookDepth(marketId : string , depth = 50): void {
+// debounce timers per market so rapid bot quote bursts dont re-sort and stringify the book 14x in 1ms bro
+const pendingDepthTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-if(!publisher.isOpen){
-  return;
+// this is now time to write the function that mirrors the orderbook in the engine 
+// this function also piggy banks the the funding rate on the current engine snapshot here 
+export function mirrorOrderBookDepth(marketId: string, depth = 50): void {
+  if (!publisher.isOpen) return;
+
+  // if a publish is already scheduled within 25ms, let it pick up the latest book state bro
+  if (pendingDepthTimers.has(marketId)) return;
+
+  const timer = setTimeout(() => {
+    pendingDepthTimers.delete(marketId);
+    publishDepthSnapshot(marketId, depth);
+  }, 25);
+
+  pendingDepthTimers.set(marketId, timer);
 }
 
-const book = orderBooks.get(marketId);
+function publishDepthSnapshot(marketId: string, depth = 50): void {
+  if (!publisher.isOpen) return;
 
-if(!book) return ;
+  const book = orderBooks.get(marketId);
+  if (!book) return;
 
-// we have the orderbook now 
+  const bids: [string, string][] = Array.from(book.bids.entries())
+    .map(([price, level]) => [price, level.totalQty] as [string, string])
+    .filter(([_, qty]) => parseFloat(qty) > 0)
+    .sort((a, b) => parseFloat(b[0]) - parseFloat(a[0]))
+    .slice(0, depth);
 
-const bids : [string , string] [] = Array.from(book.bids.entries())
-// this line gives the total qutanty for that level now 
- .map(([price , level]) => [price , level.totalQty] as [string,string]) 
- //we have to remove the first level of the price level 
- .filter(([_ , qty]) => parseFloat(qty)>0)
- // time to sort them in decending order here 
- .sort((a,b)=> parseFloat(b[0]) - parseFloat(a[0]))
- .slice(0,depth);
+  const asks: [string, string][] = Array.from(book.asks.entries())
+    .map(([price, level]) => [price, level.totalQty] as [string, string])
+    .filter(([_, qty]) => parseFloat(qty) > 0)
+    .sort((a, b) => parseFloat(a[0]) - parseFloat(b[0]))
+    .slice(0, depth);
 
+  // stringify once instead of 4 times so we dont burn cpu duplicating the same json string bro
+  const payload = JSON.stringify({
+    marketId,
+    symbol: book.symbol,
+    lastTradedPrice: book.lastTradedPrice.toString(),
+    markPrice: getMarkPrice(book.baseToken) || book.lastTradedPrice.toString(),
+    fundingRate: getPredictedFundingRate(marketId) ?? "0",
+    bids,
+    asks,
+    timestamp: Date.now(),
+  });
 
- const asks : [string ,string][] = Array.from(book.asks.entries())
- // this will return a new array in the engine 
- .map(([price , level])=> [price ,level.totalQty] as [string,string])
- .filter(([_,qty])=> parseFloat(qty)>0)
- // sort the list in desc now 
- .sort((a,b)=> parseFloat(a[0])- parseFloat(b[0]))
- // now to splice it 
- .slice(0,depth);
-
-// now we have a depth snapshot for the same here 
-
-const depthSnapshot={
-  marketId,
-  symbol : book.symbol,
-  lastTradedPrice : book.lastTradedPrice.toString(),
-  markPrice: getMarkPrice(book.baseToken) || book.lastTradedPrice.toString(),
-  fundingRate: getPredictedFundingRate(marketId) ?? "0",
-  bids,
-  asks,
-  timestamp : Date.now()
-};
-
-// now we have to publish that hash in the system right 
-publisher.hSet(`market:${marketId}:depth`,"data", JSON.stringify(depthSnapshot))
-.catch((error)=> {
-console.error("There was an error in making the snahot for the engine possible as", error);
-});
-publisher.hSet(`market:${book.symbol}:depth`,"data", JSON.stringify(depthSnapshot))
-.catch((error)=> {
-console.error("There was an error in mirroring symbol depth:", error);
-});
-
-// now to broadcast that depth to the main dashborard what we can do is 
-
-publisher.publish(`pub:depth:${marketId}`, JSON.stringify(depthSnapshot))
-.catch((err)=> console.error("Error publishing depth by marketId:", err));
-
-publisher.publish(`pub:depth:${book.symbol}`, JSON.stringify(depthSnapshot))
-.catch((err)=> console.error("Error publishing depth by symbol:", err));
-
-
-
-
-
+  // fire all 4 depth updates together in one redis multi() batch
+  const tx = publisher.multi();
+  tx.hSet(`market:${marketId}:depth`, "data", payload);
+  tx.hSet(`market:${book.symbol}:depth`, "data", payload);
+  tx.publish(`pub:depth:${marketId}`, payload);
+  tx.publish(`pub:depth:${book.symbol}`, payload);
+  tx.exec().catch((error) => {
+    console.error("There was an error in mirroring depth snapshot:", error);
+  });
 }
 
 // Retrieves the OrderBook for a specific marketId. Returns undefined if not found.
