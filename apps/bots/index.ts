@@ -64,7 +64,8 @@ async function main() {
 
 function connectWebSocket(){
 
-    const ws = new WebSocket(WS_URL);
+    // pass MM_TOKEN on handshake so ws gateway routes pub:user:bot_market_maker fills straight to us bro
+    const ws = new WebSocket(`${WS_URL}?token=${MM_TOKEN}`);
 
     ws.on("open" , () => {
         console.log("[BOT Manager] Connected to Ws Gateway");
@@ -88,6 +89,22 @@ function connectWebSocket(){
     ws.on("message", (raw) => {
       try {
         const msg = JSON.parse(raw.toString());
+
+        // clear filled/cancelled MM quotes in RAM immediately when engine pushes to pub:user:bot_market_maker bro
+        if (msg.channel === MM_USER_ID && msg.data) {
+          const { eventType, orderId, status } = msg.data;
+          if (
+            orderId &&
+            (eventType === "ORDER_CANCELLED" ||
+              (eventType === "ORDER_UPDATE" && (status === "FILLED" || status === "CANCELLED")))
+          ) {
+            for (const bot of mmBots.values()) {
+              bot.onOrderClosed(orderId);
+            }
+          }
+          return;
+        }
+
         if (msg.channel && msg.channel.startsWith("markPrice:")) {
           const token = msg.channel.replace("markPrice:", "").toUpperCase();
           const price = parseFloat(msg.data?.markPrice || "0");

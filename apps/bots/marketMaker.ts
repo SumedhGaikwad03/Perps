@@ -30,6 +30,7 @@ interface ActiveQuote {
 export class MarketMakerBot {
     private lastQuotePrice: number = 0;
     private lastQuoteTime: number = 0;
+    private lastReconcileTime: number = 0;
     private isProcessing: boolean = false;
 
     // track active resting orders per level from 1 to N so we dont drop the book
@@ -46,6 +47,22 @@ export class MarketMakerBot {
         public stepSize: string = "0.001",
         private baseQty: number = 0.15
     ) {}
+
+    // reactively clear filled or cancelled resting quotes in RAM from ws pub:user:bot_market_maker events bro
+    onOrderClosed(orderId: string): void {
+        for (const [level, quote] of this.activeBids.entries()) {
+            if (quote.id === orderId) {
+                // as any how there is just one order in that level so deleting the 
+                // entire level makes sense to me 
+                this.activeBids.delete(level);
+            }
+        }
+        for (const [level, quote] of this.activeAsks.entries()) {
+            if (quote.id === orderId) {
+                this.activeAsks.delete(level);
+            }
+        }
+    }
 
     // this is the main orchratoer that handles the execution for the two functions define below
     async onMarkPriceUpdate(markPrice: number) {
@@ -98,32 +115,38 @@ export class MarketMakerBot {
         }
     }
 
-    // job of this function is to refresh quotes in an ordered sequential fashion
+    // job of this function is to refresh quotes using ws-tracked RAM state + 60s REST safety reconcile bro
     // post-then-cancel so the book never has sudden drops or looks blank to the user
     private async refreshQuotes(centerPrice: number) {
-        // check which orders are still open so we know which level got eaten by taker
-        let openOrderIds = new Set<string>();
-        try {
-            const openOrders = await this.client.getOpenOrders();
-            for (const o of openOrders) {
-                if (o.marketId === this.marketId) {
-                    openOrderIds.add(o.orderId);
+        const now = Date.now();
+
+        // since ws ORDER_UPDATE already removes filled orders from activeBids/activeAsks in RAM,
+        // only hit GET /user/openOrders once every 60s as a safety net against missed ws frames bro
+        if (now - this.lastReconcileTime >= 60_000) {
+            let openOrderIds = new Set<string>();
+            try {
+                const openOrders = await this.client.getOpenOrders();
+                for (const o of openOrders) {
+                    if (o.marketId === this.marketId) {
+                        openOrderIds.add(o.orderId);
+                    }
+                }
+                this.lastReconcileTime = now;
+            } catch {
+                for (const q of this.activeBids.values()) openOrderIds.add(q.id);
+                for (const q of this.activeAsks.values()) openOrderIds.add(q.id);
+            }
+
+            // clean up any levels that got filled while disconnected so we can replenish them now
+            for (const [level, quote] of this.activeBids.entries()) {
+                if (!openOrderIds.has(quote.id)) {
+                    this.activeBids.delete(level);
                 }
             }
-        } catch {
-            for (const q of this.activeBids.values()) openOrderIds.add(q.id);
-            for (const q of this.activeAsks.values()) openOrderIds.add(q.id);
-        }
-
-        // clean up the levels that got filled so we can replenish them now
-        for (const [level, quote] of this.activeBids.entries()) {
-            if (!openOrderIds.has(quote.id)) {
-                this.activeBids.delete(level);
-            }
-        }
-        for (const [level, quote] of this.activeAsks.entries()) {
-            if (!openOrderIds.has(quote.id)) {
-                this.activeAsks.delete(level);
+            for (const [level, quote] of this.activeAsks.entries()) {
+                if (!openOrderIds.has(quote.id)) {
+                    this.activeAsks.delete(level);
+                }
             }
         }
 
@@ -169,6 +192,30 @@ export class MarketMakerBot {
         }
 
         if (tasks.length === 0) return;
+
+        // cancel the retreating side FIRST when price jumps past half-spread so new quotes never self-trade old ones bro
+        const movingUp = this.lastQuotePrice > 0 && centerPrice > this.lastQuotePrice;
+        const movingDown = this.lastQuotePrice > 0 && centerPrice < this.lastQuotePrice;
+        const preCancelSide: "BID" | "ASK" | null = movingUp ? "ASK" : movingDown ? "BID" : null;
+
+        const preCancels: Promise<unknown>[] = [];
+        if (preCancelSide) {
+            const activeMap = preCancelSide === "BID" ? this.activeBids : this.activeAsks;
+            for (const task of tasks) {
+                if (task.side === preCancelSide && task.oldQuote) {
+                    activeMap.delete(task.level);
+                    preCancels.push(
+                        this.client
+                            .cancelOrder(task.oldQuote.id, this.marketId, task.side)
+                            .catch(() => {}),
+                    );
+                    task.oldQuote = undefined;
+                }
+            }
+            if (preCancels.length > 0) {
+                await Promise.all(preCancels);
+            }
+        }
 
         // place all replacement quotes in parallel so consumer.ts digests them in 1 COUNT:20 batch bro
         const placementResults = await Promise.all(
