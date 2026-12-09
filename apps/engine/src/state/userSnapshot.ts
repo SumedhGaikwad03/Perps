@@ -20,6 +20,7 @@ export function publishUserSnapshot(userId: string): void {
 
   publisher
     .publish(
+      // the reason we publish this here is we dont want to over burden the ram while doing this 
       `pub:user:${userId}`,
       JSON.stringify({
         eventType: "USER_SNAPSHOT",

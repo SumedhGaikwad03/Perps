@@ -63,7 +63,7 @@ export  function creditInsuranceFund(amount: number ): DbEventEntry[] {
   if (!Number.isFinite(amount) || amount <= 0) return[];
 
   const bal = getOrCreateBalance(INSURANCE_FUND_USER_ID);
-  // use decimal here so tiny 0.02% fees dont accumulate floating point dust over thousands of fills bro
+
   const newAvail = new Decimal(bal.available_bal || "0").plus(amount).toString();
 
   // setBalance updates both ram and redis hash user:exchange_insurance_fund:balances

@@ -1,4 +1,4 @@
-// this is a file that has all outgoig order requests 
+// this is a file that has all outgoig order requests that are used by the bots here 
 
 import axios ,{type AxiosInstance} from "axios";
 

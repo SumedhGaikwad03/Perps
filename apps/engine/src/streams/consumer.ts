@@ -68,7 +68,7 @@ export async function startEngineConsumer(clientRead: any): Promise<void> {
         ],
         {
           BLOCK: 0, // waits unitl a new query drops
-          COUNT: 20, // drain bursts in one redis read instead of 1 msg per rtt bro
+          COUNT: 20, // drain bursts in one redis read instead of 1 msg per rtt 
         },
       );
 

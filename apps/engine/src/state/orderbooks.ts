@@ -21,12 +21,14 @@ const pendingDepthTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 // this is now time to write the function that mirrors the orderbook in the engine 
 // this function also piggy banks the the funding rate on the current engine snapshot here 
+
 export function mirrorOrderBookDepth(marketId: string, depth = 50): void {
   if (!publisher.isOpen) return;
 
   // if a publish is already scheduled within 25ms, let it pick up the latest book state bro
   if (pendingDepthTimers.has(marketId)) return;
 
+  // the aim for this is to cap the update for ui for 25 ms so we dont spam the thing 
   const timer = setTimeout(() => {
     pendingDepthTimers.delete(marketId);
     publishDepthSnapshot(marketId, depth);
@@ -37,7 +39,6 @@ export function mirrorOrderBookDepth(marketId: string, depth = 50): void {
 
 function publishDepthSnapshot(marketId: string, depth = 50): void {
   if (!publisher.isOpen) return;
-
   const book = orderBooks.get(marketId);
   if (!book) return;
 
@@ -66,6 +67,7 @@ function publishDepthSnapshot(marketId: string, depth = 50): void {
   });
 
   // fire all 4 depth updates together in one redis multi() batch
+  // this is used to publish all of this updates all at once 
   const tx = publisher.multi();
   tx.hSet(`market:${marketId}:depth`, "data", payload);
   tx.hSet(`market:${book.symbol}:depth`, "data", payload);

@@ -205,6 +205,7 @@ class WebSocketManager {
   }
 
   private handleMessage(payload: any) {
+    // type is send by the index.ts file , channel is the key and data is the actual data in the system 
     const { channel, data, type } = payload;
 
     if (type === "pong") return;
