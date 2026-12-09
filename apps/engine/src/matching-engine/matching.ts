@@ -34,6 +34,7 @@ function collectTradeFee(
 
   const avail = parseFloat(bal.available_bal);
   const rawFee = notionalUsd * DEFAULT_TRADE_FEE_RATE;
+  // we make sure that the user never has negative fees in the system 
   const actualFee = Math.min(avail, rawFee);
 
   if (actualFee <= 0) return { fee : 0 , events : []};
@@ -152,7 +153,12 @@ export async function executeMatchingFunction(
         continue;
       }
 
-      available_qty += Number(level.totalQty);
+      // skip our own resting orders in FOK check since STP will cancel them instead of filling bro
+      for (const o of level.orders) {
+        if (o.userId === userId) continue;
+        const rem = parseFloat(o.qty) - parseFloat(o.filledQty || "0");
+        if (rem > 0) available_qty += rem;
+      }
 
       if (available_qty >= numQty) {
         break;
@@ -260,6 +266,59 @@ export async function executeMatchingFunction(
         0,
         dRestingQty.minus(dRestingFilled),
       );
+
+      // Self-Trade Prevention (Cancel-Maker): never let an account trade against its own resting order bro
+      if (restingOrder.userId === userId) {
+        priceLevel.orders.shift();
+        priceLevel.totalQty = Decimal.max(
+          0,
+          new Decimal(priceLevel.totalQty).minus(dRestingRemaining),
+        ).toString();
+
+        const makerBal = getBalance(userId);
+        if (makerBal && !restingOrder.reduceOnly) {
+          const proratedLocked =
+            (dRestingRemaining.toNumber() * levelPrice) /
+            parseFloat(restingOrder.leverage || "1");
+          const unlock = Math.min(
+            proratedLocked,
+            parseFloat(makerBal.locked_bal || "0"),
+          );
+          if (unlock > 0) {
+            const newAvail = (parseFloat(makerBal.available_bal) + unlock).toString();
+            const newLocked = Math.max(0, parseFloat(makerBal.locked_bal) - unlock).toString();
+            setBalance(userId, { available_bal: newAvail, locked_bal: newLocked });
+            dbEvents.push({
+              eventType: "WALLET_UPDATE",
+              payload: { userId, amountAvail: newAvail, amountLocked: newLocked },
+            });
+          }
+        }
+
+        DeleteMirrordOpenOrder(userId, restingOrder.originalOrderId);
+        dbEvents.push({
+          eventType: "ORDER_CANCELLED",
+          payload: {
+            orderId: restingOrder.originalOrderId,
+            userId,
+            marketId,
+            status: "CANCELLED",
+          },
+        });
+        publisher
+          .publish(
+            `pub:user:${userId}`,
+            JSON.stringify({
+              eventType: "ORDER_CANCELLED",
+              orderId: restingOrder.originalOrderId,
+              marketId,
+              status: "CANCELLED",
+            }),
+          )
+          .catch(() => {});
+
+        continue;
+      }
 
       // The quantity that is matched with the order is calculated with exact Decimal math
       const dMatchQty = Decimal.min(dRemaningQty, dRestingRemaining);
