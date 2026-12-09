@@ -317,6 +317,11 @@ export async function executeMatchingFunction(
           )
           .catch(() => {});
 
+        // delete empty price level before continue so zombie 0.000 levels never linger in book bro
+        if (priceLevel.orders.length === 0) {
+          opposingBook.delete(priceKey);
+        }
+
         continue;
       }
 
@@ -642,8 +647,10 @@ export async function executeMatchingFunction(
       });
 
       // now we have to mirror the open order in the
-      //updating the depth of the order for that level
-      level.totalQty = (parseFloat(level.totalQty) + remaningQty).toString();
+      //updating the depth of the order for that level with Decimal so no 1e-17 float dust stays bro
+      level.totalQty = new Decimal(level.totalQty || "0")
+        .plus(dRemaningQty)
+        .toString();
     } else {
       // THIS IS WHEN THE  limit ioc is here
       finalStatus = exuctedQty > 0 ? "PARTIALLY_FILLED" : "CANCELLED";
@@ -862,7 +869,7 @@ export function addOrderToLevel(
   orderQty: number,
 ): void {
   level.orders.push(order);
-  level.totalQty = (parseFloat(level.totalQty) + orderQty).toString();
+  level.totalQty = new Decimal(level.totalQty || "0").plus(orderQty).toString();
 }
 
 // Delegates order execution to the core matching engine

@@ -42,15 +42,27 @@ function publishDepthSnapshot(marketId: string, depth = 50): void {
   const book = orderBooks.get(marketId);
   if (!book) return;
 
+  // prune any empty or sub-dust levels so stale 0.000 rows never leak into the UI depth ladder bro
+  for (const [price, level] of book.bids.entries()) {
+    if (level.orders.length === 0 || parseFloat(level.totalQty) <= 1e-12) {
+      book.bids.delete(price);
+    }
+  }
+  for (const [price, level] of book.asks.entries()) {
+    if (level.orders.length === 0 || parseFloat(level.totalQty) <= 1e-12) {
+      book.asks.delete(price);
+    }
+  }
+
   const bids: [string, string][] = Array.from(book.bids.entries())
     .map(([price, level]) => [price, level.totalQty] as [string, string])
-    .filter(([_, qty]) => parseFloat(qty) > 0)
+    .filter(([_, qty]) => parseFloat(qty) > 1e-12)
     .sort((a, b) => parseFloat(b[0]) - parseFloat(a[0]))
     .slice(0, depth);
 
   const asks: [string, string][] = Array.from(book.asks.entries())
     .map(([price, level]) => [price, level.totalQty] as [string, string])
-    .filter(([_, qty]) => parseFloat(qty) > 0)
+    .filter(([_, qty]) => parseFloat(qty) > 1e-12)
     .sort((a, b) => parseFloat(a[0]) - parseFloat(b[0]))
     .slice(0, depth);
 

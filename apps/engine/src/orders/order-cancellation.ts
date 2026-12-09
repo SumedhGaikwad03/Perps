@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import type { toEngine } from "common";
 import type { OpenOrder, OrderBook } from "../types";
 import { STREAM_KEY, ENGINE_GROUP } from "../config";
@@ -119,9 +120,10 @@ export async function handleCancelOrder(
              DeleteMirrordOpenOrder(userId,orderId);
             foundOrder = level.orders.splice(idx, 1)[0]!;
 
-            // update the quanty at the level
-            level.totalQty = (
-              parseFloat(level.totalQty) - unExexcutedQty
+            // update the quanty at the level using Decimal so cancelled orders leave exact 0, not 4e-17 dust bro
+            level.totalQty = Decimal.max(
+              0,
+              new Decimal(level.totalQty || "0").minus(unExexcutedQty),
             ).toString();
 
             unfilledQty = unExexcutedQty.toString();
@@ -199,9 +201,10 @@ export async function handleCancelOrder(
             DeleteMirrordOpenOrder(userId, orderId);
             foundOrder = level.orders.splice(idx, 1)[0]!;
 
-            // update the quanty at the level
-            level.totalQty = (
-              parseFloat(level.totalQty) - unExexcutedQty
+            // update the quanty at the level using Decimal so cancelled asks leave exact 0, not 4e-17 dust bro
+            level.totalQty = Decimal.max(
+              0,
+              new Decimal(level.totalQty || "0").minus(unExexcutedQty),
             ).toString();
 
             unfilledQty = unExexcutedQty.toString();
@@ -305,8 +308,16 @@ export async function purgeUserOrderFromBook( usedId : string , marketId : strin
 
 
            }else{
-            // we change the total qty of levels 
-            level.totalQty = level.orders.reduce((sum , o) => sum+ (parseFloat(o.qty)- parseFloat(o.filledQty)),0).toString();
+            // we change the total qty of levels using Decimal so no float dust lingers bro
+            level.totalQty = level.orders
+              .reduce(
+                (sum, o) =>
+                  sum.plus(
+                    Decimal.max(0, new Decimal(o.qty).minus(o.filledQty || "0")),
+                  ),
+                new Decimal(0),
+              )
+              .toString();
            }
 
 
