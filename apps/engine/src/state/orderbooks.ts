@@ -28,14 +28,16 @@ export function mirrorOrderBookDepth(marketId: string, depth = 50): void {
   // if a publish is already scheduled within 25ms, let it pick up the latest book state bro
   if (pendingDepthTimers.has(marketId)) return;
 
-  // the aim for this is to cap the update for ui for 25 ms so we dont spam the thing 
+  // the aim for this is to cap the update for ui for 25 ms so we dont spam this  block of code here 
   const timer = setTimeout(() => {
     pendingDepthTimers.delete(marketId);
     publishDepthSnapshot(marketId, depth);
   }, 25);
 
+  // this moment the timer has already started we just store it in a map for later retrival 
   pendingDepthTimers.set(marketId, timer);
-}
+
+} 
 
 function publishDepthSnapshot(marketId: string, depth = 50): void {
   if (!publisher.isOpen) return;
@@ -48,6 +50,7 @@ function publishDepthSnapshot(marketId: string, depth = 50): void {
       book.bids.delete(price);
     }
   }
+
   for (const [price, level] of book.asks.entries()) {
     if (level.orders.length === 0 || parseFloat(level.totalQty) <= 1e-12) {
       book.asks.delete(price);
@@ -55,18 +58,23 @@ function publishDepthSnapshot(marketId: string, depth = 50): void {
   }
 
   const bids: [string, string][] = Array.from(book.bids.entries())
+  // drop the orders arrays as we are only concered with the order qty for the same 
     .map(([price, level]) => [price, level.totalQty] as [string, string])
+    // no need for the order qty for the level as 
     .filter(([_, qty]) => parseFloat(qty) > 1e-12)
+    // this just arranges the number from low to high 
     .sort((a, b) => parseFloat(b[0]) - parseFloat(a[0]))
-    .slice(0, depth);
-
-  const asks: [string, string][] = Array.from(book.asks.entries())
+    // take the first 50 here 
+    .slice(0, depth); 
+    
+  const asks: [string, string][] = Array.from(book.asks.entries()) 
     .map(([price, level]) => [price, level.totalQty] as [string, string])
     .filter(([_, qty]) => parseFloat(qty) > 1e-12)
     .sort((a, b) => parseFloat(a[0]) - parseFloat(b[0]))
     .slice(0, depth);
 
   // stringify once instead of 4 times so we dont burn cpu duplicating the same json string bro
+  // this is the order book snapshot now that we publish 
   const payload = JSON.stringify({
     marketId,
     symbol: book.symbol,

@@ -16,6 +16,7 @@ export function publishUserSnapshot(userId: string): void {
     ...p,
     symbol: getOrderBook(p.marketId)?.symbol || `${p.baseToken}_USDC`,
   }));
+  
   const openOrders = getUserOpenOrdersSnapshot(userId);
 
   publisher

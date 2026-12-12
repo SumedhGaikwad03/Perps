@@ -96,6 +96,9 @@ export async function loadEngineSnapshot(redisClient : any) : Promise<string | n
     const startTime = performance.now();
     const snapshot : EngineSnapShot = JSON.parse(raw);
 
+     // beloe is the step by step rescontruction of the engine 
+
+     
     // first we restore the balances of the users 
     for(const [userId , bal] of snapshot.balances){
         setBalance(userId,bal);
@@ -104,7 +107,6 @@ export async function loadEngineSnapshot(redisClient : any) : Promise<string | n
     // then set positions 
     for(const [posKey , pos] of snapshot.positions){
         setPosition(posKey,pos);
-
     }
 
     // then time to restore the orderbook in the engine 

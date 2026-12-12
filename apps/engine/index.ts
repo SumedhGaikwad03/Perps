@@ -34,8 +34,9 @@ if(!lastSnapshotStreamId){
   console.log("[Engine snapshot was not found bro ] , trying back with the postgress fallback mech");
   await bootstrapEngine();
 }else{
+  // still this is the untracted data that is in between the snapshots 
+  await replayStreamCatchUp(clientRead , lastSnapshotStreamId);
 
-  await replayStreamCatchUp(clientRead , lastSnapshotStreamId) ;
 }
 
 // make sure our own exchange insurance fund account exists in db, ram, and redis
