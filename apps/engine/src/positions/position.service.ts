@@ -9,6 +9,7 @@ import { DefaultMrr } from "../config";
 import { publisher } from "../streams/publisher";
 import { calculateRealizedPnl } from "./pnl";
 import Decimal from "decimal.js";
+import type { DbEventEntry, Position } from "../types";
 
 // use the same DefaultMrr as liquidation sweep so entry liq price matches actual liquidation trigger bro
 export function computeLiquidationPrice(
@@ -24,6 +25,55 @@ export function computeLiquidationPrice(
     ? Math.max(0, entry * (1 - 1 / lev + mmr))
     : entry * (1 + 1 / lev - mmr);
   return liq.toFixed(2);
+}
+// whenever pos.margin changes we have to recalc leverage, liq price, ram state, and db event together so nothing goes stale bro
+export async function applyPositionMarginChange(
+  posKey: string,
+  pos: Position,
+  newMargin: number,
+  markPrice?: number,
+  dbEvents?: DbEventEntry[],
+): Promise<Position> {
+  const safeMargin = Math.max(newMargin, 0);
+  const qty = parseFloat(pos.qty);
+  // use markPrice if passed (like during funding), otherwise fallback to entryPrice
+  const refPrice = markPrice && markPrice > 0 ? markPrice : parseFloat(pos.entryPrice);
+  const notional = qty * refPrice;
+
+  pos.margin = safeMargin.toString();
+
+  // if margin drops then effective leverage goes up and liq price moves closer bro
+  if (safeMargin > 0 && notional > 0) {
+    const newLeverage = (notional / safeMargin).toFixed(2);
+    pos.leverage = newLeverage;
+    pos.liquidationPrice = computeLiquidationPrice(pos.side, pos.entryPrice, newLeverage);
+  }
+
+  setPosition(posKey, pos);
+
+  const event: DbEventEntry = {
+    eventType: "POSITION_UPDATED",
+    payload: {
+      userId: pos.userId,
+      marketId: pos.marketId,
+      size: pos.side === "LONG" ? pos.qty : `-${pos.qty}`,
+      entryPrice: pos.entryPrice,
+      leverage: Number(pos.leverage),
+      liquidationPrice: pos.liquidationPrice,
+    },
+  };
+
+  if (dbEvents) {
+    // caller will flush all events together in one redis multi() batch
+    dbEvents.push(event);
+  } else {
+    await publisher.xAdd("db-events", "*", {
+      eventType: event.eventType,
+      payload: JSON.stringify(event.payload),
+    });
+  }
+
+  return pos;
 }
 
 // this function is used for update the position for the order
