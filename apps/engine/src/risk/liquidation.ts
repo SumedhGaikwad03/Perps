@@ -1,4 +1,5 @@
-import { DefaultMrr, liquadation_intervals } from "../config";
+import Decimal from "decimal.js";
+import { DefaultMrr, liquidationIntervalMs } from "../config";
 import { purgeUserOrderFromBook, executeReverseCloseOrder } from "../orders";
 import {
   getPositionsCount,
@@ -11,196 +12,226 @@ import {
   setBalance,
   publishUserSnapshot,
 } from "../state";
-import { type DbEventEntry } from "../types";
-import { publisher , flushDbEvents } from "../streams/publisher";
+import type { DbEventEntry, OrderBook, Position } from "../types";
+import { flushDbEvents } from "../streams/publisher";
 import { calculateUnrealizedPnl } from "../positions/pnl";
 import { calculateMaintenanceMargin, calculateEquity } from "./margin";
 import { adlPosition } from "./adl";
 import { withEngineLock } from "../utils/engineLock";
 import { creditInsuranceFund } from "./insurance";
 
-// this is the function that is used for liqautating the positions
-// instead of blindly deleting positions out of thin air we purge resting orders first,
-// then submit an opposite order capped at bankruptcy price and fall back to adl if the book is empty
-export async function sweepLiquadations() {
-  if (getPositionsCount() === 0 || getMarkPricesCount() === 0) return;
+interface LiquidationMetrics {
+  equity: number;
+  maintenanceMargin: number;
+}
 
-  // this engine lock function doesnt let anyone interfear with the engine while it is process and chagine some thing in the 
-  // engine itself 
-  
-  await withEngineLock(async () => {
+/**
+ * Returns liquidation metrics if the position is under-margined (equity <= maintenanceMargin),
+ * or null if the position is healthy or invalid.
+ */
+function getLiquidationMetrics(
+  pos: Position,
+  markPrice: number,
+): LiquidationMetrics | null {
+  const entryPrice = parseFloat(pos.entryPrice);
+  const initialMargin = parseFloat(pos.margin);
+  const qty = parseFloat(pos.qty);
 
-    const dbEvents : DbEventEntry[] = []; 
+  if (qty <= 0) return null;
 
-    if (getPositionsCount() === 0 || getMarkPricesCount() === 0) return;
+  const unrealizedPnl = calculateUnrealizedPnl(
+    pos.side,
+    entryPrice,
+    markPrice,
+    qty,
+  );
+  const equity = calculateEquity(initialMargin, unrealizedPnl);
+  const maintenanceMargin = calculateMaintenanceMargin(
+    qty,
+    markPrice,
+    DefaultMrr,
+  );
 
-    // take a snapshot of keys first so adl mutating other positions in memory doesnt mess up the loop bro
-    const positionEntries = Array.from(getAllPositions());
+  return equity <= maintenanceMargin ? { equity, maintenanceMargin } : null;
+}
 
-    for (const [posKey] of positionEntries) {
-      // always re-read the live position in case an earlier adl in this same sweep already reduced or closed it
-      const pos = getPosition(posKey);
-      if (!pos) continue;
+/**
+ * Liquidates an under-margined position by purging resting orders,
+ * attempting a reverse IOC close capped at bankruptcy price, and falling back to ADL.
+ */
+async function liquidatePosition(
+  posKey: string,
+  pos: Position,
+  book: OrderBook,
+  rawPrice: string,
+  metrics: LiquidationMetrics,
+  dbEvents: DbEventEntry[],
+): Promise<void> {
+  const { equity, maintenanceMargin } = metrics;
 
-      const entryPrice = parseFloat(pos.entryPrice);
-      const initialMargin = parseFloat(pos.margin);
-      const book = getOrderBook(pos.marketId);
+  // 1. Purge resting orders first to prevent self-matching.
+  // Only unlock resting order margin from locked_bal (never subtract pos.margin from locked_bal).
+  const cancelledOrderMargin = await purgeUserOrderFromBook(
+    pos.userId,
+    pos.marketId,
+    book,
+  );
 
-      if (!book) continue;
-      const rawPrice = getMarkPrice(book.baseToken);
+  if (cancelledOrderMargin > 0) {
+    const userBal = getOrCreateBalance(pos.userId);
+    const newAvail = new Decimal(userBal.available_bal)
+      .plus(cancelledOrderMargin)
+      .toString();
+    const newLocked = Decimal.max(
+      0,
+      new Decimal(userBal.locked_bal).minus(cancelledOrderMargin),
+    ).toString();
 
-      if (!rawPrice) continue;
+    setBalance(pos.userId, {
+      available_bal: newAvail,
+      locked_bal: newLocked,
+    });
 
-      const markPrice = parseFloat(rawPrice);
+    dbEvents.push({
+      eventType: "WALLET_UPDATE",
+      payload: {
+        userId: pos.userId,
+        amountAvail: newAvail,
+        amountLocked: newLocked,
+      },
+    });
+  }
 
-      if (!markPrice || markPrice <= 0) {
-        continue;
-      }
+  // Snapshot available balance before closing so only leftover position margin is routed to insurance.
+  const dAvailBeforeClose = new Decimal(
+    getOrCreateBalance(pos.userId).available_bal,
+  );
 
-      const qty = parseFloat(pos.qty);
+  // 2. Compute bankruptcy price where position equity hits zero to avoid bad debt on a thin book.
+  const dEntry = new Decimal(pos.entryPrice);
+  const dMargin = new Decimal(pos.margin);
+  const dQty = new Decimal(pos.qty);
+  const dMarginPerUnit = dMargin.div(dQty);
+  const dBankruptcyPrice =
+    pos.side === "LONG"
+      ? Decimal.max("0.01", dEntry.minus(dMarginPerUnit))
+      : dEntry.plus(dMarginPerUnit);
 
-      if (qty <= 0) {
-        continue;
-      }
+  // 3. Attempt to close against the orderbook with a reverse IOC order at bankruptcy price.
+  await executeReverseCloseOrder({
+    userId: pos.userId,
+    marketId: pos.marketId,
+    qty: pos.qty,
+    limitPrice: dBankruptcyPrice.toString(),
+  });
 
-      const unRealaisedPnl = calculateUnrealizedPnl(
-        pos.side,
-        entryPrice,
-        markPrice,
-        qty,
-      );
+  // Fall back to ADL against profitable opposing traders if the book could not absorb the full size.
+  const remainingPosition = getPosition(posKey);
+  if (remainingPosition && new Decimal(remainingPosition.qty).gt(0)) {
+    await adlPosition(remainingPosition, dBankruptcyPrice.toNumber());
+  }
 
-      // this is a cusion for the user as this much amount can be backed by the user here
-      // as this is the total amount the user can handel
-      const equity = calculateEquity(initialMargin, unRealaisedPnl);
+  // 4. Route any leftover margin surplus (filled better than bankruptcy price) to the insurance fund.
+  const postCloseBal = getOrCreateBalance(pos.userId);
+  const dPostCloseAvail = new Decimal(postCloseBal.available_bal);
+  const dLiquidationSurplus = Decimal.max(
+    0,
+    dPostCloseAvail.minus(dAvailBeforeClose),
+  );
 
-      const maintainenceMargin = calculateMaintenanceMargin(
-        qty,
-        markPrice,
-        DefaultMrr,
-      );
+  if (dLiquidationSurplus.gt(0)) {
+    const availBeforeCloseStr = dAvailBeforeClose.toString();
+    setBalance(pos.userId, {
+      available_bal: availBeforeCloseStr,
+      locked_bal: postCloseBal.locked_bal,
+    });
 
-      if (equity <= maintainenceMargin) {
-        // 1. first remove all resting orders for this user from the book so he cant match with himself
-        // and only unlock those resting orders from locked_bal (never subtract pos.margin from locked_bal bro)
-        const cancelledOrderMargin = await purgeUserOrderFromBook(
-          pos.userId,
-          pos.marketId,
-          book,
-        );
+    dbEvents.push({
+      eventType: "WALLET_UPDATE",
+      payload: {
+        userId: pos.userId,
+        amountAvail: availBeforeCloseStr,
+        amountLocked: postCloseBal.locked_bal,
+      },
+    });
 
-        if (cancelledOrderMargin > 0) {
-          const userBal = getOrCreateBalance(pos.userId);
-          const currentAvail = parseFloat(userBal.available_bal);
-          const currentLocked = parseFloat(userBal.locked_bal);
+    dbEvents.push(...creditInsuranceFund(dLiquidationSurplus.toNumber()));
+  }
 
-          const newAvail = currentAvail + cancelledOrderMargin;
-          const newLocked = Math.max(0, currentLocked - cancelledOrderMargin);
-
-          setBalance(pos.userId, {
-            available_bal: newAvail.toString(),
-            locked_bal: newLocked.toString(),
-          });
-
-          // push cancelled order margin unlock into the liquidation batch bro
-          dbEvents.push({
-            eventType: "WALLET_UPDATE",
-            payload: {
-              userId: pos.userId,
-              amountAvail: newAvail.toString(),
-              amountLocked: newLocked.toString(),
-            },
-          });
-        }
-
-        // snapshot free available balance before closing so we only scoop the position's leftover margin surplus, not unrelated wallet cash bro
-        const availBeforeClose = parseFloat(
-          getOrCreateBalance(pos.userId).available_bal,
-        );
-
-        // 2. compute bankruptcy price where position equity hits zero so we dont create bad debt on a thin book
-        const bankruptcyPrice =
-          pos.side === "LONG"
-            ? Math.max(0.01, entryPrice - initialMargin / qty)
-            : entryPrice + initialMargin / qty;
-
-        // 3. try closing the position against the orderbook with a reverse limit ioc order at bankruptcy price
-        await executeReverseCloseOrder({
-          userId: pos.userId,
-          marketId: pos.marketId,
-          qty: pos.qty,
-          limitPrice: bankruptcyPrice.toString(),
-        });
-
-        // if the book could not absorb all the qty then run adl against the winning opposite side
-        // rem is the qty of the position here 
-        const remainingPostion = getPosition(posKey);
-        if (remainingPostion && parseFloat(remainingPostion.qty) > 0) {
-          await adlPosition(remainingPostion, bankruptcyPrice);
-        }
-
-        // 4. if the book filled better than bankruptcy price, route that leftover maintenance margin surplus to the reserve fund
-        const postCloseBal = getOrCreateBalance(pos.userId);
-        const postCloseAvail = parseFloat(postCloseBal.available_bal);
-        const liquidationSurplus = Math.max(0, postCloseAvail - availBeforeClose);
-
-        if (liquidationSurplus > 0) {
-          setBalance(pos.userId, {
-            available_bal: availBeforeClose.toString(),
-            locked_bal: postCloseBal.locked_bal,
-          });
-
-               dbEvents.push({
-    eventType: "WALLET_UPDATE",
+  // 5. Emit liquidation event so Postgres cancels any leftover orders and closes the position.
+  dbEvents.push({
+    eventType: "POSITION_LIQUIDATED",
     payload: {
+      // Preserved as "SUCESSS" for downstream consumer compatibility.
+      status: "SUCESSS",
       userId: pos.userId,
-      amountAvail: availBeforeClose.toString(),
-      amountLocked: postCloseBal.locked_bal,
+      marketId: pos.marketId,
+      equity,
+      mrr: maintenanceMargin,
+      markPrice: getMarkPrice(book.baseToken),
     },
   });
 
-          dbEvents.push(...creditInsuranceFund(liquidationSurplus));
-        }
+  console.warn(
+    `[LIQUIDATION] closed ${pos.userId} ${pos.side} ${pos.qty} in ${pos.marketId} (mark: ${rawPrice}, bankruptcy: ${dBankruptcyPrice.toFixed(2)})`,
+  );
 
-        // 5. notify db-events so postgres marks any leftover orders cancelled and closes the position row
-        dbEvents.push({
-          eventType: "POSITION_LIQUIDATED",
-          payload: {
-            status: "SUCESSS",
-            userId: pos.userId,
-            marketId: pos.marketId,
-            equity,
-            mrr: maintainenceMargin,
-            markPrice: getMarkPrice(book.baseToken),
-          },
-        });
+  publishUserSnapshot(pos.userId);
+}
 
-        console.warn(
-          `[LIQUIDATION] closed ${pos.userId} ${pos.side} ${pos.qty} in ${pos.marketId} (mark: ${rawPrice}, bankruptcy: ${bankruptcyPrice.toFixed(2)})`,
-        );
+/**
+ * Scans all open positions under the engine lock and liquidates any whose equity <= maintenance margin.
+ */
+export async function sweepLiquidations(): Promise<void> {
+  if (getPositionsCount() === 0 || getMarkPricesCount() === 0) return;
 
-        publishUserSnapshot(pos.userId);
-      }
+  await withEngineLock(async () => {
+    const dbEvents: DbEventEntry[] = [];
+
+    if (getPositionsCount() === 0 || getMarkPricesCount() === 0) return;
+
+    // Snapshot keys first because ADL may mutate other positions in memory during iteration.
+    const positionEntries = Array.from(getAllPositions());
+
+    for (const [posKey] of positionEntries) {
+      // Re-read live position in case an earlier ADL in this sweep already reduced or closed it.
+      const pos = getPosition(posKey);
+      if (!pos) continue;
+
+      const book = getOrderBook(pos.marketId);
+      if (!book) continue;
+
+      const rawPrice = getMarkPrice(book.baseToken);
+      if (!rawPrice) continue;
+
+      const markPrice = parseFloat(rawPrice);
+      if (!Number.isFinite(markPrice) || markPrice <= 0) continue;
+
+      const metrics = getLiquidationMetrics(pos, markPrice);
+      if (!metrics) continue;
+
+      await liquidatePosition(posKey, pos, book, rawPrice, metrics, dbEvents);
     }
 
-    // flush all liquidation db-events once after scanning all positions bro
     await flushDbEvents(dbEvents);
   });
 }
 
 let isLiquidationSweeping = false;
 
-// used to start the liquadation poller with overlap protection so slow ticks dont stack up bro
-export function startLiquidationPoller() {
+/**
+ * Starts the periodic liquidation sweep poller with overlap protection.
+ */
+export function startLiquidationPoller(): void {
   setInterval(async () => {
     if (isLiquidationSweeping) return;
     isLiquidationSweeping = true;
     try {
-      await sweepLiquadations();
+      await sweepLiquidations();
     } catch (err) {
-      console.log("There is a big error in liquadation  broo", err);
+      console.error("[LIQUIDATION] sweep error:", err);
     } finally {
       isLiquidationSweeping = false;
     }
-  }, liquadation_intervals);
+  }, liquidationIntervalMs);
 }
