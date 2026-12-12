@@ -13,26 +13,24 @@ import {
 } from "../positions";
 import { publisher } from "../streams/publisher";
 
-// this file is basically the adl fallback when the orderbook cannot take the liquidated or bankrupt postion bro
-// instead of leaving exposure against thin air we square off against the winning opposite side directly
+/**
+ * Auto-deleveraging (ADL) fallback when the orderbook cannot absorb a liquidated or bankrupt position.
+ * Squares off remaining size directly against the highest-scoring profitable opposing traders.
+ */
 export async function adlPosition(
   bankruptPos: Position,
   settlementPrice: number,
 ): Promise<void> {
   if (!Number.isFinite(settlementPrice) || settlementPrice <= 0) return;
 
-  // track how much qty is still left to close using decimal so no float drift happens
   let dLeftQty = new Decimal(bankruptPos.qty);
   if (dLeftQty.lte(0)) return;
 
   const { userId: bankruptUserId, marketId, baseToken, side: bankruptSide } = bankruptPos;
   const opposingSide: "LONG" | "SHORT" = bankruptSide === "LONG" ? "SHORT" : "LONG";
 
-  // now we scan all open postions in this market to find users on the opposite side who can absorb this
   const candidates: Array<{ pos: Position; score: number }> = [];
 
-  // the first black box is the way to skip the first item and just , we skip userid and marketId 
-  // the postion in my map is defined as the {userId:maarkeid}, {then all the other data} 
   for (const [, other] of getAllPositions()) {
     if (
       other.marketId !== marketId ||
@@ -45,32 +43,26 @@ export async function adlPosition(
     const otherQty = parseFloat(other.qty);
     if (!Number.isFinite(otherQty) || otherQty <= 0) continue;
 
-    // calculate how much profit and leverage this user has right now for the same
     const pnl = calculateUnrealizedPnl(
       other.side,
       parseFloat(other.entryPrice),
-      settlementPrice, // this is the price we have to sell it right 
+      settlementPrice,
       otherQty,
     );
-    // we keep the 10^8 here as then the margin is never divided by zero by which the divison can never become zero 
 
+    // Floor margin at 1e-8 to prevent division by zero.
     const margin = Math.max(parseFloat(other.margin || "0"), 1e-8);
     const lev = parseFloat(other.leverage || "1");
-    // we score the most profitable trader here 
     const score = (pnl / margin) * lev;
 
     candidates.push({ pos: other, score });
-  
-  }  
+  }
 
-
-
-  // sort highest profit and highest leverage traders first as they get deleveraged first bro
+  // Deleverage highest profit and leverage traders first.
   candidates.sort((a, b) => b.score - a.score);
 
   const settlePriceStr = settlementPrice.toString();
 
-  // time to pair and reduce both postions directly without touching the orderbook
   for (const { pos: target } of candidates) {
     if (dLeftQty.lte(0)) break;
 
@@ -80,7 +72,7 @@ export async function adlPosition(
 
     const matchQtyStr = dMatchQty.toString();
 
-    // close the bankrupt user's side (passing opposingSide so updatePositionFills reduces it instead of adding)
+    // Close the bankrupt user's side (opposingSide reduces the position).
     await updatePositionFills(
       bankruptUserId,
       marketId,
@@ -91,9 +83,7 @@ export async function adlPosition(
       "1",
     );
 
-    // now reduce the winning counterparty's postion by the exact same qty at settlePriceStr
-    // techniclly this is the losing counter here 
-    
+    // Reduce the counterparty's position by the exact same qty at settlement price.
     await updatePositionFills(
       target.userId,
       marketId,
@@ -101,11 +91,9 @@ export async function adlPosition(
       bankruptSide,
       matchQtyStr,
       settlePriceStr,
-      // the lev is one so its kind of an reduce inly order in the system 
       "1",
     );
 
-    // time to sync the counterparty's updated or closed postion to postgres via db-events
     const updatedTarget = getPosition(`${target.userId}:${marketId}`);
     const targetPayload = updatedTarget
       ? {
@@ -142,7 +130,7 @@ export async function adlPosition(
     dLeftQty = dLeftQty.minus(dMatchQty);
   }
 
-  // fallback safety check in case literally nobody was on the opposite side in memory
+  // Safety fallback if no opposing position existed in memory.
   if (dLeftQty.gt(0)) {
     deletePosition(`${bankruptUserId}:${marketId}`);
   }
