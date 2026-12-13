@@ -1,6 +1,15 @@
 import type { ServerWebSocket } from "bun";
 import { redisReader } from "./redis";
+import { sendJson } from "./registries";
 import type { SocketData } from "./types";
+
+function safeJsonParse<T = any>(raw: string): T | null {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
 
 // push cached balances, positions, and open orders to an authenticated ws client so it hydrates right on connect
 export async function sendUserSnapshot(
@@ -14,23 +23,21 @@ export async function sendUserSnapshot(
       redisReader.hGetAll(`user:${userId}:open_orders`),
     ]);
 
-    const balances = rawBalances
-      ? JSON.parse(rawBalances)
-      : { available_bal: "0", locked_bal: "0" };
+    const balances =
+      (rawBalances ? safeJsonParse(rawBalances) : null) ?? {
+        available_bal: "0",
+        locked_bal: "0",
+      };
 
     const positions = rawPositions
-      ? Object.values(rawPositions).map((s) => JSON.parse(s))
+      ? Object.values(rawPositions)
+          .map((s) => safeJsonParse(s))
+          .filter((p): p is NonNullable<typeof p> => p !== null)
       : [];
 
     const openOrders = rawOpenOrders
       ? Object.values(rawOpenOrders)
-          .map((s) => {
-            try {
-              return JSON.parse(s);
-            } catch {
-              return null;
-            }
-          })
+          .map((s) => safeJsonParse(s))
           .filter((o) => {
             if (!o) return false;
             if (o.status === "FILLED" || o.status === "CANCELLED") return false;
@@ -41,19 +48,15 @@ export async function sendUserSnapshot(
           })
       : [];
 
-    if (ws.readyState === 1) {
-      ws.send(
-        JSON.stringify({
-          channel: userId,
-          data: {
-            eventType: "USER_SNAPSHOT",
-            balances,
-            positions,
-            openOrders,
-          },
-        }),
-      );
-    }
+    sendJson(ws, {
+      channel: userId,
+      data: {
+        eventType: "USER_SNAPSHOT",
+        balances,
+        positions,
+        openOrders,
+      },
+    });
   } catch (err) {
     console.error(`[WS] Failed to send initial USER_SNAPSHOT for ${userId}:`, err);
   }
@@ -64,27 +67,30 @@ export async function sendCachedChannelSnapshot(
   ws: ServerWebSocket<SocketData>,
   channel: string,
 ): Promise<void> {
-  if (channel.startsWith("depth:")) {
-    const target = channel.replace("depth:", "");
-    const cached = await redisReader.hGet(`market:${target}:depth`, "data");
-    if (cached && ws.readyState === 1) {
-      ws.send(JSON.stringify({ channel, data: JSON.parse(cached) }));
+  try {
+    if (channel.startsWith("depth:")) {
+      const target = channel.slice("depth:".length);
+      const cached = await redisReader.hGet(`market:${target}:depth`, "data");
+      const parsed = cached ? safeJsonParse(cached) : null;
+      if (parsed) {
+        sendJson(ws, { channel, data: parsed });
+      }
+      return;
     }
-    return;
-  }
 
-  if (channel.startsWith("markPrice:")) {
-    const target = channel.replace("markPrice:", "");
-    const cached =
-      (await redisReader.hGet(`market:${target}:markPrice`, "data")) ||
-      (await redisReader.hGet("market:markPrices", target));
-    if (cached && ws.readyState === 1) {
-      ws.send(
-        JSON.stringify({
+    if (channel.startsWith("markPrice:")) {
+      const target = channel.slice("markPrice:".length);
+      const cached =
+        (await redisReader.hGet(`market:${target}:markPrice`, "data")) ||
+        (await redisReader.hGet("market:markPrices", target));
+      if (cached) {
+        sendJson(ws, {
           channel,
           data: { markPrice: cached, symbol: target },
-        }),
-      );
+        });
+      }
     }
+  } catch (err) {
+    console.error(`[WS] Failed to send cached snapshot for ${channel}:`, err);
   }
 }

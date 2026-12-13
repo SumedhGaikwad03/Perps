@@ -3,11 +3,18 @@ import type { SocketData } from "./types";
 
 // channel -> set of sockets listening to that market feed (e.g. depth:BTC_USD_PERP)
 // lets us push ticks straight to subscribers without scanning every connected user
-export const channelSubscriber = new Map<string, Set<ServerWebSocket<SocketData>>>();
+export const channelSubscribers = new Map<string, Set<ServerWebSocket<SocketData>>>();
 
 // userId -> set of authenticated sockets belonging to that user (supports multiple tabs or bots)
 // used to route private fills, cancels, and balance snapshots only to the right user
-export const userSocket = new Map<string, Set<ServerWebSocket<SocketData>>>();
+export const userSockets = new Map<string, Set<ServerWebSocket<SocketData>>>();
+
+// shared guard so we never call ws.send on a closing or closed socket (e.g. after an async await)
+export function sendJson(ws: ServerWebSocket<SocketData>, data: unknown): void {
+  if (ws.readyState === 1) {
+    ws.send(JSON.stringify(data));
+  }
+}
 
 // attach a socket to a user's private set; if it was authed as someone else before, clean up the old link first
 export function addUserSocket(userId: string, ws: ServerWebSocket<SocketData>): void {
@@ -16,70 +23,72 @@ export function addUserSocket(userId: string, ws: ServerWebSocket<SocketData>): 
   }
 
   ws.data.userId = userId;
-  let sockets = userSocket.get(userId);
+  let sockets = userSockets.get(userId);
   if (!sockets) {
     sockets = new Set();
-    userSocket.set(userId, sockets);
+    userSockets.set(userId, sockets);
   }
   sockets.add(ws);
 }
 
 // remove a socket from a user's set and delete the user key when no sockets remain
 export function removeUserSocket(userId: string, ws: ServerWebSocket<SocketData>): void {
-  const sockets = userSocket.get(userId);
+  const sockets = userSockets.get(userId);
   if (!sockets) return;
 
   sockets.delete(ws);
   if (sockets.size === 0) {
-    userSocket.delete(userId);
+    userSockets.delete(userId);
   }
 }
 
 // register a socket on a public channel so it receives broadcasts for that feed
 export function addChannelSubscriber(channel: string, ws: ServerWebSocket<SocketData>): void {
-  let clients = channelSubscriber.get(channel);
+  let clients = channelSubscribers.get(channel);
   if (!clients) {
     clients = new Set();
-    channelSubscriber.set(channel, clients);
+    channelSubscribers.set(channel, clients);
   }
   clients.add(ws);
   ws.data.subscriptions.add(channel);
 }
 
-// remove a socket from a public channel; returns true if no subscribers are left on that channel
+// remove a socket from a public channel and drop the empty set so disconnected channels dont linger in ram
 export function removeChannelSubscriber(
   channel: string,
   ws: ServerWebSocket<SocketData>,
-): boolean {
+): void {
   ws.data.subscriptions.delete(channel);
-  const clients = channelSubscriber.get(channel);
-  if (!clients) return false;
+  const clients = channelSubscribers.get(channel);
+  if (!clients) return;
 
   clients.delete(ws);
   if (clients.size === 0) {
-    channelSubscriber.delete(channel);
-    return true;
+    channelSubscribers.delete(channel);
   }
-  return false;
 }
 
-// serialize once and push to every open socket subscribed to a public channel
-export function broadcastToChannel(channel: string, rawMessage: string): void {
-  const clients = channelSubscriber.get(channel);
-  if (!clients || clients.size === 0) return;
+function sendToOpenSockets(
+  sockets: Set<ServerWebSocket<SocketData>> | undefined,
+  channelLabel: string,
+  rawMessage: string,
+  logTag: string,
+): void {
+  // exit early if nobody is listening so we dont waste cpu parsing json for an empty room
+  if (!sockets || sockets.size === 0) return;
 
   let payload: string;
   try {
     payload = JSON.stringify({
-      channel,
+      channel: channelLabel,
       data: JSON.parse(rawMessage),
     });
   } catch (err) {
-    console.error(`[WS] Invalid JSON on pub:${channel}:`, err);
+    console.error(`[WS] Invalid JSON on ${logTag}:`, err);
     return;
   }
 
-  for (const ws of clients) {
+  for (const ws of sockets) {
     // readyState === 1 means the socket is open and ready to receive frames
     if (ws.readyState === 1) {
       ws.send(payload);
@@ -87,25 +96,22 @@ export function broadcastToChannel(channel: string, rawMessage: string): void {
   }
 }
 
-// serialize once and push a private event to all open sockets for that userId
-export function broadcastToUser(userId: string, rawMessage: string): void {
-  const sockets = userSocket.get(userId);
-  if (!sockets || sockets.size === 0) return;
+// serialize once and push a market update to every open socket subscribed to that channel
+export function broadcastForChannel(channel: string, rawMessage: string): void {
+  sendToOpenSockets(
+    channelSubscribers.get(channel),
+    channel,
+    rawMessage,
+    `pub:${channel}`,
+  );
+}
 
-  let payload: string;
-  try {
-    payload = JSON.stringify({
-      channel: userId,
-      data: JSON.parse(rawMessage),
-    });
-  } catch (err) {
-    console.error(`[WS] Invalid JSON on pub:user:${userId}:`, err);
-    return;
-  }
-
-  for (const ws of sockets) {
-    if (ws.readyState === 1) {
-      ws.send(payload);
-    }
-  }
+// serialize once and push a private event to all open sockets belonging to that userId
+export function broadcastForUser(userId: string, rawMessage: string): void {
+  sendToOpenSockets(
+    userSockets.get(userId),
+    userId,
+    rawMessage,
+    `pub:user:${userId}`,
+  );
 }
