@@ -1,19 +1,20 @@
-// main entrypoint for the websocket gateway: wires redis pubsub and bun websocket server
+// main entrypoint for the websocket gateway: wires startup redis pubsub and bun websocket server
 import jwt, { type JwtPayload } from "jsonwebtoken";
 import { JWT_SECRET, PORT } from "./src/config";
 import type { SocketData } from "./src/types";
 import { connectRedis } from "./src/redis";
-import { startUserPubSub, unsubscribeRedisChannel } from "./src/pubsub";
+import { startRedisPubSub } from "./src/pubsub";
 import {
   addUserSocket,
   removeChannelSubscriber,
   removeUserSocket,
+  sendJson,
 } from "./src/registries";
 import { sendUserSnapshot } from "./src/snapshots";
 import { handleWsMessage } from "./src/handlers";
 
 await connectRedis();
-await startUserPubSub();
+await startRedisPubSub();
 
 Bun.serve<SocketData>({
   port: PORT,
@@ -53,7 +54,7 @@ Bun.serve<SocketData>({
         sendUserSnapshot(ws, ws.data.userId).catch(() => {});
       }
 
-      ws.send(JSON.stringify({ type: "connected", id: ws.data.id }));
+      sendJson(ws, { type: "connected", id: ws.data.id });
     },
 
     async message(ws, message) {
@@ -61,12 +62,9 @@ Bun.serve<SocketData>({
     },
 
     close(ws) {
-      // remove socket from every public channel and drop redis subscriptions that become empty
+      // clean up this socket from every public channel and user set so closed connections never leak
       for (const ch of Array.from(ws.data.subscriptions)) {
-        const isChannelEmpty = removeChannelSubscriber(ch, ws);
-        if (isChannelEmpty) {
-          unsubscribeRedisChannel(ch).catch(() => {});
-        }
+        removeChannelSubscriber(ch, ws);
       }
 
       if (ws.data.userId) {
