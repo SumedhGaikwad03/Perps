@@ -1,55 +1,19 @@
 import { subscriber } from "./redis";
-import {
-  broadcastToChannel,
-  broadcastToUser,
-  channelSubscriber,
-} from "./registries";
+import { broadcastForChannel, broadcastForUser } from "./registries";
 
-// tracks in-flight redis subscribe calls so concurrent clients on a fresh channel share one subscription
-const pendingSubscriptions = new Map<string, Promise<void>>();
+const MARKET_PATTERNS = ["pub:depth:*", "pub:trades:*", "pub:markPrice:*"];
 
-// makes sure redis pubsub is listening on pub:<channel> before sockets start expecting live ticks
-export async function ensureRedisSubscription(channel: string): Promise<void> {
-  if (channelSubscriber.has(channel)) return;
+// subscribe once on startup instead of dynamically per client so there are no race conditions on connect
+export async function startRedisPubSub(): Promise<void> {
+  // market feeds: strip "pub:" prefix (e.g. "pub:depth:BTC_USD_PERP" -> "depth:BTC_USD_PERP") and fan out to subscribers
+  await subscriber.pSubscribe(MARKET_PATTERNS, (message, redisChannel) => {
+    const channel = redisChannel.replace(/^pub:/, "");
+    broadcastForChannel(channel, message);
+  });
 
-  const existingPending = pendingSubscriptions.get(channel);
-  if (existingPending) {
-    await existingPending;
-    return;
-  }
-
-  const subPromise = (async () => {
-    channelSubscriber.set(channel, new Set());
-    try {
-      await subscriber.subscribe(`pub:${channel}`, (rawMessage) => {
-        broadcastToChannel(channel, rawMessage);
-      });
-    } catch (err) {
-      // clean up empty set on failure so the next client can retry subscribing cleanly
-      channelSubscriber.delete(channel);
-      throw err;
-    } finally {
-      pendingSubscriptions.delete(channel);
-    }
-  })();
-
-  pendingSubscriptions.set(channel, subPromise);
-  await subPromise;
-}
-
-// drop the redis subscription once the last socket leaves a public channel so we dont leak unused listeners
-export async function unsubscribeRedisChannel(channel: string): Promise<void> {
-  try {
-    await subscriber.unsubscribe(`pub:${channel}`);
-  } catch (err) {
-    console.error(`[WS] Failed to unsubscribe from pub:${channel}:`, err);
-  }
-}
-
-// pSubscribe listens to all private user channels at once and routes each message to that user's sockets
-export async function startUserPubSub(): Promise<void> {
-  await subscriber.pSubscribe("pub:user:*", (message, channel) => {
-    const userId = channel.replace("pub:user:", "");
-    broadcastToUser(userId, message);
+  // private user events: route fills, cancels, and snapshots only to sockets authenticated as that userId
+  await subscriber.pSubscribe("pub:user:*", (message, redisChannel) => {
+    const userId = redisChannel.replace(/^pub:user:/, "");
+    broadcastForUser(userId, message);
   });
 }
