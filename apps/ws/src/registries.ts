@@ -1,4 +1,5 @@
 import type { ServerWebSocket } from "bun";
+import type { WsServerMessage } from "common";
 import type { SocketData } from "./types";
 
 // channel -> set of sockets listening to that market feed (e.g. depth:BTC_USD_PERP)
@@ -10,18 +11,17 @@ export const channelSubscribers = new Map<string, Set<ServerWebSocket<SocketData
 export const userSockets = new Map<string, Set<ServerWebSocket<SocketData>>>();
 
 // shared guard so we never call ws.send on a closing or closed socket (e.g. after an async await)
-export function sendJson(ws: ServerWebSocket<SocketData>, data: unknown): void {
+export function sendJson(ws: ServerWebSocket<SocketData>, data: WsServerMessage): void {
   if (ws.readyState === 1) {
     ws.send(JSON.stringify(data));
   }
 }
-
-// attach a socket to a user's private set; if it was authed as someone else before, clean up the old link first
+// attach a socket to a user's private set; 
+// if it was authed as someone else before, clean up the old link first
 export function addUserSocket(userId: string, ws: ServerWebSocket<SocketData>): void {
   if (ws.data.userId && ws.data.userId !== userId) {
     removeUserSocket(ws.data.userId, ws);
   }
-
   ws.data.userId = userId;
   let sockets = userSockets.get(userId);
   if (!sockets) {
@@ -86,7 +86,7 @@ function sendToOpenSockets(
   } catch (err) {
     console.error(`[WS] Invalid JSON on ${logTag}:`, err);
     return;
-  }
+  } 
 
   for (const ws of sockets) {
     // readyState === 1 means the socket is open and ready to receive frames
@@ -107,6 +107,7 @@ export function broadcastForChannel(channel: string, rawMessage: string): void {
 }
 
 // serialize once and push a private event to all open sockets belonging to that userId
+
 export function broadcastForUser(userId: string, rawMessage: string): void {
   sendToOpenSockets(
     userSockets.get(userId),

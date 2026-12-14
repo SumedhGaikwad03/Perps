@@ -1,4 +1,13 @@
 import type { ServerWebSocket } from "bun";
+import {
+  REDIS_HASH_DATA_FIELD,
+  redisHashKeys,
+  wsChannels,
+  type DepthSnapshotPayload,
+  type UserBalanceSnapshot,
+  type UserOpenOrderSnapshot,
+  type UserPositionSnapshot,
+} from "common";
 import { redisReader } from "./redis";
 import { sendJson } from "./registries";
 import type { SocketData } from "./types";
@@ -18,27 +27,27 @@ export async function sendUserSnapshot(
 ): Promise<void> {
   try {
     const [rawBalances, rawPositions, rawOpenOrders] = await Promise.all([
-      redisReader.hGet(`user:${userId}:balances`, "data"),
-      redisReader.hGetAll(`user:${userId}:positions`),
-      redisReader.hGetAll(`user:${userId}:open_orders`),
+      redisReader.hGet(redisHashKeys.userBalances(userId), REDIS_HASH_DATA_FIELD),
+      redisReader.hGetAll(redisHashKeys.userPositions(userId)),
+      redisReader.hGetAll(redisHashKeys.userOpenOrders(userId)),
     ]);
 
-    const balances =
-      (rawBalances ? safeJsonParse(rawBalances) : null) ?? {
+    const balances: UserBalanceSnapshot =
+      (rawBalances ? safeJsonParse<UserBalanceSnapshot>(rawBalances) : null) ?? {
         available_bal: "0",
         locked_bal: "0",
       };
 
-    const positions = rawPositions
+    const positions: UserPositionSnapshot[] = rawPositions
       ? Object.values(rawPositions)
-          .map((s) => safeJsonParse(s))
-          .filter((p): p is NonNullable<typeof p> => p !== null)
+          .map((s) => safeJsonParse<UserPositionSnapshot>(s))
+          .filter((p): p is UserPositionSnapshot => p !== null)
       : [];
 
-    const openOrders = rawOpenOrders
+    const openOrders: UserOpenOrderSnapshot[] = rawOpenOrders
       ? Object.values(rawOpenOrders)
-          .map((s) => safeJsonParse(s))
-          .filter((o) => {
+          .map((s) => safeJsonParse<UserOpenOrderSnapshot>(s))
+          .filter((o): o is UserOpenOrderSnapshot => {
             if (!o) return false;
             if (o.status === "FILLED" || o.status === "CANCELLED") return false;
             const q = parseFloat(o.qty || "0");
@@ -61,7 +70,6 @@ export async function sendUserSnapshot(
     console.error(`[WS] Failed to send initial USER_SNAPSHOT for ${userId}:`, err);
   }
 }
-
 // send cached depth or markPrice immediately on subscribe so quiet markets are not blank on connect
 export async function sendCachedChannelSnapshot(
   ws: ServerWebSocket<SocketData>,
@@ -70,10 +78,13 @@ export async function sendCachedChannelSnapshot(
   try {
     if (channel.startsWith("depth:")) {
       const target = channel.slice("depth:".length);
-      const cached = await redisReader.hGet(`market:${target}:depth`, "data");
-      const parsed = cached ? safeJsonParse(cached) : null;
+      const cached = await redisReader.hGet(
+        redisHashKeys.marketDepth(target),
+        REDIS_HASH_DATA_FIELD,
+      );
+      const parsed = cached ? safeJsonParse<DepthSnapshotPayload>(cached) : null;
       if (parsed) {
-        sendJson(ws, { channel, data: parsed });
+        sendJson(ws, { channel: wsChannels.depth(target), data: parsed });
       }
       return;
     }
@@ -81,11 +92,13 @@ export async function sendCachedChannelSnapshot(
     if (channel.startsWith("markPrice:")) {
       const target = channel.slice("markPrice:".length);
       const cached =
-        (await redisReader.hGet(`market:${target}:markPrice`, "data")) ||
-        (await redisReader.hGet("market:markPrices", target));
+        (await redisReader.hGet(
+          redisHashKeys.marketMarkPrice(target),
+          REDIS_HASH_DATA_FIELD,
+        )) || (await redisReader.hGet(redisHashKeys.marketMarkPrices, target));
       if (cached) {
         sendJson(ws, {
-          channel,
+          channel: wsChannels.markPrice(target),
           data: { markPrice: cached, symbol: target },
         });
       }
