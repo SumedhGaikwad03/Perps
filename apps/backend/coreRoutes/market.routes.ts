@@ -1,20 +1,80 @@
 import { Router } from "express";
-import { createClient } from "redis";
 import { prisma } from "db";
-import { REDIS_HASH_DATA_FIELD, redisHashKeys } from "common";
+import {
+  REDIS_HASH_DATA_FIELD,
+  SUPPORTED_BASE_TOKEN,
+  redisHashKeys,
+  type BaseToken,
+  type DepthSnapshotPayload,
+} from "common";
 
 import { adminMiddleWare } from "../middleWare/authMiddleware";
-
 import { loopback } from "../loopback";
+import { redisClient, safeJsonParse } from "../redis";
 
 export const marketRouter = Router();
 
-const redisClient = createClient();
-redisClient.connect().catch((err) => {
-  console.error("Redis connection error in market.routes:", err);
-});
-
 const INSURANCE_FUND_USER_ID = "exchange_insurance_fund";
+
+interface MarketLiveSnapshot {
+  lastTradedPrice: string;
+  markPrice: string;
+  fundingRate: string;
+}
+
+function isSupportedBaseToken(token: unknown): token is BaseToken {
+  return (
+    typeof token === "string" &&
+    (SUPPORTED_BASE_TOKEN as readonly string[]).includes(token)
+  );
+}
+
+// Fetches depth + mark prices for all markets in 1 hGetAll + 1 Redis pipeline batch.
+async function fetchMarketsSnapshotData(
+  markets: Array<{ id: string; baseToken: string }>,
+): Promise<Map<string, MarketLiveSnapshot>> {
+  const snapshots = new Map<string, MarketLiveSnapshot>();
+  if (markets.length === 0) return snapshots;
+
+  const tx = redisClient.multi();
+  for (const m of markets) {
+    tx.hGet(redisHashKeys.marketDepth(m.id), REDIS_HASH_DATA_FIELD);
+    tx.hGet(redisHashKeys.marketMarkPrice(m.id), REDIS_HASH_DATA_FIELD);
+  }
+
+  const [markPricesByToken, multiResults] = await Promise.all([
+    redisClient.hGetAll(redisHashKeys.marketMarkPrices),
+    tx.exec(),
+  ]);
+
+  for (let i = 0; i < markets.length; i++) {
+    const m = markets[i]!;
+    const rawDepth = multiResults[i * 2];
+    const rawMarketMark = multiResults[i * 2 + 1];
+
+    const depth = safeJsonParse<DepthSnapshotPayload>(
+      typeof rawDepth === "string" ? rawDepth : null,
+    );
+    const lastTradedPrice = depth?.lastTradedPrice ?? "0";
+    const rawMarkPrice =
+      markPricesByToken[m.baseToken] ||
+      (typeof rawMarketMark === "string" ? rawMarketMark : undefined) ||
+      (depth?.markPrice ? String(depth.markPrice) : undefined);
+
+    const markPrice =
+      rawMarkPrice && parseFloat(rawMarkPrice) > 0
+        ? rawMarkPrice
+        : lastTradedPrice || "0";
+
+    snapshots.set(m.id, {
+      lastTradedPrice,
+      markPrice,
+      fundingRate: depth?.fundingRate ?? "0",
+    });
+  }
+
+  return snapshots;
+}
 
 // grab the live exchange reserve balance from redis first (since the engine mirrors 
 // every fee & liq there instantly)
@@ -22,11 +82,9 @@ const INSURANCE_FUND_USER_ID = "exchange_insurance_fund";
 async function fetchInsuranceFundBalance(): Promise<string> {
   try {
     const raw = await redisClient.hGet(redisHashKeys.userBalances(INSURANCE_FUND_USER_ID), REDIS_HASH_DATA_FIELD);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed?.available_bal !== undefined) {
-        return String(parsed.available_bal);
-      }
+    const parsed = safeJsonParse<{ available_bal?: string | number }>(raw);
+    if (parsed?.available_bal !== undefined) {
+      return String(parsed.available_bal);
     }
 
     const wallet = await prisma.wallet.findUnique({
@@ -91,7 +149,8 @@ marketRouter.get("/market/depth", async (req, res) => {
     // time to fetch the depth data form redis in memory mirror
     const rawDepth = await redisClient.hGet(redisHashKeys.marketDepth(targetMarketId), REDIS_HASH_DATA_FIELD);
 
-    if (!rawDepth) {
+    const depth = safeJsonParse<DepthSnapshotPayload>(rawDepth);
+    if (!depth) {
       return res.status(200).json({
         success: true,
         data: {
@@ -104,7 +163,6 @@ marketRouter.get("/market/depth", async (req, res) => {
       });
     }
 
-    const depth = JSON.parse(rawDepth);
     return res.status(200).json({
       success: true,
       data: depth,
@@ -128,70 +186,77 @@ marketRouter.get("/markets", async (_req, res) => {
 
     const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-    const marketsData = await Promise.all(
-      markets.map(async (m) => {
-        // get the live last traded price form redis depth snapshot
-        const rawDepth = await redisClient.hGet(redisHashKeys.marketDepth(m.id), REDIS_HASH_DATA_FIELD);
-        const depth = rawDepth ? JSON.parse(rawDepth) : null;
-        const lastTradedPrice = depth ? depth.lastTradedPrice : "0";
+    // Fetch batched Redis snapshots and all 24h fills in one Postgres query (avoids N+1 queries).
+    const [snapshotsByMarket, allFills24h] = await Promise.all([
+      fetchMarketsSnapshotData(markets),
+      prisma.fill.findMany({
+        where: {
+          createdAt: { gte: oneDayAgo },
+        },
+        select: { marketId: true, price: true, qty: true },
+      }),
+    ]);
 
-        // fetch live mark price from redis (Binance WebSocket feed)
-        const rawMarkPrice = (await redisClient.hGet(redisHashKeys.marketMarkPrices, m.baseToken)) ||
-                             (await redisClient.hGet(redisHashKeys.marketMarkPrice(m.id), REDIS_HASH_DATA_FIELD)) ||
-                             (depth?.markPrice ? String(depth.markPrice) : undefined);
-        const markPrice = rawMarkPrice && parseFloat(rawMarkPrice) > 0 ? rawMarkPrice : (lastTradedPrice || "0");
+    const fillsByMarket = new Map<string, Array<{ price: string; qty: string }>>();
+    for (const fill of allFills24h) {
+      const list = fillsByMarket.get(fill.marketId);
+      if (list) {
+        list.push(fill);
+      } else {
+        fillsByMarket.set(fill.marketId, [fill]);
+      }
+    }
 
-        // we fetch the 24 hour fills from the db to calculate volume and high low
-        const fills24h = await prisma.fill.findMany({
-          where: {
-            marketId: m.id,
-            createdAt: { gte: oneDayAgo },
-          },
-          select: { price: true, qty: true },
-        });
+    const marketsData = markets.map((m) => {
+      const snapshot = snapshotsByMarket.get(m.id) ?? {
+        lastTradedPrice: "0",
+        markPrice: "0",
+        fundingRate: "0",
+      };
+      const { lastTradedPrice, markPrice, fundingRate } = snapshot;
+      const fills24h = fillsByMarket.get(m.id) ?? [];
 
-        // now as we have all the fills with us then we can find the volume by doing pricex quantity
-        let volume24h = 0;
-        const baselinePrice = parseFloat(markPrice) > 0 ? parseFloat(markPrice) : (parseFloat(lastTradedPrice) || 0);
-        let high24h = baselinePrice;
-        let low24h = baselinePrice;
+      // now as we have all the fills with us then we can find the volume by doing pricex quantity
+      let volume24h = 0;
+      const baselinePrice = parseFloat(markPrice) > 0 ? parseFloat(markPrice) : (parseFloat(lastTradedPrice) || 0);
+      let high24h = baselinePrice;
+      let low24h = baselinePrice;
 
-        if (fills24h.length > 0) {
-          high24h = -Infinity;
-          low24h = Infinity;
-          const ltp = baselinePrice;
-          for (const fill of fills24h) {
-            const p = parseFloat(fill.price);
-            const q = parseFloat(fill.qty);
-            // Skip anomalous test fills that diverge by more than 5x or 80% from last traded price
-            // as the last traded price should not be an invaild ambigoius amount that we use for calaulations 
-            if (ltp > 100 && (p < ltp * 0.2 || p > ltp * 5)) continue;
-            volume24h += p * q;
-            // simple mech to calualte 24h hifh and 24 low for both 
-            if (p > high24h) high24h = p;
-            if (p < low24h) low24h = p;
-          }
-          if (high24h === -Infinity) high24h = ltp;
-          if (low24h === Infinity) low24h = ltp;
+      if (fills24h.length > 0) {
+        high24h = -Infinity;
+        low24h = Infinity;
+        const ltp = baselinePrice;
+        for (const fill of fills24h) {
+          const p = parseFloat(fill.price);
+          const q = parseFloat(fill.qty);
+          // Skip anomalous test fills that diverge by more than 5x or 80% from last traded price
+          // as the last traded price should not be an invaild ambigoius amount that we use for calaulations
+          if (ltp > 100 && (p < ltp * 0.2 || p > ltp * 5)) continue;
+          volume24h += p * q;
+          // simple mech to calualte 24h hifh and 24 low for both
+          if (p > high24h) high24h = p;
+          if (p < low24h) low24h = p;
         }
+        if (high24h === -Infinity) high24h = ltp;
+        if (low24h === Infinity) low24h = ltp;
+      }
 
-        return {
-          id: m.id,
-          symbol: m.symbol,
-          slug: m.slug,
-          baseToken: m.baseToken,
-          tickSize: m.tickSize,
-          stepSize: m.stepSize,
-          imgUrl: m.imgUrl,
-          lastTradedPrice,
-          markPrice,
-          fundingRate: depth?.fundingRate ?? "0",
-          high24h: high24h === -Infinity ? markPrice : high24h.toString(),
-          low24h: low24h === Infinity ? markPrice : low24h.toString(),
-          volume24h: volume24h.toFixed(2),
-        };
-      })
-    );
+      return {
+        id: m.id,
+        symbol: m.symbol,
+        slug: m.slug,
+        baseToken: m.baseToken,
+        tickSize: m.tickSize,
+        stepSize: m.stepSize,
+        imgUrl: m.imgUrl,
+        lastTradedPrice,
+        markPrice,
+        fundingRate,
+        high24h: high24h === -Infinity ? markPrice : high24h.toString(),
+        low24h: low24h === Infinity ? markPrice : low24h.toString(),
+        volume24h: volume24h.toFixed(2),
+      };
+    });
 
     return res.status(200).json({
       success: true,
@@ -213,32 +278,30 @@ marketRouter.get("/live", async (_req, res) => {
       orderBy: { symbol: "asc" },
     });
 
-    const liveData = await Promise.all(
-      markets.map(async (m) => {
-        const rawDepth = await redisClient.hGet(redisHashKeys.marketDepth(m.id), REDIS_HASH_DATA_FIELD);
-        const depth = rawDepth ? JSON.parse(rawDepth) : null;
-        const lastTradedPrice = depth ? depth.lastTradedPrice : "0";
-        const rawMarkPrice =
-          (await redisClient.hGet(redisHashKeys.marketMarkPrices, m.baseToken)) ||
-          (await redisClient.hGet(redisHashKeys.marketMarkPrice(m.id), REDIS_HASH_DATA_FIELD)) ||
-          (depth?.markPrice ? String(depth.markPrice) : undefined);
-        const markPrice = rawMarkPrice && parseFloat(rawMarkPrice) > 0 ? rawMarkPrice : (lastTradedPrice || "0");
+    const [snapshotsByMarket, insuranceFundBalance] = await Promise.all([
+      fetchMarketsSnapshotData(markets),
+      fetchInsuranceFundBalance(),
+    ]);
 
-        return {
-          id: m.id,
-          symbol: m.symbol,
-          baseToken: m.baseToken,
-          markPrice,
-          lastTradedPrice,
-          fundingRate: depth?.fundingRate ?? "0",
-          tickSize: m.tickSize,
-          stepSize: m.stepSize,
-          status: "TRADING",
-        };
-      })
-    );
+    const liveData = markets.map((m) => {
+      const snapshot = snapshotsByMarket.get(m.id) ?? {
+        lastTradedPrice: "0",
+        markPrice: "0",
+        fundingRate: "0",
+      };
 
-    const insuranceFundBalance = await fetchInsuranceFundBalance();
+      return {
+        id: m.id,
+        symbol: m.symbol,
+        baseToken: m.baseToken,
+        markPrice: snapshot.markPrice,
+        lastTradedPrice: snapshot.lastTradedPrice,
+        fundingRate: snapshot.fundingRate,
+        tickSize: m.tickSize,
+        stepSize: m.stepSize,
+        status: "TRADING",
+      };
+    });
 
     return res.status(200).json({
       success: true,
@@ -281,8 +344,7 @@ marketRouter.post("/admin/market", adminMiddleWare, async (req, res) => {
         .json({ message: "The body is for request is not complete bro  " });
     }
 
-    const SUPPORTED_BASE_TOKENS = ["BTC", "SOL", "ETH"];
-    if (!SUPPORTED_BASE_TOKENS.includes(baseToken)) {
+    if (!isSupportedBaseToken(baseToken)) {
       return res
         .status(400)
         .json({ message: "Unsupported base token bro" });
