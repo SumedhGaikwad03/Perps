@@ -1,8 +1,40 @@
 // this is a file that has all outgoig order requests that are used by the bots here 
 
-import axios ,{type AxiosInstance} from "axios";
+import axios, { type AxiosInstance } from "axios";
 
-import { API_BASE_URL } from "./config"; 
+import { API_BASE_URL } from "./config";
+
+export interface BotMarket {
+  id: string;
+  symbol: string;
+  baseToken: string;
+  tickSize?: string;
+  stepSize?: string;
+}
+
+export interface BotOpenOrder {
+  orderId: string;
+  marketId: string;
+  side: "BID" | "ASK";
+  price: string;
+  qty: string;
+  status?: string;
+}
+
+export interface BotPosition {
+  marketId: string;
+  qty: string;
+}
+
+export interface BotLiveState {
+  balances?: {
+    available_bal?: string;
+    locked_bal?: string;
+  };
+  postions?: BotPosition[];
+  positions?: BotPosition[];
+  openOrders?: BotOpenOrder[];
+} 
 
 export class ExchangeClient {
 
@@ -46,12 +78,12 @@ export class ExchangeClient {
       data: { marketId, side },
     });
   }
-  async getOpenOrders(): Promise<any[]> {
+  async getOpenOrders(): Promise<BotOpenOrder[]> {
     const res = await this.api.get("/openOrders");
     return res.data?.data || [];
-  } 
+  }
 
-  async getLiveState(): Promise<any> {
+  async getLiveState(): Promise<BotLiveState | undefined> {
     const res = await this.api.get("/user/live");
     return res.data?.data;
   }

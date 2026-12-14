@@ -3,6 +3,7 @@ import { ChevronDown, Plus, Minus, LogOut, Wallet, User as UserIcon, PlusCircle,
 import { useMarketStore } from "../../stores/useMarketStore";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { wsStoreSync } from "../../services/wsStoreSync";
+import type { Market } from "../../types";
 import { AuthModal } from "../modals/AuthModal";
 import { DepositModal } from "../modals/DepositModal";
 import { WithdrawModal } from "../modals/WithdrawModal";
@@ -90,7 +91,7 @@ export const Header: React.FC<HeaderProps> = ({
     return () => clearInterval(interval);
   }, []);
 
-  const handleSelectMarket = (m: any) => {
+  const handleSelectMarket = (m: Market) => {
     setActiveMarket(m);
     setIsMarketDropdownOpen(false);
     wsStoreSync.switchSymbol(m.symbol);

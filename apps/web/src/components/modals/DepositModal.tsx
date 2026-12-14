@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { X, ArrowDownCircle, CheckCircle2 } from "lucide-react";
-import { walletService } from "../../services/api";
+import { getApiErrorMessage, walletService } from "../../services/api";
 import { useAuthStore } from "../../stores/useAuthStore";
 
 interface DepositModalProps {
@@ -38,8 +38,8 @@ export const DepositModal: React.FC<DepositModalProps> = ({ isOpen, onClose }) =
         setSuccess(false);
         onClose();
       }, 1200);
-    } catch (err: any) {
-      setError(err.response?.data?.message || "Failed to process collateral deposit.");
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, "Failed to process collateral deposit."));
     } finally {
       setLoading(false);
     }

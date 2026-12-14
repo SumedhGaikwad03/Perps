@@ -1,9 +1,10 @@
 import React, { useState } from "react";
 import { useUserStore } from "../../stores/useUserStore";
 import { useMarketStore } from "../../stores/useMarketStore";
-import { orderService } from "../../services/api";
+import { getApiErrorMessage, orderService } from "../../services/api";
 import { formatQty } from "../../utils/format";
-import { DEFAULT_MMR } from "../../types";
+import { calculatePositionMetrics } from "../../utils/marginMath";
+import type { Position } from "../../types";
 
 export const PositionsTable: React.FC = () => {
   const { positions, fetchLiveUser } = useUserStore();
@@ -31,7 +32,7 @@ export const PositionsTable: React.FC = () => {
     );
   });
 
-  const handleClosePosition = async (pos: any) => {
+  const handleClosePosition = async (pos: Position) => {
     setClosingMarketId(pos.marketId);
     setActionError(null);
     try {
@@ -41,7 +42,7 @@ export const PositionsTable: React.FC = () => {
         setActionError("Close failed: No resting counterparty orders in the orderbook to match against. Place a Limit order.");
       }
       await fetchLiveUser();
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.warn("exitPosition endpoint fallback to market order:", e);
       try {
         const closeSide = pos.side === "LONG" ? "ASK" : "BID";
@@ -57,8 +58,8 @@ export const PositionsTable: React.FC = () => {
           setActionError("Close cancelled: No resting counterparty orders in the orderbook. Place a Limit order.");
         }
         await fetchLiveUser();
-      } catch (err: any) {
-        setActionError(err.response?.data?.message || err.message || "Failed to close position.");
+      } catch (err: unknown) {
+        setActionError(getApiErrorMessage(err, "Failed to close position."));
       }
     } finally {
       setClosingMarketId(null);
@@ -136,9 +137,6 @@ export const PositionsTable: React.FC = () => {
             const isLong = pos.side === "LONG";
 
             const entryNum = parseFloat(pos.entryPrice || "0");
-            const sizeNum = parseFloat(pos.qty || "0");
-            const marginNum = parseFloat(pos.margin || "1");
-            const levNum = parseFloat(pos.leverage || "1");
 
             // Calculate live PnL against the specific market's mark price
             const isCurrentActive = activeMarket?.id === marketIdStr || activeMarket?.symbol === symbol;
@@ -151,23 +149,9 @@ export const PositionsTable: React.FC = () => {
               ? liveActiveMark
               : (marketStoredMark > 0 ? marketStoredMark : entryNum);
 
-            const pnl = isLong ? (markToUse - entryNum) * sizeNum : (entryNum - markToUse) * sizeNum;
-            const roe = marginNum > 0 ? (pnl / marginNum) * 100 : 0;
+            const { marginNum, pnl, roe, finalLiq: finalLiqPrice } =
+              calculatePositionMetrics(pos, markToUse);
             const isProfitable = pnl >= 0;
-
-            // Estimated liquidation price (MMR = 2.5% matching engine DefaultMrr)
-            const mmr = DEFAULT_MMR;
-            const estLiqPrice =
-              entryNum > 0 && levNum > 0
-                ? isLong
-                  ? Math.max(0, entryNum * (1 - 1 / levNum + mmr))
-                  : entryNum * (1 + 1 / levNum - mmr)
-                : 0;
-
-            const finalLiqPrice =
-              pos.liquidationPrice && parseFloat(pos.liquidationPrice) > 0
-                ? parseFloat(pos.liquidationPrice)
-                : estLiqPrice;
 
             const isClosing = closingMarketId === pos.marketId;
 

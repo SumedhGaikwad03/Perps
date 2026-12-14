@@ -9,7 +9,7 @@ import {
   type WsClientMessage,
   type WsServerMessage,
 } from "common";
-import { ExchangeClient } from "./client";
+import { ExchangeClient, type BotMarket } from "./client";
 import { MarketMakerBot } from "./marketMaker";
 import { TakerBot } from "./takerBot";
 import { API_BASE_URL, WS_URL, MM_TOKEN, TAKER_TOKEN, MM_USER_ID, TAKER_USER_ID } from "./config";
@@ -26,7 +26,7 @@ async function main() {
 
  // this is the command to fetch all the markets from the backend 
 
- let markets : any[] = [] ;
+ let markets: BotMarket[] = [];
 
  try{
     // fetch the markets 
@@ -77,7 +77,7 @@ function connectWebSocket(){
     ws.on("open" , () => {
         console.log("[BOT Manager] Connected to Ws Gateway");
 
-        const channels = markets.map((m: any) => wsChannels.markPrice(m.baseToken));
+        const channels = markets.map((m) => wsChannels.markPrice(m.baseToken));
         const subscribeMsg: WsClientMessage = { action: "subscribe", channels };
 
         ws.send(JSON.stringify(subscribeMsg));

@@ -1,6 +1,20 @@
 import React, { useEffect, useRef, useState, useMemo } from "react";
-import { createChart, ColorType, IChartApi, ISeriesApi } from "lightweight-charts";
+import {
+  createChart,
+  ColorType,
+  IChartApi,
+  ISeriesApi,
+  type UTCTimestamp,
+} from "lightweight-charts";
 import { useMarketStore } from "../../stores/useMarketStore";
+
+interface CandleBar {
+  time: UTCTimestamp;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
 
 const TIMEFRAME_SECONDS: Record<string, number> = {
   "1m": 60,
@@ -11,13 +25,13 @@ const TIMEFRAME_SECONDS: Record<string, number> = {
   "1D": 86400,
 };
 
-function aggregateCandles(candles: any[], intervalSec: number): any[] {
+function aggregateCandles(candles: CandleBar[], intervalSec: number): CandleBar[] {
   if (intervalSec <= 60 || !candles || candles.length === 0) return candles;
 
-  const buckets = new Map<number, any>();
+  const buckets = new Map<number, CandleBar>();
   for (const c of candles) {
     if (!c || typeof c.time !== "number") continue;
-    const bucketTime = Math.floor(c.time / intervalSec) * intervalSec;
+    const bucketTime = (Math.floor(c.time / intervalSec) * intervalSec) as UTCTimestamp;
     const existing = buckets.get(bucketTime);
     if (!existing) {
       buckets.set(bucketTime, {
@@ -41,8 +55,8 @@ export const TradingChart: React.FC = () => {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
-  const candlesRef = useRef<any[]>([]);
-  const persistTimerRef = useRef<any>(null);
+  const candlesRef = useRef<CandleBar[]>([]);
+  const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [activeTimeframe, setActiveTimeframe] = useState("1m");
 
@@ -120,7 +134,7 @@ export const TradingChart: React.FC = () => {
     // Persistent Candlestick Data Retrieval for Perpetual Contract Trades
     const marketSymbol = activeMarket?.symbol || "BTC_USDC";
     const storageKey = `perps_chart_perp_candles_${marketSymbol}`;
-    let candleData: any[] = [];
+    let candleData: CandleBar[] = [];
 
     // anchor price should always prioritize mark price if perp price is weird bro
     const anchorPrice = currentMark > 0 ? currentMark : (currentPerpPrice > 0 ? currentPerpPrice : 89000);
@@ -155,7 +169,7 @@ export const TradingChart: React.FC = () => {
       let current = anchorPrice;
 
       for (let i = 60; i >= 0; i--) {
-        const time = now - i * 60;
+        const time = (now - i * 60) as UTCTimestamp;
         const change = (Math.random() - 0.49) * (current * 0.002);
         const open = current;
         const close = Math.max(0.01, open + change);
@@ -232,7 +246,7 @@ export const TradingChart: React.FC = () => {
     if (!candleSeriesRef.current || currentPerpPrice <= 0) return;
 
     const price = currentPerpPrice;
-    const nowSec = Math.floor(Date.now() / 60000) * 60; // 1-minute bucket timestamp
+    const nowSec = (Math.floor(Date.now() / 60000) * 60) as UTCTimestamp; // 1-minute bucket timestamp
 
     const lastIndex = candlesRef.current.length - 1;
     const lastCandle = lastIndex >= 0 ? candlesRef.current[lastIndex] : null;
@@ -280,7 +294,7 @@ export const TradingChart: React.FC = () => {
     const currentAggregatedBar = aggregated[aggregated.length - 1];
     if (currentAggregatedBar) {
       try {
-        candleSeriesRef.current.update(currentAggregatedBar as any);
+        candleSeriesRef.current.update(currentAggregatedBar);
       } catch (err) {
         console.warn("[TradingChart] Failed to update live candle bar:", err);
       }

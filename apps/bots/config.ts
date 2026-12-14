@@ -4,7 +4,12 @@ import jwt from "jsonwebtoken";
 // these are all the connecton url that are needed 
 export const API_BASE_URL = process.env.BACKEND_URL || "http://localhost:3000/api/v1";
 export const WS_URL = process.env.WS_URL || "ws://localhost:3001";
-export const JWT_SECRET = process.env.JWT_SECRET = process.env.JWT_SECRET || "Sumedh123";
+
+const jwtSecret = process.env.JWT_SECRET;
+if (!jwtSecret) {
+  throw new Error("JWT_SECRET environment variable is required");
+}
+export const JWT_SECRET = jwtSecret;
 
 // time to define bots that will actually do the trading for the system 
 

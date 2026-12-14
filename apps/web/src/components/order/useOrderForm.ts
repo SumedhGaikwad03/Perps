@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import Decimal from "decimal.js";
-import { orderService } from "../../services/api";
+import { getApiErrorMessage, orderService } from "../../services/api";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useMarketStore } from "../../stores/useMarketStore";
 import { useUserStore } from "../../stores/useUserStore";
@@ -234,11 +234,9 @@ export function useOrderForm(selectedPrice?: string | null) {
       }
 
       await fetchLiveUser();
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(
-        err.response?.data?.message ||
-          err.response?.data?.error ||
-          "Failed to place order. Check margin requirements.",
+        getApiErrorMessage(err, "Failed to place order. Check margin requirements."),
       );
     } finally {
       setLoading(false);

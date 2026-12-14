@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { X, Lock, User as UserIcon } from "lucide-react";
-import { authService } from "../../services/api";
+import { authService, getApiErrorMessage } from "../../services/api";
 import { useAuthStore } from "../../stores/useAuthStore";
 
 interface AuthModalProps {
@@ -46,11 +46,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
       setUsername("");
       setPassword("");
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(
-        err.response?.data?.message ||
-          err.response?.data?.error ||
-          "Authentication failed. Please verify credentials."
+        getApiErrorMessage(err, "Authentication failed. Please verify credentials."),
       );
     } finally {
       setLoading(false);

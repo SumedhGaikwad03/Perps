@@ -27,7 +27,7 @@ export interface CreateMarketInput {
 export interface CreateMarketResponse {
   id: string;
   message: string;
-  engineStatus?: any;
+  engineStatus?: unknown;
 }
 
 export type OrderbookLevel = [price: string, qty: string];

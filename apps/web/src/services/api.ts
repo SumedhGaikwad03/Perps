@@ -1,8 +1,24 @@
 import axios from "axios";
 
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || "http://localhost:3000/api/v1";
+
+export function getApiErrorMessage(err: unknown, fallback: string): string {
+  if (axios.isAxiosError<{ message?: string; error?: string }>(err)) {
+    return (
+      err.response?.data?.message ||
+      err.response?.data?.error ||
+      err.message ||
+      fallback
+    );
+  }
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}
+
 // API client pointing to backend server
 export const api = axios.create({
-  baseURL: "http://localhost:3000/api/v1",
+  baseURL: API_BASE_URL,
   headers: {
     "Content-Type": "application/json",
   },
@@ -76,7 +92,16 @@ export const orderService = {
     timeInForce?: "GTC" | "FOK" | "IOC";
     reduceOnly?: boolean;
   }) => {
-    const payload: any = {
+    const payload: {
+      orderType: "LIMIT" | "MARKET";
+      leverage: string;
+      timeInForce: "GTC" | "FOK" | "IOC";
+      reduceOnly: boolean;
+      marketId: string;
+      side: "BID" | "ASK";
+      qty: string;
+      price?: string;
+    } = {
       orderType: data.orderType || "LIMIT",
       leverage: data.leverage || "5",
       timeInForce: data.timeInForce || "GTC",

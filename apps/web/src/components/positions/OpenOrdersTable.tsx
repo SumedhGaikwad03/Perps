@@ -3,6 +3,8 @@ import { useUserStore } from "../../stores/useUserStore";
 import { useMarketStore } from "../../stores/useMarketStore";
 import { orderService } from "../../services/api";
 import { formatQty } from "../../utils/format";
+import { filterActiveOpenOrders } from "../../utils/marginMath";
+import type { OpenOrder } from "../../types";
 
 export const OpenOrdersTable: React.FC = () => {
   const { openOrders, fetchLiveUser } = useUserStore();
@@ -12,13 +14,7 @@ export const OpenOrdersTable: React.FC = () => {
   const [isCancellingAll, setIsCancellingAll] = useState(false);
   const [filterActiveMarket, setFilterActiveMarket] = useState(true);
 
-  const activeOrders = openOrders.filter((o) => {
-    if (o.status === "FILLED" || o.status === "CANCELLED") return false;
-    const q = parseFloat(o.qty || "0");
-    const f = parseFloat(o.filledQty || "0");
-    if (q > 0 && f >= q) return false;
-    return true;
-  });
+  const activeOrders = filterActiveOpenOrders(openOrders);
 
   const displayedOrders = activeOrders.filter((order) => {
     if (!filterActiveMarket || !activeMarket) return true;
@@ -32,7 +28,7 @@ export const OpenOrdersTable: React.FC = () => {
     );
   });
 
-  const handleCancel = async (order: any) => {
+  const handleCancel = async (order: OpenOrder) => {
     setCancellingOrderId(order.orderId);
     try {
       await orderService.cancelOrder(order.orderId, order.marketId, order.side);

@@ -17,6 +17,18 @@ interface UserState {
   updateOrder: (order: Partial<OpenOrder> & { orderId: string }) => void;
 }
 
+interface RawLiveSnapshot {
+  postions?: unknown;
+  positions?: unknown;
+  openOrders?: unknown;
+  balances?: {
+    available_bal?: string;
+    amountAvail?: string;
+    locked_bal?: string;
+    amountLocked?: string;
+  } | null;
+}
+
 // shared parser so ws USER_SNAPSHOT and http /user/live hydrate the exact same way bro
 function parseLiveSnapshot(rawData: unknown): {
   positions: Position[];
@@ -25,7 +37,7 @@ function parseLiveSnapshot(rawData: unknown): {
 } {
   const data =
     typeof rawData === "object" && rawData !== null
-      ? (rawData as Record<string, any>)
+      ? (rawData as RawLiveSnapshot)
       : {};
   const positionsList: Position[] = [];
   const rawPositions = data.postions || data.positions || [];

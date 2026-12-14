@@ -14,7 +14,7 @@ import { useAuthStore } from "../stores/useAuthStore";
 import type { OrderbookData, TradeFill } from "../types";
 import { WsClient } from "./wsClient";
 
-const WS_URL = "ws://localhost:3001";
+const WS_URL = import.meta.env.VITE_WS_URL || "ws://localhost:3001";
 
 /**
  * Bridges WebSocket gateway events to Zustand stores with requestAnimationFrame

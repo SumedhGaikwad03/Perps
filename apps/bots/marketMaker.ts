@@ -1,6 +1,8 @@
 // this is the file that has an multi level ladder that automatically refils collateral
 // and makes sure there are no sudden drops of orders in the order book here
 
+import axios from "axios";
+import { getErrorMessage } from "common";
 import { ExchangeClient } from "./client";
 import { MM_CONFIG } from "./config";
 
@@ -85,8 +87,11 @@ export class MarketMakerBot {
             await this.refreshQuotes(markPrice);
             this.lastQuotePrice = markPrice;
             this.lastQuoteTime = now;
-        } catch (err: any) {
-            console.log(`[MM ${this.symbol}] Error updating quotes:`, err?.response?.data || err?.message || err);
+        } catch (err: unknown) {
+            const detail = axios.isAxiosError(err)
+                ? err.response?.data || err.message
+                : getErrorMessage(err);
+            console.log(`[MM ${this.symbol}] Error updating quotes:`, detail);
         } finally {
             this.isProcessing = false;
         }
@@ -104,7 +109,7 @@ export class MarketMakerBot {
             await this.client.onRamp(MM_CONFIG.refillAmount).catch(() => {});
 
             const positions = live.postions || live.positions || [];
-            const myPos = positions.find((p: any) => p.marketId === this.marketId);
+            const myPos = positions.find((p) => p.marketId === this.marketId);
             if (myPos) {
                 const size = Math.abs(parseFloat(myPos.qty || "0"));
                 if (size > MM_CONFIG.maxInventoryQty) {

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { X, ArrowUpCircle, CheckCircle2 } from "lucide-react";
-import { walletService } from "../../services/api";
+import { getApiErrorMessage, walletService } from "../../services/api";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useUserStore } from "../../stores/useUserStore";
 
@@ -48,8 +48,8 @@ export const WithdrawModal: React.FC<WithdrawModalProps> = ({ isOpen, onClose })
         setSuccess(false);
         onClose();
       }, 1200);
-    } catch (err: any) {
-      setError(err.response?.data?.message || "Failed to process collateral off-ramp.");
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, "Failed to process collateral off-ramp."));
     } finally {
       setLoading(false);
     }

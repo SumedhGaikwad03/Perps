@@ -6,7 +6,7 @@ import {
   RefreshCw,
   Wallet,
 } from "lucide-react";
-import { orderService } from "../../services/api";
+import { getApiErrorMessage, orderService } from "../../services/api";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useMarketStore } from "../../stores/useMarketStore";
 import { useUserStore } from "../../stores/useUserStore";
@@ -61,8 +61,8 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
       }
       await fetchLiveUser();
       await fetchWallet();
-    } catch (err: any) {
-      setActionError(err.response?.data?.message || err.message || "Failed to close position.");
+    } catch (err: unknown) {
+      setActionError(getApiErrorMessage(err, "Failed to close position."));
     } finally {
       setClosingMarketId(null);
     }

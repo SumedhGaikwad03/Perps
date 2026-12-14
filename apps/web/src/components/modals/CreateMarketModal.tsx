@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
+import axios from "axios";
 import { X, ShieldCheck, Key, Image, TrendingUp, CheckCircle2, Eye, EyeOff } from "lucide-react";
-import { marketService } from "../../services/api";
+import { getApiErrorMessage, marketService } from "../../services/api";
 import { useMarketStore } from "../../stores/useMarketStore";
 import { wsStoreSync } from "../../services/wsStoreSync";
 
@@ -128,17 +129,19 @@ export const CreateMarketModal: React.FC<CreateMarketModalProps> = ({ isOpen, on
         onClose();
         setSuccess(null);
       }, 1200);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Create market failed:", err);
-      if (err.response?.status === 403) {
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      if (status === 403) {
         setError("Invalid Admin Token. Backend rejected authorization (default is 'admin123').");
-      } else if (err.response?.status === 409) {
+      } else if (status === 409) {
         setError(`Market '${symbol}' already exists. Choose a different symbol or slug.`);
       } else {
         setError(
-          err.response?.data?.message ||
-            err.response?.data?.error ||
-            "Failed to create market. Check parameters and backend status."
+          getApiErrorMessage(
+            err,
+            "Failed to create market. Check parameters and backend status.",
+          ),
         );
       }
     } finally {
