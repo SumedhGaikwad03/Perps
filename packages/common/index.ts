@@ -194,7 +194,7 @@ export interface OrderResult {
 
     marketId : string  ,
     orderId : string ,
-    status : "FILLED" | "PARTIALLY_FILLED" | " OPEN" | " " ;
+    status : "FILLED" | "PARTIALLY_FILLED" | "OPEN" | "CANCELLED" ;
     executedQty : string ,
     remainingQty : string ,
     fills : Tradefill[]  // has all the info about the maker and the all the thingd he has 
@@ -300,7 +300,15 @@ export interface MirrorOpenOrder {
     filledQty : string ,
     orderSide : orderSide,
     orderType : OrderType,
-    reduceOnly : boolean
+    reduceOnly : boolean,
+    symbol?: string,
+    side?: orderSide,
+    status?: "OPEN" | "PARTIALLY_FILLED" | "FILLED" | "CANCELLED",
+    timeInForce?: TimeInForce,
+    initialMargin?: string,
+    lockedMargin?: string,
+    leverage?: string,
+    createdAt?: number,
 
 } 
 
