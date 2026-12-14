@@ -6,10 +6,11 @@ import {
   deletePosition,
   publishUserSnapshot,
 } from "../state";
+import { executeReverseCloseOrder } from "../orders";
 import {
   updatePositionFills,
   calculateUnrealizedPnl,
-  computeLiquidationPrice,
+  pushPositionUpdatedEvent,
 } from "../positions";
 import { safeDecimal, toDecimalOrZero } from "../utils/decimal";
 
@@ -99,35 +100,12 @@ export function adlPosition(
     );
 
     const updatedTarget = getPosition(`${target.userId}:${marketId}`);
-    const targetPayload = updatedTarget
-      ? {
-          userId: target.userId,
-          marketId,
-          size:
-            updatedTarget.side === "LONG"
-              ? updatedTarget.qty
-              : `-${updatedTarget.qty}`,
-          entryPrice: updatedTarget.entryPrice,
-          leverage: Number(updatedTarget.leverage),
-          liquidationPrice: computeLiquidationPrice(
-            updatedTarget.side,
-            updatedTarget.entryPrice,
-            updatedTarget.leverage,
-          ),
-        }
-      : {
-          userId: target.userId,
-          marketId,
-          size: "0",
-          entryPrice: "0",
-          leverage: 0,
-          liquidationPrice: null,
-        };
-
-    dbEvents.push({
-      eventType: "POSITION_UPDATED",
-      payload: targetPayload,
-    });
+    pushPositionUpdatedEvent(
+      target.userId,
+      marketId,
+      updatedTarget,
+      dbEvents,
+    );
 
     publishUserSnapshot(target.userId);
 
@@ -137,5 +115,35 @@ export function adlPosition(
   // Safety fallback if no opposing position existed in memory.
   if (dLeftQty.gt(0)) {
     deletePosition(`${bankruptUserId}:${marketId}`);
+  }
+}
+
+/**
+ * Attempts to close an insolvent position via a reverse IOC limit order, falling back to ADL
+ * against profitable opposing positions if any size remains after book matching.
+ */
+export async function forceCloseOrAdlPosition(params: {
+  userId: string;
+  marketId: string;
+  posKey: string;
+  qty: string;
+  limitPrice: string;
+  adlPrice: Decimal.Value;
+  dbEvents: DbEventEntry[];
+}): Promise<void> {
+  const { userId, marketId, posKey, qty, limitPrice, adlPrice, dbEvents } =
+    params;
+
+  await executeReverseCloseOrder({
+    userId,
+    marketId,
+    qty,
+    limitPrice,
+    dbEvents,
+  });
+
+  const remainingPosition = getPosition(posKey);
+  if (remainingPosition && new Decimal(remainingPosition.qty).gt(0)) {
+    adlPosition(remainingPosition, adlPrice, dbEvents);
   }
 }

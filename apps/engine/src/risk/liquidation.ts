@@ -1,6 +1,6 @@
 import Decimal from "decimal.js";
 import { DefaultMrr, liquidationIntervalMs } from "../config";
-import { purgeUserOrderFromBook, executeReverseCloseOrder } from "../orders";
+import { purgeUserOrderFromBook } from "../orders";
 import {
   adjustBalance,
   getPositionsCount,
@@ -16,7 +16,7 @@ import type { DbEventEntry, OrderBook, Position } from "../types";
 import { flushDbEvents } from "../streams/publisher";
 import { calculateUnrealizedPnl } from "../positions/pnl";
 import { calculateMaintenanceMargin, calculateEquity } from "./margin";
-import { adlPosition } from "./adl";
+import { forceCloseOrAdlPosition } from "./adl";
 import { withEngineLock } from "../utils/engineLock";
 import { creditInsuranceFund } from "./insurance";
 import { safeDecimal } from "../utils/decimal";
@@ -103,20 +103,16 @@ async function liquidatePosition(
       ? Decimal.max("0.01", dEntry.minus(dMarginPerUnit))
       : dEntry.plus(dMarginPerUnit);
 
-  // 3. Attempt to close against the orderbook with a reverse IOC order at bankruptcy price.
-  await executeReverseCloseOrder({
+  // 3. Attempt to close against the orderbook with a reverse IOC order at bankruptcy price, falling back to ADL.
+  await forceCloseOrAdlPosition({
     userId: pos.userId,
     marketId: pos.marketId,
+    posKey,
     qty: pos.qty,
     limitPrice: dBankruptcyPrice.toString(),
+    adlPrice: dBankruptcyPrice,
     dbEvents,
   });
-
-  // Fall back to ADL against profitable opposing traders if the book could not absorb the full size.
-  const remainingPosition = getPosition(posKey);
-  if (remainingPosition && new Decimal(remainingPosition.qty).gt(0)) {
-    adlPosition(remainingPosition, dBankruptcyPrice, dbEvents);
-  }
 
   // 4. Route any leftover margin surplus (filled better than bankruptcy price) to the insurance fund.
   const postCloseBal = getOrCreateBalance(pos.userId);

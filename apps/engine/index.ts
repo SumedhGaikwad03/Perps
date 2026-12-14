@@ -10,7 +10,7 @@ import { withEngineLock } from "./src/utils/engineLock";
 export { SUPPORTED_BASE_TOKEN, type BaseToken } from "./src/types";
 
 // we iniataire two instances that would read and publish the message for this stream
-const clientRead = createClient();
+const clientRead = createClient({ url: process.env.REDIS_URL });
 await Promise.all([clientRead.connect(), publisher.connect()]);
 
 try {

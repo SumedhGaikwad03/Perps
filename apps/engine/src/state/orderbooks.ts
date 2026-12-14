@@ -250,11 +250,6 @@ export function hasOrderBook(marketId: string): boolean {
   return orderBooks.has(marketId);
 }
 
-// Removes an OrderBook for a marketId from memory.
-export function deleteOrderBook(marketId: string): boolean {
-  return orderBooks.delete(marketId);
-}
-
 // Returns total number of registered order books.
 export function getOrderBooksCount(): number {
   return orderBooks.size;
@@ -284,16 +279,6 @@ export function addMarketToBaseToken(baseToken: string, marketId: string): void 
   const existingMarkets = baseTokenToMarkets.get(rawBase) ?? [];
   if (!existingMarkets.includes(marketId)) {
     baseTokenToMarkets.set(rawBase, [...existingMarkets, marketId]);
-  }
-}
-
-// Clears all order books and resets base token mappings (used for test resets).
-export function clearOrderBooks(): void {
-  orderBooks.clear();
-  userOpenOrders.clear();
-  baseTokenToMarkets.clear();
-  for (const [token, markets] of Object.entries(DEFAULT_BASE_TOKEN_MAP)) {
-    baseTokenToMarkets.set(token, [...markets]);
   }
 }
 

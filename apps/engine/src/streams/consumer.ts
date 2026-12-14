@@ -1,4 +1,4 @@
-import type { toEngine } from "common";
+import { getErrorMessage, type toEngine } from "common";
 import type { EngineStreamClient } from "../types";
 import { STREAM_KEY, ENGINE_GROUP, WORKER_NAME } from "../config";
 import {
@@ -10,10 +10,6 @@ import {
   handleCancelOrder,
 } from "../orders";
 import { withEngineLock } from "../utils/engineLock";
-
-function getErrorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
 
 // this variable keeps track of the last processed entry id in the stream so we know where we left off broo
 export let lastProcessedEntryId: string = "0-0";

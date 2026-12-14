@@ -9,7 +9,7 @@ import {
   getMarkPrice,
   mirrorOrderBookDepth,
 } from "../state";
-import { publisher } from "../streams/publisher";
+import { flushDbEvents } from "../streams/publisher";
 import { rejectAndAck, replyAndAck } from "../streams/replies";
 
 export async function handleCreateMarket(
@@ -86,17 +86,19 @@ export async function handleCreateMarket(
 
       mirrorOrderBookDepth(marketId);
 
-      await publisher.xAdd("db-events", "*", {
-        eventType: "MARKET_CREATED",
-        payload: JSON.stringify({
-          marketId,
-          symbol,
-          slug,
-          baseToken: baseToken,
-          tickSize: tickSize,
-          stepSize: stepSize,
-        }),
-      });
+      await flushDbEvents([
+        {
+          eventType: "MARKET_CREATED",
+          payload: {
+            marketId,
+            symbol,
+            slug,
+            baseToken,
+            tickSize,
+            stepSize,
+          },
+        },
+      ]);
 
       await replyAndAck(clientRead, streamEntryId, loopbackId, "SUCCESS", {
         marketId,

@@ -4,7 +4,7 @@ import { type DbEventEntry } from "../types";
 import { registerBalanceFlushHook, takeDirtyBalances } from "../state/balances";
 
 // Redis client instance used by the engine to publish stream events and pub/sub messages
-export const publisher = createClient();
+export const publisher = createClient({ url: process.env.REDIS_URL });
 
 let balanceFlushScheduled = false;
 

@@ -35,11 +35,6 @@ export function hasMarkPrice(baseToken: string): boolean {
   return markPrices.has(baseToken);
 }
 
-// Removes a mark price record from memory.
-export function deleteMarkPrice(baseToken: string): boolean {
-  return markPrices.delete(baseToken);
-}
-
 // Returns total count of active mark prices in memory.
 export function getMarkPricesCount(): number {
   return markPrices.size;
@@ -67,15 +62,5 @@ export function getBinanceStreams(): string {
 // Returns a read-only snapshot copy of the Binance feed map.
 export function getBinanceFeedMap(): Record<string, string> {
   return { ...binanceFeedMap };
-}
-
-// Clears all mark prices and resets Binance feed mappings (used for test resets).
-export function clearPrices(): void {
-  markPrices.clear();
-  predictedFundingRates.clear();
-  for (const key of Object.keys(binanceFeedMap)) {
-    delete binanceFeedMap[key];
-  }
-  Object.assign(binanceFeedMap, DEFAULT_BINANCE_FEED_MAP);
 }
 

@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import { computeLiquidationPrice, updatePositionFills } from "../positions";
+import { pushPositionUpdatedEvent, updatePositionFills } from "../positions";
 import { adjustBalance, getBalance, getPosition } from "../state";
 import { toDecimalOrZero } from "../utils/decimal";
 import { collectTradeFee } from "./fees";
@@ -72,40 +72,11 @@ export function settleMatchedFills(
 
   for (const affectedUserId of affectedUsers) {
     const posKey = `${affectedUserId}:${marketId}`;
-    const currentPosition = getPosition(posKey);
-
-    const liqPriceStr = currentPosition
-      ? computeLiquidationPrice(
-          currentPosition.side,
-          currentPosition.entryPrice,
-          currentPosition.leverage,
-        )
-      : null;
-
-    const payload = currentPosition
-      ? {
-          userId: affectedUserId,
-          marketId,
-          size:
-            currentPosition.side === "LONG"
-              ? currentPosition.qty
-              : `-${currentPosition.qty}`,
-          entryPrice: currentPosition.entryPrice,
-          leverage: Number(currentPosition.leverage),
-          liquidationPrice: liqPriceStr,
-        }
-      : {
-          userId: affectedUserId,
-          marketId,
-          size: "0",
-          entryPrice: "0",
-          leverage: 0,
-          liquidationPrice: null,
-        };
-
-    dbEvents.push({
-      eventType: "POSITION_UPDATED",
-      payload,
-    });
+    pushPositionUpdatedEvent(
+      affectedUserId,
+      marketId,
+      getPosition(posKey),
+      dbEvents,
+    );
   }
 }

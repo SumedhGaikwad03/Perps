@@ -105,8 +105,3 @@ export function getUserPositionsSnapshot(userId: string): Position[] {
   }
   return result;
 }
-
-// Clears all positions from memory (used for test teardown/resets).
-export function clearPositions(): void {
-  Positions.clear();
-}

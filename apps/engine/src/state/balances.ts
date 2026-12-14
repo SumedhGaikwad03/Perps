@@ -61,19 +61,6 @@ export function setBalance(userId: string, balance: UserBalance): void {
   markBalanceDirty(userId);
 }
 
-// Updates a user's balance in RAM and queues one batched Redis mirror
-export function updateBalance(
-  userId: string,
-  available_bal: string,
-  locked_bal: string,
-): void {
-  Balances.set(userId, {
-    available_bal,
-    locked_bal,
-  });
-  markBalanceDirty(userId);
-}
-
 // Appends a WALLET_UPDATE DB event matching the user's current RAM/Redis balance snapshot.
 export function pushWalletEvent(
   userId: string,
@@ -120,12 +107,6 @@ export function adjustBalance(
 // Checks whether a user exists in the balance map.
 export function hasBalance(userId: string): boolean {
   return Balances.has(userId);
-}
-
-// Removes a user's balance record from memory.
-export function deleteBalance(userId: string): boolean {
-  dirtyBalanceUsers.delete(userId);
-  return Balances.delete(userId);
 }
 
 // expose all user balances map entries so engine snapshot can serialize them in one pass

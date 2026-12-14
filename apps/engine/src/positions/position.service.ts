@@ -27,6 +27,41 @@ export function computeLiquidationPrice(
   const dLiq = Decimal.max(0, dEntry.times(dFactor));
   return dLiq.toFixed(2);
 }
+// Formats and appends a POSITION_UPDATED DB event matching the current in-memory position (or closed zero-size state).
+export function pushPositionUpdatedEvent(
+  userId: string,
+  marketId: string,
+  position: Position | undefined,
+  dbEvents: DbEventEntry[],
+): void {
+  const payload = position
+    ? {
+        userId,
+        marketId,
+        size: position.side === "LONG" ? position.qty : `-${position.qty}`,
+        entryPrice: position.entryPrice,
+        leverage: Number(position.leverage),
+        liquidationPrice: computeLiquidationPrice(
+          position.side,
+          position.entryPrice,
+          position.leverage,
+        ),
+      }
+    : {
+        userId,
+        marketId,
+        size: "0",
+        entryPrice: "0",
+        leverage: 0,
+        liquidationPrice: null,
+      };
+
+  dbEvents.push({
+    eventType: "POSITION_UPDATED",
+    payload,
+  });
+}
+
 // whenever pos.margin changes we have to recalc leverage, liq price, ram state, and queue db event synchronously
 export function applyPositionMarginChange(
   posKey: string,
@@ -53,17 +88,7 @@ export function applyPositionMarginChange(
 
   setPosition(posKey, pos);
 
-  dbEvents.push({
-    eventType: "POSITION_UPDATED",
-    payload: {
-      userId: pos.userId,
-      marketId: pos.marketId,
-      size: pos.side === "LONG" ? pos.qty : `-${pos.qty}`,
-      entryPrice: pos.entryPrice,
-      leverage: Number(pos.leverage),
-      liquidationPrice: pos.liquidationPrice,
-    },
-  });
+  pushPositionUpdatedEvent(pos.userId, pos.marketId, pos, dbEvents);
 
   return pos;
 }

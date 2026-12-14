@@ -1,12 +1,11 @@
 import Decimal from "decimal.js";
-import { purgeUserOrderFromBook, executeReverseCloseOrder } from "../orders";
+import { purgeUserOrderFromBook } from "../orders";
 import {
   adjustBalance,
   getOrderBooksCount,
   getAllOrderBooks,
   getMarkPrice,
   getAllPositions,
-  getPosition,
   getBalance,
   setPosition,
   setBalance,
@@ -19,7 +18,7 @@ import {
 import type { DbEventEntry, OrderBook, Position } from "../types";
 import { applyPositionMarginChange } from "../positions";
 import { flushDbEvents } from "../streams/publisher";
-import { adlPosition } from "./adl";
+import { forceCloseOrAdlPosition } from "./adl";
 import { withEngineLock } from "../utils/engineLock";
 import { drawFromInsuranceFund } from "./insurance";
 import { safeDecimal } from "../utils/decimal";
@@ -290,18 +289,15 @@ async function closeBankruptPositions(
   dbEvents: DbEventEntry[],
 ): Promise<void> {
   for (const item of bankruptQueue) {
-    await executeReverseCloseOrder({
+    await forceCloseOrAdlPosition({
       userId: item.userId,
       marketId: item.marketId,
+      posKey: item.posKey,
       qty: item.qty,
       limitPrice: rawPrice,
+      adlPrice: markPrice,
       dbEvents,
     });
-
-    const remaining = getPosition(item.posKey);
-    if (remaining && new Decimal(remaining.qty).gt(0)) {
-      adlPosition(remaining, markPrice, dbEvents);
-    }
 
     dbEvents.push({
       eventType: "POSITION_BANKRUPT",
