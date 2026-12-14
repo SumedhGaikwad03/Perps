@@ -11,8 +11,6 @@ import { CreateMarketModal } from "./components/modals/CreateMarketModal";
 import { DepositModal } from "./components/modals/DepositModal";
 import { WithdrawModal } from "./components/modals/WithdrawModal";
 import { useMarketStore } from "./stores/useMarketStore";
-import { useAuthStore } from "./stores/useAuthStore";
-import { useUserStore } from "./stores/useUserStore";
 import { marketService } from "./services/api";
 import { wsStoreSync } from "./services/wsStoreSync";
 import type { Market } from "./types";
@@ -36,8 +34,6 @@ export const App: React.FC = () => {
   const activeMarket = useMarketStore((s) => s.activeMarket);
   const setActiveMarket = useMarketStore((s) => s.setActiveMarket);
   const markets = useMarketStore((s) => s.markets);
-  const { isAuthenticated, setWallet } = useAuthStore();
-  const { fetchLiveUser } = useUserStore();
 
   const handleNavigate = (page: "live" | "markets" | "portfolio", symbol?: string) => {
     setCurrentPage(page);
@@ -119,14 +115,6 @@ export const App: React.FC = () => {
       wsStoreSync.disconnect();
     };
   }, []);
-
-  // HTTP fallback hydration on login only if WS is not connected (otherwise WS auth pushes USER_SNAPSHOT)
-  useEffect(() => {
-    if (!isAuthenticated || wsStoreSync.isConnected()) return;
-    fetchLiveUser().then((latestWallet) => {
-      if (latestWallet) setWallet(latestWallet);
-    });
-  }, [isAuthenticated, fetchLiveUser, setWallet]);
 
   return (
     <div className="flex h-screen w-screen flex-col bg-canvas text-slate-100 overflow-x-auto overflow-y-hidden font-sans">

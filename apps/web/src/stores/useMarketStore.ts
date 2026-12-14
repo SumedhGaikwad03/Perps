@@ -85,18 +85,46 @@ export const useMarketStore = create<MarketState>((set, get) => ({
       const res = await marketService.getDepth(marketId);
       const depthData = res?.data || res;
       if (depthData) {
-        set((state) => ({
-          orderbook: {
-            bids: depthData.bids || [],
-            asks: depthData.asks || [],
-            lastTradedPrice: depthData.lastTradedPrice,
-            fundingRate: depthData.fundingRate,
-          },
-          markPrice:
-            depthData.markPrice && parseFloat(depthData.markPrice) > 0
-              ? String(depthData.markPrice)
-              : state.markPrice,
-        }));
+        set((state) => {
+          // Ignore stale response if the user already switched to another market
+          if (state.activeMarket && state.activeMarket.id !== marketId) {
+            return state;
+          }
+
+          const incomingBids = depthData.bids || [];
+          const incomingAsks = depthData.asks || [];
+          const hasIncomingLevels = incomingBids.length > 0 || incomingAsks.length > 0;
+          const hasCurrentLevels =
+            state.orderbook.bids.length > 0 || state.orderbook.asks.length > 0;
+
+          // Never overwrite a populated live WS book with an empty REST fallback snapshot
+          if (!hasIncomingLevels && hasCurrentLevels) {
+            return state;
+          }
+
+          const incomingTs =
+            typeof depthData.timestamp === "number" ? depthData.timestamp : 0;
+          const currentTs = state.orderbook.timestamp ?? 0;
+
+          // Never roll backward over a newer live WS orderbook snapshot
+          if (currentTs > 0 && incomingTs > 0 && incomingTs < currentTs) {
+            return state;
+          }
+
+          return {
+            orderbook: {
+              bids: incomingBids,
+              asks: incomingAsks,
+              lastTradedPrice: depthData.lastTradedPrice,
+              fundingRate: depthData.fundingRate,
+              timestamp: incomingTs || state.orderbook.timestamp,
+            },
+            markPrice:
+              depthData.markPrice && parseFloat(depthData.markPrice) > 0
+                ? String(depthData.markPrice)
+                : state.markPrice,
+          };
+        });
       }
     } catch (e) {
       console.error("Failed to fetch orderbook depth:", e);
@@ -106,21 +134,28 @@ export const useMarketStore = create<MarketState>((set, get) => ({
   setActiveMarket: (market) => {
     set((state) => ({
       activeMarket: market,
-      orderbook: { bids: [], asks: [] },
+      orderbook: { bids: [], asks: [], timestamp: 0 },
       trades: [],
       markPrice: market.markPrice && parseFloat(market.markPrice) > 0 ? market.markPrice : state.markPrice,
     }));
     get().fetchDepth(market.id);
   },
 
-  // merges the incoming orderbook snapshot data with the current store
+  // merges the incoming orderbook snapshot data with the current store (enforcing monotonic timestamps)
   setOrderbook: (data) => {
-    set((state) => ({
-      orderbook: {
-        ...state.orderbook,
-        ...data,
-      },
-    }));
+    set((state) => {
+      const incomingTs = typeof data.timestamp === "number" ? data.timestamp : 0;
+      const currentTs = state.orderbook.timestamp ?? 0;
+      if (currentTs > 0 && incomingTs > 0 && incomingTs < currentTs) {
+        return state;
+      }
+      return {
+        orderbook: {
+          ...state.orderbook,
+          ...data,
+        },
+      };
+    });
   },
 
   // pushes single trade and keeps last 50 trades in the array here 

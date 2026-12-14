@@ -23,6 +23,7 @@ const WS_URL = "ws://localhost:3001";
 class WsStoreSync {
   private readonly client: WsClient;
   private currentSymbol: string | null = null;
+  private hasOpenedOnce = false;
 
   private pendingMarkPrice: string | null = null;
   private pendingOrderbook: OrderbookData | null = null;
@@ -33,12 +34,26 @@ class WsStoreSync {
     this.client = client;
 
     this.client.onOpen(() => {
+      const isReconnect = this.hasOpenedOnce;
+      this.hasOpenedOnce = true;
+
       const token = useAuthStore.getState().user?.token;
       if (token) {
         this.client.send({ action: "auth", token });
       }
       if (this.currentSymbol) {
         this.subscribeToMarket(this.currentSymbol);
+      }
+
+      // Reconcile missed snapshots via REST whenever the socket recovers after a disconnect.
+      if (isReconnect) {
+        const activeMarket = useMarketStore.getState().activeMarket;
+        if (activeMarket) {
+          void useMarketStore.getState().fetchDepth(activeMarket.id);
+        }
+        if (token) {
+          void this.syncUserFromRest();
+        }
       }
     });
 
@@ -62,14 +77,24 @@ class WsStoreSync {
         } else {
           this.client.connect();
         }
+        void this.syncUserFromRest();
       } else {
         // Logout: drop server-side userSockets binding cleanly by reconnecting anonymously.
         this.clearPendingBuffers();
+        this.hasOpenedOnce = false;
         if (this.client.isConnected()) {
           this.client.reconnect();
         }
       }
     });
+  }
+
+  private async syncUserFromRest(): Promise<void> {
+    if (!useAuthStore.getState().isAuthenticated) return;
+    const latestWallet = await useUserStore.getState().fetchLiveUser();
+    if (latestWallet) {
+      useAuthStore.getState().setWallet(latestWallet);
+    }
   }
 
   public connect(symbol?: string): void {
@@ -192,6 +217,7 @@ class WsStoreSync {
         asks: data.asks || [],
         lastTradedPrice: data.lastTradedPrice,
         fundingRate: data.fundingRate,
+        timestamp: data.timestamp,
       };
       if (data.markPrice && parseFloat(data.markPrice) > 0) {
         this.pendingMarkPrice = String(data.markPrice);

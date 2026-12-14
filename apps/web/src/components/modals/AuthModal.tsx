@@ -16,7 +16,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
   const [loading, setLoading] = useState(false);
 
   const login = useAuthStore((s) => s.login);
-  const fetchWallet = useAuthStore((s) => s.fetchWallet);
 
   if (!isOpen) return null;
 
@@ -44,7 +43,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
         });
       }
 
-      await fetchWallet();
       setUsername("");
       setPassword("");
       onClose();

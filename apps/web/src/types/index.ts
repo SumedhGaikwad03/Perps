@@ -37,6 +37,7 @@ export interface OrderbookData {
   asks: OrderbookLevel[];
   lastTradedPrice?: string;
   fundingRate?: string;
+  timestamp?: number;
 }
 
 export interface TradeFill {
