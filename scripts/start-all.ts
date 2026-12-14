@@ -204,7 +204,13 @@ function killProcessTree(proc: ReturnType<typeof Bun.spawn>) {
     } else {
       proc.kill("SIGTERM");
     }
-  } catch {}
+  } catch (err) {
+    console.warn(`[RUNNER] Failed to stop ${svcNameOrFallback(proc)}:`, err);
+  }
+}
+
+function svcNameOrFallback(proc: ReturnType<typeof Bun.spawn>): string {
+  return proc.pid ? `pid ${proc.pid}` : "worker process";
 }
 
 function shutdown() {
@@ -215,7 +221,9 @@ function shutdown() {
     killProcessTree(proc);
     try {
       logStream.end();
-    } catch {}
+    } catch (err) {
+      console.warn("[RUNNER] Failed to close service log stream:", err);
+    }
   }
   process.exit(0);
 }

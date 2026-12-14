@@ -29,7 +29,16 @@ Bun.serve<SocketData>({
         if (typeof decoded.userId === "string" && decoded.userId) {
           userId = decoded.userId;
         }
-      } catch {}
+      } catch (err) {
+        if (
+          !(err instanceof Error) ||
+          (err.name !== "JsonWebTokenError" &&
+            err.name !== "TokenExpiredError" &&
+            err.name !== "NotBeforeError")
+        ) {
+          console.warn("[WS] Unexpected handshake JWT verification error:", err);
+        }
+      }
     }
 
     const upgraded = server.upgrade(req, {

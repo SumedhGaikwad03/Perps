@@ -11,20 +11,24 @@ interface UserState {
   setPositions: (positions: Position[]) => void;
   setOpenOrders: (orders: OpenOrder[]) => void;
   resetUserState: () => void;
-  hydrateSnapshot: (data: any) => UserWallet | null;
+  hydrateSnapshot: (data: unknown) => UserWallet | null;
   fetchLiveUser: () => Promise<UserWallet | null>;
   fetchTradeHistory: () => Promise<void>;
   updateOrder: (order: Partial<OpenOrder> & { orderId: string }) => void;
 }
 
 // shared parser so ws USER_SNAPSHOT and http /user/live hydrate the exact same way bro
-function parseLiveSnapshot(data: any): {
+function parseLiveSnapshot(rawData: unknown): {
   positions: Position[];
   openOrders: OpenOrder[];
   wallet: UserWallet | null;
 } {
+  const data =
+    typeof rawData === "object" && rawData !== null
+      ? (rawData as Record<string, any>)
+      : {};
   const positionsList: Position[] = [];
-  const rawPositions = data?.postions || data?.positions || [];
+  const rawPositions = data.postions || data.positions || [];
   const posArr = Array.isArray(rawPositions) ? rawPositions : Object.values(rawPositions);
 
   for (const posData of posArr) {
@@ -43,11 +47,13 @@ function parseLiveSnapshot(data: any): {
           liquidationPrice: parsed.liquidationPrice ? String(parsed.liquidationPrice) : null,
         });
       }
-    } catch {}
+    } catch (err) {
+      console.warn("[UserStore] Failed to parse position entry:", err);
+    }
   }
 
   const ordersList: OpenOrder[] = [];
-  const rawOrders = data?.openOrders || [];
+  const rawOrders = data.openOrders || [];
   const ordersArr = Array.isArray(rawOrders) ? rawOrders : Object.values(rawOrders);
 
   for (const orderData of ordersArr) {
@@ -76,10 +82,12 @@ function parseLiveSnapshot(data: any): {
           createdAt: parsed.createdAt,
         });
       }
-    } catch {}
+    } catch (err) {
+      console.warn("[UserStore] Failed to parse open order entry:", err);
+    }
   }
 
-  const balances = data?.balances;
+  const balances = data.balances;
   const wallet: UserWallet | null = balances
     ? {
         amountAvail: String(balances.available_bal ?? balances.amountAvail ?? "0"),

@@ -144,7 +144,9 @@ export const TradingChart: React.FC = () => {
           );
         }
       }
-    } catch {}
+    } catch (err) {
+      console.warn("[TradingChart] Failed to load saved candles:", err);
+    }
 
     // If no saved history exists or if outliers wiped out history, generate clean baseline bars around anchor price bro
     if (!candleData || !Array.isArray(candleData) || candleData.length < 20) {
@@ -166,7 +168,9 @@ export const TradingChart: React.FC = () => {
 
       try {
         localStorage.setItem(storageKey, JSON.stringify(candleData));
-      } catch {}
+      } catch (err) {
+        console.warn("[TradingChart] Failed to persist initial candles:", err);
+      }
     }
 
     candlesRef.current = candleData;
@@ -218,7 +222,9 @@ export const TradingChart: React.FC = () => {
     const aggregated = aggregateCandles(candlesRef.current, intervalSec);
     try {
       candleSeriesRef.current.setData(aggregated);
-    } catch {}
+    } catch (err) {
+      console.warn("[TradingChart] Failed to set timeframe candle data:", err);
+    }
   }, [activeTimeframe]);
 
   // Real-time Bar Aggregation & Persistence when executed Perp Price or trades update
@@ -275,7 +281,9 @@ export const TradingChart: React.FC = () => {
     if (currentAggregatedBar) {
       try {
         candleSeriesRef.current.update(currentAggregatedBar as any);
-      } catch {}
+      } catch (err) {
+        console.warn("[TradingChart] Failed to update live candle bar:", err);
+      }
     }
 
     // we debounce saving candles to localstorage so disk write does not stutter the main thread bro 
@@ -287,7 +295,9 @@ export const TradingChart: React.FC = () => {
             `perps_chart_perp_candles_${activeMarket.symbol}`,
             JSON.stringify(candlesRef.current.slice(-300))
           );
-        } catch {}
+        } catch (err) {
+          console.warn("[TradingChart] Failed to persist live candles:", err);
+        }
       }, 4000);
     }
   }, [rawTradePrice, orderbookLastPrice, activeMarket?.symbol, activeTimeframe]);

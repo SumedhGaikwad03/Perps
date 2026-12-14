@@ -73,8 +73,11 @@ export class TakerBot {
             });
 
             console.log(`[Taker Flow] ${side.padEnd(4)} ${qty} ${this.symbol} @ ${leverage}x`);
-        } catch {
-            // if error just skip it and move on
+        } catch (err) {
+            console.warn(
+              `[TakerBot ${this.symbol}] Tick failed:`,
+              err instanceof Error ? err.message : err,
+            );
         }
     }
 
@@ -85,9 +88,14 @@ export class TakerBot {
             if (!live) return;
             const avail = parseFloat(live.balances?.available_bal || "0");
             if (avail < 100_000) {
-                await this.client.onRamp(1_000_000).catch(() => {});
+                await this.client.onRamp(1_000_000);
             }
-        } catch {}
+        } catch (err) {
+            console.warn(
+              `[TakerBot ${this.symbol}] Self-heal check failed:`,
+              err instanceof Error ? err.message : err,
+            );
+        }
     }
 
     // clean stop for the timer

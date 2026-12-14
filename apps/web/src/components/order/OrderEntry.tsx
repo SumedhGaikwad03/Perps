@@ -79,7 +79,9 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
       try {
         const dMid = new Decimal(bestBid).plus(bestAsk).dividedBy(2);
         midVal = dMid.toString();
-      } catch {}
+      } catch (err) {
+        console.warn("[OrderEntry] Invalid orderbook mid price:", { bestBid, bestAsk, err });
+      }
     }
     const tick = activeMarket?.tickSize || "1";
     const snapped = snapToTick(midVal, tick);
