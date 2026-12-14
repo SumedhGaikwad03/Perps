@@ -259,7 +259,8 @@ export interface OrderResult {
     reduceOnly : boolean ;
 
     initialMargin : string ;
-    lockedMargin : string ; 
+    lockedMargin : string ;
+    status? : "OPEN" | "PARTIALLY_FILLED" | "FILLED" | "CANCELLED" ;
  }
 
  export interface WalletTransactionPayload {

@@ -319,6 +319,7 @@ async function handelOrderAccepted(payload: Payloads.OrderAcceptedPayload) {
     initialMargin,
     lockedMargin,
     orderSide,
+    status,
   } = payload;
 
   // now to actualyy add that order to primsma
@@ -344,7 +345,7 @@ async function handelOrderAccepted(payload: Payloads.OrderAcceptedPayload) {
       initialMargin,
       lockedMargin,
 
-      status: "OPEN",
+      status: status ?? "OPEN",
     },
   });
 
