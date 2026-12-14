@@ -174,11 +174,24 @@ export function getUserOpenOrdersSnapshot(userId: string): any[] {
   return userOrders ? Array.from(userOrders.values()) : [];
 }
 
+// O(1) lookup of a single resting open order by (userId, orderId)
+export function getUserOpenOrder(userId: string, orderId: string): any | undefined {
+  return userOpenOrders.get(userId)?.get(orderId);
+}
+
+// O(1) access to a user's resting open-order map for fast market purges
+export function getUserOpenOrdersMap(userId: string): ReadonlyMap<string, any> | undefined {
+  return userOpenOrders.get(userId);
+}
+
 // this is the function that would mirror open order back to the 
 export function MirrorOpenOrder(order: any): void {
   const book = orderBooks.get(order.marketId);
+  // Normalize orderSide (partial maker updates pass `side`, new orders pass `orderSide`)
+  const resolvedSide = order.orderSide || order.side;
   const payloadToStore = {
     ...order,
+    ...(resolvedSide ? { orderSide: resolvedSide } : {}),
     symbol: order.symbol || book?.symbol || "",
     filledQty: (order as any).filledQty || "0",
     status:
