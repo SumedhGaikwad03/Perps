@@ -79,6 +79,14 @@ function parseLiveSnapshot(rawData: unknown): {
           orderType: parsed.orderType || "LIMIT",
           timeInForce: parsed.timeInForce || "GTC",
           reduceOnly: Boolean(parsed.reduceOnly),
+          lockedMargin:
+            parsed.lockedMargin !== undefined
+              ? String(parsed.lockedMargin)
+              : undefined,
+          leverage:
+            parsed.leverage !== undefined
+              ? String(parsed.leverage)
+              : undefined,
           createdAt: parsed.createdAt,
         });
       }

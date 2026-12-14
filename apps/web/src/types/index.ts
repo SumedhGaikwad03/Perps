@@ -76,6 +76,8 @@ export interface OpenOrder {
   orderType?: "LIMIT" | "MARKET";
   timeInForce?: "GTC" | "IOC" | "FOK";
   reduceOnly?: boolean;
+  lockedMargin?: string;
+  leverage?: string;
   createdAt?: string | number;
 }
 

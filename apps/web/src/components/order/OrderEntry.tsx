@@ -1,242 +1,50 @@
-import React, { useState, useEffect, useRef } from "react";
-import { ArrowUpRight, ArrowDownRight } from "lucide-react";
-import { useMarketStore } from "../../stores/useMarketStore";
-import { useAuthStore } from "../../stores/useAuthStore";
-import { useUserStore } from "../../stores/useUserStore";
-import { orderService } from "../../services/api";
-import { snapToTick, normalizeDecimal } from "../../utils/format";
-import { DEFAULT_MMR } from "../../types";
-import Decimal from "decimal.js";
+import React from "react";
+import { ArrowDownRight, ArrowUpRight } from "lucide-react";
+import { snapToTick } from "../../utils/format";
+import { OrderMarginSummary } from "./OrderMarginSummary";
+import { useOrderForm } from "./useOrderForm";
 
 interface OrderEntryProps {
   selectedPrice?: string | null;
 }
 
 export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
-  const [side, setSide] = useState<"BID" | "ASK">("BID");
-  const [orderType, setOrderType] = useState<"LIMIT" | "MARKET">("LIMIT");
-  const [timeInForce, setTimeInForce] = useState<"GTC" | "IOC" | "FOK">("GTC");
-  const [reduceOnly, setReduceOnly] = useState(false);
-  const [price, setPrice] = useState("");
-  const [qty, setQty] = useState("1");
-  const [leverage, setLeverage] = useState("5");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const {
+    setSide,
+    orderType,
+    handleSelectOrderType,
+    timeInForce,
+    setTimeInForce,
+    reduceOnly,
+    handleToggleReduceOnly,
+    price,
+    setPrice,
+    qty,
+    setQty,
+    leverage,
+    setLeverage,
+    loading,
+    error,
+    success,
+    activeMarket,
+    wallet,
+    isAuthenticated,
+    openAuthModal,
+    activeMarketPosition,
+    isLong,
+    notional,
+    initialMargin,
+    estLiqPrice,
+    isReduceDirectionInvalid,
+    isReduceQtyExceeded,
+    reduceDirectionError,
+    isMarginExceeded,
+    handleMidClick,
+    handlePercentageSize,
+    handleSubmit,
+  } = useOrderForm(selectedPrice);
 
-  const activeMarket = useMarketStore((s) => s.activeMarket);
-  const markPrice = useMarketStore((s) => s.markPrice);
-  const { isAuthenticated, wallet, openAuthModal } = useAuthStore();
-  const { positions, fetchLiveUser } = useUserStore();
-
-  // Find active position for the selected market
-  const activeMarketPosition = positions.find((p) => {
-    const marketIdStr = String(p.marketId || "");
-    const posSymbol = (p.symbol || "").toUpperCase();
-    const activeSymbol = (activeMarket?.symbol || "").toUpperCase();
-    const posBase = (p.baseToken || "").toUpperCase();
-    const activeBase = (activeMarket?.baseToken || "").toUpperCase();
-
-    return (
-      marketIdStr === activeMarket?.id ||
-      posSymbol === activeSymbol ||
-      (posBase && activeBase && posBase === activeBase) ||
-      (posSymbol.includes("BTC") && activeSymbol.includes("BTC"))
-    );
-  });
-
-  // Tracks whether price has been initialized for the current active market
-  const initializedMarketId = useRef<string | null>(null);
-
-  // If user clicks a row in the orderbook, prefill snapped price (explicit user action)
-  useEffect(() => {
-    if (selectedPrice && activeMarket?.tickSize) {
-      setPrice(snapToTick(selectedPrice, activeMarket.tickSize));
-    } else if (selectedPrice) {
-      setPrice(selectedPrice);
-    }
-  }, [selectedPrice, activeMarket?.tickSize]);
-
-  // Default price to snapped markPrice ONCE per market so typing a custom limit price isn't overwritten by live ticks
-  useEffect(() => {
-    if (!activeMarket?.id) return;
-    if (initializedMarketId.current === activeMarket.id) return;
-
-    const basePrice = markPrice || activeMarket.markPrice || activeMarket.lastTradedPrice;
-    if (basePrice && parseFloat(basePrice) > 0) {
-      initializedMarketId.current = activeMarket.id;
-      const tick = activeMarket.tickSize || "1";
-      setPrice(snapToTick(basePrice, tick));
-    }
-  }, [activeMarket?.id, markPrice, activeMarket?.tickSize, activeMarket?.markPrice, activeMarket?.lastTradedPrice]);
-
-  const handleMidClick = () => {
-    const ob = useMarketStore.getState().orderbook;
-    let midVal = markPrice || activeMarket?.markPrice || activeMarket?.lastTradedPrice || "89000";
-    const bestBid = ob.bids?.[0]?.[0];
-    const bestAsk = ob.asks?.[0]?.[0];
-    if (bestBid && bestAsk) {
-      try {
-        const dMid = new Decimal(bestBid).plus(bestAsk).dividedBy(2);
-        midVal = dMid.toString();
-      } catch (err) {
-        console.warn("[OrderEntry] Invalid orderbook mid price:", { bestBid, bestAsk, err });
-      }
-    }
-    const tick = activeMarket?.tickSize || "1";
-    const snapped = snapToTick(midVal, tick);
-    setPrice(snapped);
-  };
-
-  // Calculations: fallback to active market price if live stream has no ticks yet
-  const currentMarkNum = parseFloat(markPrice || "0");
-  const marketLastPrice = parseFloat(activeMarket?.lastTradedPrice || activeMarket?.markPrice || "0");
-  const effectivePrice =
-    orderType === "LIMIT"
-      ? (parseFloat(price || "0") > 0 ? parseFloat(price) : (currentMarkNum > 0 ? currentMarkNum : (marketLastPrice > 0 ? marketLastPrice : 89000)))
-      : (currentMarkNum > 0 ? currentMarkNum : (marketLastPrice > 0 ? marketLastPrice : 89000));
-
-  const numericQty = parseFloat(qty || "0");
-  const numericLev = parseFloat(leverage || "1");
-
-  const notional = effectivePrice * numericQty;
-  // Reduce Only orders require $0 initial margin because they close/reduce an existing position
-  const initialMargin = reduceOnly ? 0 : (numericLev > 0 ? notional / numericLev : 0);
-
-  // Est. Liquidation Price: Price * (1 - (1/Lev) + MMR) for Long, Price * (1 + (1/Lev) - MMR) for Short
-  const mmr = DEFAULT_MMR; // 2.5% maintenance margin matching engine DefaultMrr
-  const estLiqPrice =
-    effectivePrice > 0 && numericLev > 0
-      ? side === "BID"
-        ? Math.max(0, effectivePrice * (1 - 1 / numericLev + mmr))
-        : effectivePrice * (1 + 1 / numericLev - mmr)
-      : 0;
-
-  // Quick percentage sizing: floor to stepSize so Max never rounds above available balance bro
-  const handlePercentageSize = (pct: number) => {
-    const stepStr = activeMarket?.stepSize || "0.001";
-    const step = parseFloat(stepStr) || 0.001;
-    const decimals = stepStr.includes(".") ? (stepStr.split(".")[1] || "").length : 0;
-
-    if (reduceOnly && activeMarketPosition) {
-      const posQty = parseFloat(activeMarketPosition.qty || "0");
-      if (posQty > 0) {
-        const floored = Math.floor((posQty * pct) / step + 1e-12) * step;
-        setQty(floored.toFixed(decimals));
-        return;
-      }
-    }
-
-    const availBal = parseFloat(wallet.amountAvail || "0");
-    if (availBal <= 0 || effectivePrice <= 0) return;
-    const lev = Math.max(1, parseFloat(leverage || "1"));
-    const targetMargin = availBal * pct;
-    const targetNotional = targetMargin * lev;
-    const calcQty = targetNotional / effectivePrice;
-    const floored = Math.floor(calcQty / step + 1e-12) * step;
-    setQty(floored.toFixed(decimals));
-  };
-
-  const isLong = side === "BID";
-
-  // Direction & size validation for Reduce Only
-  const activePosQty = parseFloat(activeMarketPosition?.qty || "0");
-  const isReduceDirectionInvalid =
-    reduceOnly &&
-    (!activeMarketPosition ||
-      (activeMarketPosition.side === "SHORT" && !isLong) ||
-      (activeMarketPosition.side === "LONG" && isLong));
-
-  const isReduceQtyExceeded =
-    reduceOnly &&
-    !!activeMarketPosition &&
-    !isReduceDirectionInvalid &&
-    numericQty > activePosQty;
-
-  const reduceDirectionError = !activeMarketPosition
-    ? `No active ${activeMarket?.symbol || "BTC_USDC"} position found to reduce.`
-    : activeMarketPosition.side === "SHORT" && !isLong
-    ? "You hold a SHORT position. Switch to Long / Buy to reduce it."
-    : activeMarketPosition.side === "LONG" && isLong
-    ? "You hold a LONG position. Switch to Short / Sell to reduce it."
-    : isReduceQtyExceeded
-    ? `Reduce quantity (${numericQty}) cannot exceed your open position (${activeMarketPosition.qty}).`
-    : null;
-
-  const isMarginExceeded = !reduceOnly && initialMargin > parseFloat(wallet.amountAvail || "0");
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isAuthenticated) {
-      openAuthModal();
-      return;
-    }
-    if (!activeMarket) {
-      setError("No active market selected.");
-      return;
-    }
-    if (numericQty <= 0) {
-      setError("Quantity must be greater than 0.");
-      return;
-    }
-    if (orderType === "LIMIT" && parseFloat(price || "0") <= 0) {
-      setError("Price must be greater than 0 for Limit orders.");
-      return;
-    }
-
-    if (reduceOnly && (isReduceDirectionInvalid || isReduceQtyExceeded)) {
-      setError(reduceDirectionError || "Cannot place reduce-only order: invalid direction or size.");
-      return;
-    }
-
-    const availBal = parseFloat(wallet.amountAvail || "0");
-    if (!reduceOnly && initialMargin > availBal) {
-      setError(
-        `Insufficient available margin ($${availBal.toLocaleString(undefined, { maximumFractionDigits: 2 })} available, $${initialMargin.toLocaleString(undefined, { maximumFractionDigits: 2 })} required). Deposit funds or reduce order size.`
-      );
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-    setSuccess(null);
-
-    const finalPrice =
-      orderType === "LIMIT"
-        ? snapToTick(normalizeDecimal(price.trim()), activeMarket?.tickSize || "1")
-        : undefined;
-    const finalQty = snapToTick(normalizeDecimal(qty.trim()), activeMarket?.stepSize || "0.001");
-
-    try {
-      const res = await orderService.placeOrder({
-        marketId: activeMarket.id,
-        side,
-        orderType,
-        price: finalPrice,
-        qty: finalQty,
-        leverage,
-        timeInForce,
-        reduceOnly,
-      });
-
-      if (res.result?.status === "CANCELLED" && (!res.result?.fills || res.result.fills.length === 0)) {
-        setError("Market order cancelled: No resting orders in orderbook to match against. Place a Limit order first.");
-      } else {
-        setSuccess(`Order submitted: ${res.orderId?.slice(0, 8)}... (${res.result?.status})`);
-        setTimeout(() => setSuccess(null), 3000);
-      }
-
-      await fetchLiveUser();
-    } catch (err: any) {
-      setError(
-        err.response?.data?.message ||
-          err.response?.data?.error ||
-          "Failed to place order. Check margin requirements."
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+  const baseToken = activeMarket?.baseToken || "BTC";
 
   return (
     <div className="flex h-full flex-col bg-panel p-3 text-xs overflow-y-auto min-h-0">
@@ -273,7 +81,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
       <div className="mt-2.5 flex items-center gap-3 border-b border-borderDark pb-2 shrink-0">
         <button
           type="button"
-          onClick={() => setOrderType("LIMIT")}
+          onClick={() => handleSelectOrderType("LIMIT")}
           className={`text-xs font-semibold ${
             orderType === "LIMIT" ? "text-accent border-b-2 border-accent pb-1" : "text-slate-400"
           }`}
@@ -282,13 +90,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
         </button>
         <button
           type="button"
-          onClick={() => {
-            setOrderType("MARKET");
-            // market orders cant rest on the book as gtc so auto-switch to ioc bro
-            if (timeInForce === "GTC") {
-              setTimeInForce("IOC");
-            }
-          }}
+          onClick={() => handleSelectOrderType("MARKET")}
           className={`text-xs font-semibold ${
             orderType === "MARKET" ? "text-accent border-b-2 border-accent pb-1" : "text-slate-400"
           }`}
@@ -347,7 +149,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
           <div>
             <div className="flex justify-between text-[11px] text-slate-400">
               <span>Order Size</span>
-              <span className="font-mono text-slate-500">{activeMarket?.baseToken || "BTC"}</span>
+              <span className="font-mono text-slate-500">{baseToken}</span>
             </div>
             <div className="relative mt-1">
               <input
@@ -364,7 +166,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                 className="w-full rounded-lg border border-borderDark bg-canvas py-2 pl-3 pr-14 font-mono font-medium text-white focus:border-accent focus:outline-none"
               />
               <span className="absolute right-3 top-2 text-xs font-semibold text-slate-500">
-                {activeMarket?.baseToken || "BTC"}
+                {baseToken}
               </span>
             </div>
 
@@ -417,7 +219,6 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
             </div>
             <div className="grid grid-cols-3 gap-1 rounded-lg bg-canvas p-1 border border-borderDark">
               {(["GTC", "IOC", "FOK"] as const).map((tif) => {
-                // block gtc when order type is market since market orders execute immediately
                 const isBlocked = orderType === "MARKET" && tif === "GTC";
                 return (
                   <button
@@ -450,16 +251,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                 <input
                   type="checkbox"
                   checked={reduceOnly}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setReduceOnly(checked);
-                    if (checked && activeMarketPosition) {
-                      setSide(activeMarketPosition.side === "SHORT" ? "BID" : "ASK");
-                      const step = parseFloat(activeMarket?.stepSize || "0.001");
-                      const decimals = step < 1 ? (step.toString().split(".")[1] || "").length : 0;
-                      setQty(parseFloat(activeMarketPosition.qty).toFixed(decimals));
-                    }
-                  }}
+                  onChange={(e) => handleToggleReduceOnly(e.target.checked)}
                   className="h-3.5 w-3.5 rounded border border-borderDark bg-surface text-accent accent-accent focus:ring-0 cursor-pointer"
                 />
                 <span className="font-bold">Reduce Only</span>
@@ -485,7 +277,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                       {activeMarketPosition.side}
                     </span>
                     <span>
-                      {activeMarketPosition.qty} {activeMarket?.baseToken || "BTC"}
+                      {activeMarketPosition.qty} {baseToken}
                     </span>
                   </span>
                 ) : (
@@ -495,43 +287,14 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
             )}
           </div>
 
-          {/* Margin Requirements Breakdown */}
-          <div className="rounded-lg bg-canvas p-2.5 space-y-1.5 border border-borderDark font-mono text-[11px] shrink-0">
-            <div className="flex justify-between text-slate-400">
-              <span>Notional Value</span>
-              <span className="text-white">${notional.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
-            </div>
-
-            <div className="flex justify-between text-slate-400">
-              <span>Initial Margin</span>
-              {reduceOnly ? (
-                <span className="text-bid font-bold flex items-center gap-1">
-                  $0.00 <span className="text-[10px] text-emerald-400 font-normal font-sans">(No locked balance needed)</span>
-                </span>
-              ) : (
-                <span className={isMarginExceeded ? "text-ask font-bold" : "text-white"}>
-                  ${initialMargin.toLocaleString(undefined, { maximumFractionDigits: 2 })}
-                  {isMarginExceeded && " (Exceeds Avail)"}
-                </span>
-              )}
-            </div>
-
-            <div className="flex justify-between text-slate-400">
-              <span>Est. Liq Price</span>
-              {reduceOnly ? (
-                <span className="text-slate-400 font-mono">— (Closing Position)</span>
-              ) : (
-                <span className="text-ask">${estLiqPrice.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
-              )}
-            </div>
-
-            <div className="flex justify-between border-t border-borderDark/60 pt-1 text-slate-400">
-              <span>Available Margin</span>
-              <span className="text-slate-200">
-                ${parseFloat(wallet.amountAvail || "0").toLocaleString(undefined, { maximumFractionDigits: 2 })}
-              </span>
-            </div>
-          </div>
+          <OrderMarginSummary
+            notional={notional}
+            initialMargin={initialMargin}
+            estLiqPrice={estLiqPrice}
+            availableBalance={wallet.amountAvail}
+            reduceOnly={reduceOnly}
+            isMarginExceeded={isMarginExceeded}
+          />
         </div>
 
         {/* Reduce Only Direction / Size Warning */}
@@ -575,13 +338,13 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                     ? "Switch to Long / Buy to Reduce Short"
                     : "Switch to Short / Sell to Reduce Long"
                   : activeMarketPosition.side === "SHORT"
-                  ? `Reduce Short ${qty} ${activeMarket?.baseToken || "BTC"}`
-                  : `Reduce Long ${qty} ${activeMarket?.baseToken || "BTC"}`
+                  ? `Reduce Short ${qty} ${baseToken}`
+                  : `Reduce Long ${qty} ${baseToken}`
                 : isMarginExceeded
                 ? "Insufficient Available Margin"
                 : isLong
-                ? `Open Long ${qty} ${activeMarket?.baseToken || "BTC"}`
-                : `Open Short ${qty} ${activeMarket?.baseToken || "BTC"}`}
+                ? `Open Long ${qty} ${baseToken}`
+                : `Open Short ${qty} ${baseToken}`}
             </button>
           )}
         </div>
