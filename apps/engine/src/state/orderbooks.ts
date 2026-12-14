@@ -47,7 +47,7 @@ export function mirrorOrderBookDepth(marketId: string, depth = 50): void {
   // this moment the timer has already started we just store it in a map for later retrival 
   pendingDepthTimers.set(marketId, timer);
 
-} 
+}  
 
 function lowerBoundPrice(
   sorted: string[],
@@ -61,7 +61,7 @@ function lowerBoundPrice(
     const midNum = parseFloat(sorted[mid]!);
     if (descending ? midNum > target : midNum < target) {
       lo = mid + 1;
-    } else {
+    } else{
       hi = mid;
     }
   }
@@ -173,6 +173,8 @@ export function deleteBookPriceLevel(
   return true;
 }
 
+// publishes the depth snapshot like both of the things as the hset and the publishing all at the same time 
+
 function publishDepthSnapshot(marketId: string, depth = 50): void {
   if (!publisher.isOpen) return;
   const book = orderBooks.get(marketId);
@@ -182,8 +184,8 @@ function publishDepthSnapshot(marketId: string, depth = 50): void {
   for (const [price, level] of book.bids.entries()) {
     if (level.orders.length === 0 || parseFloat(level.totalQty) <= 1e-12) {
       deleteBookPriceLevel(book, "BID", price);
-    }
-  }
+    } 
+  }  
 
   for (const [price, level] of book.asks.entries()) {
     if (level.orders.length === 0 || parseFloat(level.totalQty) <= 1e-12) {
@@ -193,14 +195,21 @@ function publishDepthSnapshot(marketId: string, depth = 50): void {
 
   // walk only the top `depth` levels from the cached sorted price list instead of re-sorting the whole book bro
   const bids: [string, string][] = [];
+
+
   for (const price of getSortedBookPrices(book, "BID")) {
-    const level = book.bids.get(price);
+    
+    const level = book.bids.get(price); 
+
     if (!level || parseFloat(level.totalQty) <= 1e-12) continue;
     bids.push([price, level.totalQty]);
+    // we build 50 depth 
     if (bids.length >= depth) break;
   }
 
   const asks: [string, string][] = [];
+
+
   for (const price of getSortedBookPrices(book, "ASK")) {
     const level = book.asks.get(price);
     if (!level || parseFloat(level.totalQty) <= 1e-12) continue;
@@ -208,7 +217,7 @@ function publishDepthSnapshot(marketId: string, depth = 50): void {
     if (asks.length >= depth) break;
   }
 
-  // stringify once instead of 4 times so we dont burn cpu duplicating the same json string bro
+  
   // this is the order book snapshot now that we publish 
   const depthPayload: DepthSnapshotPayload = {
     marketId,
@@ -220,11 +229,12 @@ function publishDepthSnapshot(marketId: string, depth = 50): void {
     asks,
     timestamp: Date.now(),
   };
+
   const payload = JSON.stringify(depthPayload);
 
   // fire all 4 depth updates together in one redis multi() batch
   // this is used to publish all of this updates all at once 
-  const tx = publisher.multi();
+  const tx = publisher.multi(); 
   tx.hSet(redisHashKeys.marketDepth(marketId), REDIS_HASH_DATA_FIELD, payload);
   tx.hSet(redisHashKeys.marketDepth(book.symbol), REDIS_HASH_DATA_FIELD, payload);
   tx.publish(redisPubChannels.depth(marketId), payload);
@@ -232,7 +242,8 @@ function publishDepthSnapshot(marketId: string, depth = 50): void {
   tx.exec().catch((error) => {
     console.error("There was an error in mirroring depth snapshot:", error);
   });
-}
+
+} 
 
 // Retrieves the OrderBook for a specific marketId. Returns undefined if not found.
 // Returns the direct OrderBook reference to preserve existing bids/asks Map operations.
@@ -306,12 +317,9 @@ export function getUserOpenOrdersMap(
 // this is the function that would mirror open order back to the
 export function MirrorOpenOrder(order: MirroredOpenOrderInput): void {
   const book = orderBooks.get(order.marketId);
-  // Normalize orderSide (partial maker updates pass `side`, new orders pass `orderSide`)
-  const resolvedSide = order.orderSide || order.side;
   const filledQty = order.filledQty || "0";
   const payloadToStore: MirroredOpenOrder = {
     ...order,
-    ...(resolvedSide ? { orderSide: resolvedSide } : {}),
     symbol: order.symbol || book?.symbol || "",
     filledQty,
     status:

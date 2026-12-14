@@ -167,7 +167,7 @@ export function matchAgainstBook(
           userId: restingOrder.userId,
           marketId,
           orderType: "LIMIT",
-          side: isBid ? "ASK" : "BID",
+          orderSide: isBid ? "ASK" : "BID",
           price: priceKey,
           qty: restingOrder.qty,
           filledQty: restingOrder.filledQty,
