@@ -51,14 +51,23 @@ export type dbEvent = keyof DbEventPayloadMap;
 * `Tradefill`: `{ price, qty, makerUserId, makerOrderId, makerUserLeverage }`
 * `OrderResult`: `{ marketId, orderId, status, executedQty, remainingQty, fills }`
 
+### 5. WebSocket & Redis Pub/Sub Contract ([ws-protocol.ts](file:///c:/Users/777su/Desktop/Perps_Project/Perps/packages/common/ws-protocol.ts))
+Centralizes the shared real-time protocol across `apps/engine`, `apps/ws`, `apps/backend`, `apps/web`, and `apps/bots`:
+* **Channel & Key Builders**: `wsChannels` (`depth`, `trades`, `markPrice`), `redisPubChannels` (`pub:*` builders + `toWsChannel` / `toUserId`), `redisHashKeys` (`marketDepth`, `marketMarkPrice`, `marketMarkPrices`, `userBalances`, `userPositions`, `userOpenOrders`), `MARKET_PUBSUB_PATTERNS`, and `USER_PUBSUB_PATTERN`.
+* **Message Unions**: `WsClientMessage` (`ping`, `auth`, `subscribe`, `unsubscribe`) and `WsServerMessage` (`WsControlMessage | WsMarketMessage | WsUserMessage`).
+* **Typed Payloads**: `DepthSnapshotPayload`, `TradeTapePayload`, `MarkPricePayload`, `UserSnapshotPayload`, `UserOrderUpdatePayload`, `UserOrderCancelledPayload`.
+* **Type Guards**: `isControlMessage`, `isDepthMessage`, `isTradesMessage`, `isMarkPriceMessage`, `isUserMessage`.
+
 ---
 
 ## 2. Package Usage Across Monorepo
 
 | Application / Package | Imports from `common` | Purpose |
 | :--- | :--- | :--- |
-| `apps/backend` | `toEngine`, `orderSide`, `OrderType` | Constructing validated engine messages. |
-| `apps/engine` | `toEngine`, `DbEventPayloadMap`, `MirrorOpenOrder` | Consuming commands and emitting typed events. |
+| `apps/backend` | `toEngine`, `orderSide`, `OrderType`, `redisHashKeys` | Constructing engine commands and reading Redis mirror hashes. |
+| `apps/engine` | `toEngine`, `DbEventPayloadMap`, `MirrorOpenOrder`, `redisPubChannels`, `redisHashKeys` | Consuming commands, updating Redis hashes, and publishing typed WS/DB events. |
+| `apps/ws` | `MARKET_PUBSUB_PATTERNS`, `USER_PUBSUB_PATTERN`, `redisPubChannels`, `redisHashKeys`, `WsClientMessage`, `WsServerMessage` | Subscribing to Redis Pub/Sub, hydrating snapshots, and validating outbound socket envelopes. |
 | `apps/db-events` | `DbEventPayloadMap`, `Payloads.*` | Strongly typed handlers for PostgreSQL persistence. |
 | `apps/tests` | `toEngine`, `OrderResult` | Constructing test payloads and verifying assertions. |
-| `apps/web` | `orderSide`, `OrderType`, `BaseToken` | Typing frontend order placement forms. |
+| `apps/web` | `orderSide`, `OrderType`, `BaseToken`, `wsChannels`, `WsClientMessage`, `WsServerMessage`, type guards | Typing frontend order placement forms and WebSocket stream handlers. |
+| `apps/bots` | `wsChannels`, `WsClientMessage`, `WsServerMessage`, type guards | Subscribing to `markPrice:*` streams and handling private `ORDER_UPDATE` / `ORDER_CANCELLED` fills. |

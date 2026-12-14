@@ -10,8 +10,9 @@ For complete protocol details, see [apps/ws Documentation](file:///c:/Users/777s
 
 * **Sub-Millisecond Fanout**: Direct mapping from Redis Pub/Sub channels to Bun `ServerWebSocket` instances.
 * **Dual Authentication**: Authenticate via URL query parameter (`?token=...`) or in-socket message (`{ action: "auth", token: "..." }`).
-* **Instant Depth Replay**: Pushes cached depth snapshot immediately upon subscription to `depth:<symbol>`.
-* **Private User Multiplexing**: Subscribes to `pub:user:*` pattern and routes personal events (fills, cancels, balance updates) only to verified sockets belonging to that user ID.
+* **Instant Snapshot Replay**: Pushes cached snapshots immediately on subscribe (`depth:<target>`, `markPrice:<target>`) and on authenticated connect (`USER_SNAPSHOT`).
+* **Shared Protocol Contract**: All channel helpers, Redis keys, and inbound/outbound message types are defined in [packages/common/ws-protocol.ts](file:///c:/Users/777su/Desktop/Perps_Project/Perps/packages/common/ws-protocol.ts).
+* **Private User Multiplexing**: Subscribes to `pub:user:*` pattern and routes personal events (`ORDER_UPDATE`, `ORDER_CANCELLED`, `USER_SNAPSHOT`) only to verified sockets belonging to that user ID.
 * **Heartbeat**: `{ action: "ping" }` $\to$ `{ type: "pong" }`.
 
 ---
@@ -26,5 +27,5 @@ bun install
 bun run index.ts
 
 # Type check
-bun run check-types
+bun run typecheck
 ```

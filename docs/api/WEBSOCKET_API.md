@@ -1,8 +1,8 @@
 # WebSocket API Specification
 
-File: [apps/ws/index.ts](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/ws/index.ts)
+File: [apps/ws/index.ts](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/ws/index.ts) · Contract: [packages/common/ws-protocol.ts](file:///c:/Users/777su/Desktop/Perps_Project/Perps/packages/common/ws-protocol.ts)
 
-The WebSocket Service provides low-latency, bidirectional streaming for real-time market data (L2 depth ladders, trades) and private trader execution reports (fills, balance updates, order states).
+The WebSocket Service provides low-latency, bidirectional streaming for real-time market data (L2 depth ladders, trades, mark prices) and private trader execution reports (order updates, cancellations, RAM snapshots).
 
 ---
 
@@ -32,8 +32,8 @@ Upgrades an unauthenticated or reconnected socket session to an authenticated st
   "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
 }
 ```
-* **Success Response**: `{ "type": "authenticated", "userId": "..." }`
-* **Failure Response**: `{ "type": "error", "message": "token not vaild broo" }`
+* **Success Response**: `{ "type": "authenticated", "userId": "..." }` (followed by an initial `USER_SNAPSHOT`)
+* **Failure Response**: `{ "type": "error", "message": "token not valid" }`
 
 ### B. Channel Subscription (`subscribe`)
 Subscribes the socket to one or more real-time channels.
@@ -44,7 +44,7 @@ Subscribes the socket to one or more real-time channels.
 }
 ```
 * **Server Confirmation**: `{ "type": "subscribed", "channels": ["depth:BTC_USDC", "trades:BTC_USDC"] }`
-* **Special Behavior on `depth:*`**: The server immediately queries Redis Hash `market:<symbol>:depth` and pushes the latest cached snapshot to the client so that the orderbook renders instantly without waiting for the next trade or order tick.
+* **Special Behavior on `depth:*` and `markPrice:*`**: The server immediately queries Redis Hashes (`market:<target>:depth` or `market:<target>:markPrice` / `market:markPrices`) and pushes the latest cached snapshot to the client so quiet markets render immediately.
 
 ### C. Channel Unsubscription (`unsubscribe`)
 Removes the socket from specified channels.
@@ -69,8 +69,8 @@ Keeps client connections alive across NAT gateways and proxies.
 
 ## 3. Server-to-Client Message Types (Outbound)
 
-### A. Market Depth Update (`channel: depth:<symbol>`)
-Emitted whenever an order is inserted, partially filled, completely filled, or cancelled.
+### A. Market Depth Update (`channel: depth:<symbol|marketId>`)
+Emitted whenever an order is inserted, partially filled, completely filled, or cancelled (debounced at 25ms in `apps/engine`).
 ```json
 {
   "channel": "depth:BTC_USDC",
@@ -78,6 +78,8 @@ Emitted whenever an order is inserted, partially filled, completely filled, or c
     "marketId": "019318a0-2f94-7128-b0cf-53e30f146a05",
     "symbol": "BTC_USDC",
     "lastTradedPrice": "91250.5",
+    "markPrice": "91252.0",
+    "fundingRate": "0.0001",
     "bids": [
       ["91250.0", "1.450"],
       ["91240.0", "0.850"]
@@ -91,48 +93,81 @@ Emitted whenever an order is inserted, partially filled, completely filled, or c
 }
 ```
 
-### B. Public Trade Print (`channel: trades:<symbol>`)
+### B. Public Trade Print (`channel: trades:<symbol|marketId>`)
 Emitted on every matching execution.
 ```json
 {
   "channel": "trades:BTC_USDC",
   "data": {
-    "type": "TRADE",
     "marketId": "019318a0-2f94-7128-b0cf-53e30f146a05",
+    "symbol": "BTC_USDC",
     "fills": [
       {
         "price": "91250.0",
         "qty": "0.5",
-        "timestamp": 1732316400125
+        "makerOrderId": "...",
+        "makerUserId": "...",
+        "makerUserLeverage": "5",
+        "makerMarginToRealase": "0"
       }
-    ]
+    ],
+    "timestamp": 1732316400125
   }
 }
 ```
 
-### C. Private User Notification (`channel: <userId>`)
-Streamed only to authenticated sockets associated with that user ID (forwarded from Redis `pub:user:<userId>`).
-
-#### Wallet Balance Update:
+### C. Mark Price Update (`channel: markPrice:<baseToken|symbol|marketId>`)
+Emitted on Binance ticker updates and cached snapshot replay.
 ```json
 {
-  "channel": "019318b7-6b22-7f32-843e-a4d32029c011",
+  "channel": "markPrice:BTC",
   "data": {
-    "type": "BALANCE_UPDATE",
-    "available_bal": "9550.0",
-    "locked_bal": "450.0"
+    "baseToken": "BTC",
+    "markPrice": "91252.0",
+    "timestamp": 1732316400126
   }
 }
 ```
 
-#### Order Cancellation Report:
+### D. Private User Notification (`channel: <userId>`)
+Streamed only to authenticated sockets associated with that user ID (forwarded from Redis `pub:user:<userId>` or pushed on connect/auth).
+
+#### Full User Snapshot (`USER_SNAPSHOT`):
 ```json
 {
   "channel": "019318b7-6b22-7f32-843e-a4d32029c011",
   "data": {
-    "type": "ORDER_CANCELLED",
+    "eventType": "USER_SNAPSHOT",
+    "balances": { "available_bal": "9550.0", "locked_bal": "450.0" },
+    "positions": [],
+    "openOrders": []
+  }
+}
+```
+
+#### Order Update (`ORDER_UPDATE`):
+```json
+{
+  "channel": "019318b7-6b22-7f32-843e-a4d32029c011",
+  "data": {
+    "eventType": "ORDER_UPDATE",
     "orderId": "01934c90-5011-739c-8512-ab18593a9218",
-    "marketId": "019318a0-2f94-7128-b0cf-53e30f146a05"
+    "status": "FILLED",
+    "executeQty": "1",
+    "remaningQty": "0"
+  }
+}
+```
+
+#### Order Cancellation Report (`ORDER_CANCELLED`):
+```json
+{
+  "channel": "019318b7-6b22-7f32-843e-a4d32029c011",
+  "data": {
+    "eventType": "ORDER_CANCELLED",
+    "orderId": "01934c90-5011-739c-8512-ab18593a9218",
+    "marketId": "019318a0-2f94-7128-b0cf-53e30f146a05",
+    "status": "CANCELLED"
   }
 }
 ```
