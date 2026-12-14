@@ -46,14 +46,6 @@ export async function ensureInsuranceFundAccount(): Promise<void> {
 }
 
 /**
- * Returns the current available balance of the exchange insurance fund.
- */
-export function getInsuranceFundBalance(): number {
-  const bal = getOrCreateBalance(INSURANCE_FUND_USER_ID);
-  return parseFloat(bal.available_bal || "0");
-}
-
-/**
  * Credits trading fees or liquidation surplus to the insurance fund and returns DB events to flush.
  */
 export function creditInsuranceFund(amount: number): DbEventEntry[] {

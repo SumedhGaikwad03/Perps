@@ -1,4 +1,3 @@
-import type { BaseToken } from "../types";
 import { DEFAULT_BINANCE_FEED_MAP } from "../config";
 
 // Map for markprices for the markets (used for calculating liquidations and funding rates)
@@ -50,14 +49,6 @@ export function getMarkPricesCount(): number {
 // to preserve Phase 1 compatibility.
 export function getAllMarkPrices(): IterableIterator<[string, string]> {
   return markPrices.entries();
-}
-
-// Registers an incoming Binance stream symbol to an engine BaseToken.
-export function registerBinanceFeed(
-  binanceIncoming: string,
-  baseToken: BaseToken,
-): void {
-  binanceFeedMap[binanceIncoming.toLowerCase()] = baseToken;
 }
 
 // Resolves an incoming Binance stream symbol to the corresponding engine BaseToken.

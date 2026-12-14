@@ -197,9 +197,7 @@ export async function executeMatchingFunction(
         locked_bal: newLocked,
       });
 
-      // time for a wallet update
-
-
+      // queue wallet unlock so all db-events flush together at the end
        dbEvents.push({
         eventType : "WALLET_UPDATE",
         payload: {
@@ -208,14 +206,6 @@ export async function executeMatchingFunction(
           amountLocked : newLocked
         },
        });
-      // await publisher.xAdd("db-events", "*", {
-      //   eventType: "WALLET_UPDATE",
-      //   payload: JSON.stringify({
-      //     userId,
-      //     amountAvail: newAvail,
-      //     amountLocked: newLocked,
-      //   }),
-      // });
 
       if (loopbackId) {
         await publisher.xAdd("to-backend", "*", {
@@ -469,11 +459,7 @@ export async function executeMatchingFunction(
       const makerMarginToRealase = parseFloat(fill.makerMarginToRealase);
 
       if (makerBal && makerMarginToRealase > 0) {
-        //const lockedBalance = parseFloat(makerBal.locked_bal);
-
-        //const collateralToUnlock = (fillQty * fillPrice) / makerLeverage;
-        // either the entire balce gets liquadated or the maker has zero locked bal it cant go naegative
-        // so we fall back to zero
+        // clamp to 0 so maker locked balance never drops negative on partial/edge fills
         const updatedLockedBalance = Math.max(
           0,
           parseFloat(makerBal.locked_bal) - makerMarginToRealase,
@@ -485,9 +471,7 @@ export async function executeMatchingFunction(
           locked_bal: updatedLockedBalance.toString(),
         });
 
-
-        // this is the wya to db updat here as 
-
+        // queue maker locked-balance unlock into dbEvents batch
         dbEvents.push({
           eventType : "WALLET_UPDATE",
           payload : {
@@ -497,14 +481,6 @@ export async function executeMatchingFunction(
           amountLocked : updatedLockedBalance.toString(),
           },
         });
-        // await publisher.xAdd("db-events", "*", {
-        //   eventType: "WALLET_UPDATE",
-        //   payload: JSON.stringify({
-        //     userId: fill.makerUserId,
-        //     amountAvail: makerBal.available_bal,
-        //     amountLocked: updatedLockedBalance.toString(),
-        //   }),
-        // });
       }
 
       //
@@ -588,14 +564,11 @@ export async function executeMatchingFunction(
           };
 
 
+          // queue position sync into dbEvents batch instead of writing inside the loop
           dbEvents.push({
             eventType : "POSITION_UPDATED",
              payload
-          }); 
-      // await publisher.xAdd("db-events", "*", {
-      //   eventType: "POSITION_UPDATED",
-      //   payload: JSON.stringify(payload),
-      // });
+          });
     }
   }
   // this is now the post matching logic , the order that could be swapped is swaped alrady we can move ahead from here so this cycle is over
@@ -611,8 +584,8 @@ export async function executeMatchingFunction(
 
   if (dRemaningQty.lte(0)) {
     finalStatus = "FILLED";
+    // order is 100% filled so clear it from the open orders mirror
     DeleteMirrordOpenOrder(userId, orderId);
-    //return ;
   } else {
     //in case of a limit order we debralrt did not match the order as we dont have the required price but orders still exist
     if (orderType === "LIMIT" && command.timeInForce === "GTC") {
@@ -863,40 +836,4 @@ export async function executeMatchingFunction(
       error: " ", // keeping it at top level so its easy to exectue at the top level
     });
   }
-}
-
-// Creates an empty price level
-export function createPriceLevel(): PriceLevel {
-  return {
-    totalQty: "0",
-    orders: [],
-  };
-}
-
-// Inserts an order into a price level queue and updates the total quantity
-export function addOrderToLevel(
-  level: PriceLevel,
-  order: OpenOrder,
-  orderQty: number,
-): void {
-  level.orders.push(order);
-  level.totalQty = new Decimal(level.totalQty || "0").plus(orderQty).toString();
-}
-
-// Delegates order execution to the core matching engine
-export async function executeOrder(
-  command: Extract<toEngine, { messageType: "CREATE_ORDER" }>,
-  loopbackId: string,
-  streamEntryId: string,
-) {
-  return executeMatchingFunction(command, loopbackId);
-}
-
-// Precision validation re-exports
-export * from "../utils/precision";
-
-// Validation result for order parameter verification
-export interface OrderValidationResult {
-  isValid: boolean;
-  error?: string;
 }

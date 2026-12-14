@@ -12,18 +12,6 @@ export function calculateMaintenanceMargin(
 }
 
 /**
- * Calculates initial margin required for a position or order: (qty * price) / leverage.
- */
-export function calculateInitialMargin(
-  qty: number,
-  price: number,
-  leverage: number,
-): number {
-  if (leverage <= 0) return 0;
-  return (qty * price) / leverage;
-}
-
-/**
  * Calculates position equity: initialMargin + unrealizedPnl.
  */
 export function calculateEquity(

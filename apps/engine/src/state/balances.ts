@@ -81,18 +81,7 @@ export function deleteBalance(userId: string): boolean {
   return Balances.delete(userId);
 }
 
-// Returns total count of tracked balances in memory.
-// export function getBalancesCount(): number {
-//   return Balances.size;
-// }
-
-// this process yeild each user one by one and the .entries() endpoint serves balances of each user one by one 
-// to the main 
+// expose all user balances map entries so engine snapshot can serialize them in one pass
 export function getAllBalances(): IterableIterator<[string, UserBalance]> {
   return Balances.entries();
 }
-
-// Clears all balances from memory (used for test teardown/resets).
-// export function clearBalances(): void {
-//   Balances.clear();
-// }

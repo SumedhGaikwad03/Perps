@@ -4,9 +4,7 @@ import {
   redisPubChannels,
   type MarkPricePayload,
 } from "common";
-import type { BaseToken } from "../types";
 import {
-  registerBinanceFeed,
   getBinanceBaseToken,
   getBinanceStreams,
   setMarkPrice,
@@ -15,20 +13,12 @@ import {
 } from "../state";
 import { publisher } from "../streams/publisher";
 
-// this is used for normalsising the binace incoming tokens
-// this is for the use of users when they have to create new token for them selves
-export function RegisterBinanceFeed(binanceIncoming: string, baseToken: BaseToken) {
-  registerBinanceFeed(binanceIncoming, baseToken);
-}
-
-// this is the function that is used for snapshot of the system
+// connect once to binance combined ticker stream for all configured base tokens
 export function startBinanceWebSocket() {
   const RESET = "\x1b[0m";
   const BRIGHT = "\x1b[1m";
   const GREEN = "\x1b[32m";
-  //const YELLOW = "\x1b[33m";
   const CYAN = "\x1b[36m";
-  //const RED    = "\x1b[31m";
   const MAGENTA = "\x1b[35m";
   // we retrive all the keys from the record we created
 
