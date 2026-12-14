@@ -1,154 +1,194 @@
-// this can be called as the orchratoer file 
-
-import WebSocket from "ws";
-import axios from "axios";
 import {
-  isMarkPriceMessage,
-  isUserMessage,
-  wsChannels,
-  type WsClientMessage,
-  type WsServerMessage,
+	getErrorMessage,
+	isControlMessage,
+	isMarkPriceMessage,
+	isUserMessage,
+	type WsClientMessage,
+	type WsServerMessage,
+	wsChannels,
 } from "common";
-import { ExchangeClient, type BotMarket } from "./client";
+import { type BotMarket, ExchangeClient, fetchActiveMarkets } from "./client";
+import { getBotTokens, MM_USER_ID, TAKER_USER_ID, WS_URL } from "./config";
 import { MarketMakerBot } from "./marketMaker";
 import { TakerBot } from "./takerBot";
-import { API_BASE_URL, WS_URL, MM_TOKEN, TAKER_TOKEN, MM_USER_ID, TAKER_USER_ID } from "./config";
 
 async function main() {
-  console.log("==========================================");
-  console.log("Starting Trading Bots ");
-  console.log("==========================================");
+	console.log("==========================================");
+	console.log("Starting Trading Bots ");
+	console.log("==========================================");
 
-  // create these two instances as for axios 
- const mmClient = new ExchangeClient(MM_TOKEN,MM_USER_ID);
- const takerClient = new ExchangeClient(TAKER_TOKEN,TAKER_USER_ID);
+	const { mmToken, takerToken } = getBotTokens();
+	const mmClient = new ExchangeClient(mmToken, MM_USER_ID);
+	const takerClient = new ExchangeClient(takerToken, TAKER_USER_ID);
 
+	let markets: BotMarket[] = [];
+	try {
+		markets = await fetchActiveMarkets();
+		console.log(`Found ${markets.length} active markets`);
+	} catch (err) {
+		console.error("Failed to fetch markets:", getErrorMessage(err));
+		process.exit(1);
+	}
 
- // this is the command to fetch all the markets from the backend 
+	if (markets.length === 0) {
+		console.log("No markets found in database, exiting.");
+		process.exit(0);
+	}
 
- let markets: BotMarket[] = [];
+	// Map baseToken -> MarketMakerBot[] so multiple markets sharing a baseToken all receive mark price updates
+	const mmBotsByToken = new Map<string, MarketMakerBot[]>();
+	const allMmBots: MarketMakerBot[] = [];
+	const takerBots: TakerBot[] = [];
 
- try{
-    // fetch the markets 
-    const res = await axios.get(`${API_BASE_URL}/markets`);
-    markets = res.data?.data || [] ;
+	for (const m of markets) {
+		const mm = new MarketMakerBot(
+			mmClient,
+			m.id,
+			m.symbol,
+			m.baseToken,
+			m.tickSize || "1",
+			m.stepSize || "0.001",
+		);
+		const tokenKey = m.baseToken.toUpperCase();
+		const list = mmBotsByToken.get(tokenKey) ?? [];
+		list.push(mm);
+		mmBotsByToken.set(tokenKey, list);
+		allMmBots.push(mm);
 
-    console.log(`Found ${markets.length} active markets`);
+		const taker = new TakerBot(
+			takerClient,
+			m.id,
+			m.symbol,
+			m.stepSize || "0.001",
+		);
+		takerBots.push(taker);
 
- }catch(err){
-    console.error("failed to fetch markets bro the err was ", err);
-    process.exit(1);
- }
+		console.log(`[Bot Manager] Registered MM and Taker for ${m.symbol}`);
+	}
 
- if(markets.length === 0 ){
+	let activeWs: WebSocket | null = null;
+	let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	let takerStartTimer: ReturnType<typeof setTimeout> | null = null;
+	let takersStarted = false;
+	let shuttingDown = false;
 
-    console.log("No markets found in database , so going back ");
-    process.exit(0);
+	function connectWebSocket() {
+		if (shuttingDown) return;
 
- }
+		// Pass MM token on handshake so ws gateway routes pub:user:bot_market_maker fills straight here
+		const ws = new WebSocket(`${WS_URL}?token=${mmToken}`);
+		activeWs = ws;
 
+		ws.onopen = () => {
+			if (shuttingDown || activeWs !== ws) return;
+			console.log("[BOT Manager] Connected to Ws Gateway");
 
- // time to inatalise market maker and market taker bots 
-// this taker bots is an map we have faster lookups now
-// string is the market id and the other thing is the class instace itself 
- const mmBots = new Map<string , MarketMakerBot>();
- const takerBots : TakerBot[]= [];
+			const channels = [
+				...new Set(markets.map((m) => wsChannels.markPrice(m.baseToken))),
+			];
+			const subscribeMsg: WsClientMessage = { action: "subscribe", channels };
+			ws.send(JSON.stringify(subscribeMsg));
 
- for(const m of markets){ 
+			if (!takersStarted) {
+				takersStarted = true;
+				takerStartTimer = setTimeout(() => {
+					takerStartTimer = null;
+					if (shuttingDown) return;
+					console.log("Bot manager starting Taker Bots");
+					for (const taker of takerBots) {
+						taker.start();
+					}
+				}, 3000);
+			}
+		};
 
-    // creates an brand new market maker bot exculsivly for this market 
+		ws.onmessage = (event) => {
+			let msg: WsServerMessage;
+			try {
+				msg = JSON.parse(String(event.data)) as WsServerMessage;
+			} catch (err) {
+				console.warn(
+					"[BOT Manager] Malformed WS message:",
+					getErrorMessage(err),
+				);
+				return;
+			}
 
-   const mm = new MarketMakerBot(mmClient, m.id , m.symbol, m.baseToken, m.tickSize || "1", m.stepSize || "0.001");
-   // register this bot into the map that we just created 
-   mmBots.set(m.baseToken.toUpperCase(),mm);
+			if (isControlMessage(msg)) return;
 
-   // this taker bot genreates rapid, randomized crossing flow 
-   const taker = new TakerBot(takerClient, m.id, m.symbol, m.stepSize || "0.001");
-   takerBots.push(taker);
+			if (isUserMessage(msg) && msg.channel === MM_USER_ID) {
+				const { data } = msg;
+				if (
+					data.eventType === "ORDER_CANCELLED" ||
+					(data.eventType === "ORDER_UPDATE" &&
+						(data.status === "FILLED" || data.status === "CANCELLED"))
+				) {
+					if (data.orderId) {
+						for (const bot of allMmBots) {
+							bot.onOrderClosed(data.orderId);
+						}
+					}
+				}
+				return;
+			}
 
-   console.log(`[Bot Manager] Registered MM and Taker for ${m.symbol}`);
+			if (isMarkPriceMessage(msg)) {
+				const token = msg.channel.replace("markPrice:", "").toUpperCase();
+				const price = Number.parseFloat(msg.data.markPrice || "0");
+				const bots = mmBotsByToken.get(token);
+				if (price > 0 && bots) {
+					for (const bot of bots) {
+						void bot.onMarkPriceUpdate(price);
+					}
+				}
+			}
+		};
+
+		ws.onerror = () => {
+			if (!shuttingDown) {
+				console.error("[WS Gateway Error]: WebSocket connection error");
+			}
+		};
+
+		ws.onclose = () => {
+			if (activeWs === ws) {
+				activeWs = null;
+			}
+			if (shuttingDown) return;
+			console.log("[WS Gateway] Disconnected. Reconnecting in 3 seconds...");
+			reconnectTimer = setTimeout(() => {
+				reconnectTimer = null;
+				connectWebSocket();
+			}, 3000);
+		};
+	}
+
+	connectWebSocket();
+
+	const shutdown = () => {
+		if (shuttingDown) return;
+		shuttingDown = true;
+		console.log("\n[Bot Manager] Shutting down bots cleanly...");
+		if (reconnectTimer) {
+			clearTimeout(reconnectTimer);
+			reconnectTimer = null;
+		}
+		if (takerStartTimer) {
+			clearTimeout(takerStartTimer);
+			takerStartTimer = null;
+		}
+		for (const taker of takerBots) {
+			taker.stop();
+		}
+		activeWs?.close();
+		process.exit(0);
+	};
+
+	process.on("SIGINT", shutdown);
+	process.on("SIGTERM", shutdown);
 }
 
-function connectWebSocket(){
-
-    // pass MM_TOKEN on handshake so ws gateway routes pub:user:bot_market_maker fills straight to us bro
-    const ws = new WebSocket(`${WS_URL}?token=${MM_TOKEN}`);
-
-    ws.on("open" , () => {
-        console.log("[BOT Manager] Connected to Ws Gateway");
-
-        const channels = markets.map((m) => wsChannels.markPrice(m.baseToken));
-        const subscribeMsg: WsClientMessage = { action: "subscribe", channels };
-
-        ws.send(JSON.stringify(subscribeMsg));
-
-        setTimeout(()=> {
-            console.log("bot manager has starting Taker Bots");
-
-            for(const taker of takerBots){
-
-                taker.start();
-            }
-        },3000);
-
-    });
-
-     // this is the incoming mark price so that the market maker can quote 
-    ws.on("message", (raw) => {
-      try {
-        const msg = JSON.parse(raw.toString()) as WsServerMessage;
-
-        // clear filled/cancelled MM quotes in RAM immediately when engine pushes to pub:user:bot_market_maker bro
-        if (isUserMessage(msg) && msg.channel === MM_USER_ID) {
-          const { data } = msg;
-          if (
-            data.eventType === "ORDER_CANCELLED" ||
-            (data.eventType === "ORDER_UPDATE" &&
-              (data.status === "FILLED" || data.status === "CANCELLED"))
-          ) {
-            if (data.orderId) {
-              for (const bot of mmBots.values()) {
-                bot.onOrderClosed(data.orderId);
-              }
-            }
-          }
-          return;
-        }
-
-        if (isMarkPriceMessage(msg)) {
-          const token = msg.channel.replace("markPrice:", "").toUpperCase();
-          const price = parseFloat(msg.data.markPrice || "0");
-          if (price > 0 && mmBots.has(token)) {
-            // this is what updates the bids and asks for thr 
-            mmBots.get(token)!.onMarkPriceUpdate(price);
-          }
-        }
-      } catch (err) {
-        // Silently ignore ping or malformed frames
-      }
-    });
-    ws.on("error", (err) => {
-      console.error("[WS Gateway Error]:", err.message);
-    });
-    // Auto-reconnect if WS connection drops
-    ws.on("close", () => {
-      console.log("[WS Gateway] Disconnected. Reconnecting in 3 seconds...");
-      setTimeout(connectWebSocket, 3000);
-    });
-  }
-  
-  connectWebSocket();
-
-  // this is the function that we call for shutdown 
-  const shutdown = () => {
-    console.log("\n[Bot Manager] Shutting down bots cleanly...");
-    for (const taker of takerBots) {
-      taker.stop();
-    }
-    process.exit(0);
-  };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
-}
-
-main().catch(console.error);
+main().catch((err) => {
+	console.error("[Bot Manager] Fatal error:", getErrorMessage(err));
+	process.exit(1);
+});

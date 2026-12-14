@@ -1,267 +1,334 @@
-// this is the file that has an multi level ladder that automatically refils collateral
-// and makes sure there are no sudden drops of orders in the order book here
-
 import axios from "axios";
 import { getErrorMessage } from "common";
-import { ExchangeClient } from "./client";
+import {
+	type BotLiveState,
+	type ExchangeClient,
+	roundToIncrement,
+} from "./client";
 import { MM_CONFIG } from "./config";
 
-// helper to round price to the exact ticksize of this market so engine does not throw error bro
-function roundToTick(val: number, tickStr: string): string {
-    const tick = parseFloat(tickStr) || 1;
-    const rounded = Math.round(val / tick) * tick;
-    const decimals = (tickStr.split(".")[1] || "").length;
-    return rounded.toFixed(decimals);
-}
-
-// helper to round qty to the step size of this market 
-function roundToStep(val: number, stepStr: string): string {
-    const step = parseFloat(stepStr) || 0.001;
-    const rounded = Math.round(val / step) * step;
-    const decimals = (stepStr.split(".")[1] || "").length;
-    return rounded.toFixed(decimals);
-}
-
-// shape of the active order resting at each level here
 interface ActiveQuote {
-    id: string;
-    price: string;
-    qty: string;
+	id: string;
+	price: string;
+	qty: string;
+}
+
+interface QuoteTask {
+	level: number;
+	side: "BID" | "ASK";
+	targetPrice: string;
+	targetQty: string;
+	oldQuote?: ActiveQuote;
 }
 
 export class MarketMakerBot {
-    private lastQuotePrice: number = 0;
-    private lastQuoteTime: number = 0;
-    private lastReconcileTime: number = 0;
-    private isProcessing: boolean = false;
+	private lastQuotePrice = 0;
+	private lastQuoteTime = 0;
+	private lastReconcileTime = 0;
+	private isProcessing = false;
 
-    // track active resting orders per level from 1 to N so we dont drop the book
-    private activeBids: Map<number, ActiveQuote> = new Map();
-    private activeAsks: Map<number, ActiveQuote> = new Map();
+	// Track active resting orders per level (1..N) so the order book stays populated
+	private activeBids = new Map<number, ActiveQuote>();
+	private activeAsks = new Map<number, ActiveQuote>();
 
-    constructor(
-        // the client here is an axios instance 
-        private client: ExchangeClient,
-        public marketId: string,
-        public symbol: string,
-        public baseToken: string,
-        public tickSize: string = "1",
-        public stepSize: string = "0.001",
-        private baseQty: number = 0.15
-    ) {}
+	constructor(
+		private client: ExchangeClient,
+		public marketId: string,
+		public symbol: string,
+		public baseToken: string,
+		public tickSize = "1",
+		public stepSize = "0.001",
+		private baseQty = 0.15,
+	) {}
 
-    // reactively clear filled or cancelled resting quotes in RAM from ws pub:user:bot_market_maker events bro
-    onOrderClosed(orderId: string): void {
-        for (const [level, quote] of this.activeBids.entries()) {
-            if (quote.id === orderId) {
-                // as any how there is just one order in that level so deleting the 
-                // entire level makes sense to me 
-                this.activeBids.delete(level);
-            }
-        }
-        for (const [level, quote] of this.activeAsks.entries()) {
-            if (quote.id === orderId) {
-                this.activeAsks.delete(level);
-            }
-        }
-    }
+	// Reactively clear filled or cancelled resting quotes in RAM from WS pub:user events
+	onOrderClosed(orderId: string): void {
+		for (const [level, quote] of this.activeBids.entries()) {
+			if (quote.id === orderId) {
+				this.activeBids.delete(level);
+				return;
+			}
+		}
+		for (const [level, quote] of this.activeAsks.entries()) {
+			if (quote.id === orderId) {
+				this.activeAsks.delete(level);
+				return;
+			}
+		}
+	}
 
-    // this is the main orchratoer that handles the execution for the two functions define below
-    async onMarkPriceUpdate(markPrice: number) {
-        if (this.isProcessing || markPrice <= 0) return;
+	// Expose active quote counts for testing/inspection without mutating internal maps
+	getActiveQuoteCounts(): { bids: number; asks: number } {
+		return { bids: this.activeBids.size, asks: this.activeAsks.size };
+	}
 
-        const now = Date.now();
-        const drift = Math.abs(markPrice - this.lastQuotePrice) / (this.lastQuotePrice || 1);
-        const timeSinceLastQuote = now - this.lastQuoteTime;
+	async onMarkPriceUpdate(markPrice: number): Promise<void> {
+		if (this.isProcessing || markPrice <= 0) return;
 
-        // requote if price drifted or if interval passed so the book stays full
-        if (this.lastQuotePrice > 0 && drift < MM_CONFIG.requoteDriftThreshold && timeSinceLastQuote < MM_CONFIG.requoteIntervalMs) {
-            return;
-        }
+		const now = Date.now();
+		const drift =
+			Math.abs(markPrice - this.lastQuotePrice) / (this.lastQuotePrice || 1);
+		const timeSinceLastQuote = now - this.lastQuoteTime;
 
-        this.isProcessing = true;
+		if (
+			this.lastQuotePrice > 0 &&
+			drift < MM_CONFIG.requoteDriftThreshold &&
+			timeSinceLastQuote < MM_CONFIG.requoteIntervalMs
+		) {
+			return;
+		}
 
-        try {
-            // this is basically an collateral check collateral
-            await this.selfHeal();
-            await this.refreshQuotes(markPrice);
-            this.lastQuotePrice = markPrice;
-            this.lastQuoteTime = now;
-        } catch (err: unknown) {
-            const detail = axios.isAxiosError(err)
-                ? err.response?.data || err.message
-                : getErrorMessage(err);
-            console.log(`[MM ${this.symbol}] Error updating quotes:`, detail);
-        } finally {
-            this.isProcessing = false;
-        }
-    }
+		this.isProcessing = true;
 
-    // check if the current bot has enough money to support the order 
-    private async selfHeal() {
-        const live = await this.client.getLiveState();
-        if (!live) return;
+		try {
+			const live = await this.selfHeal();
+			await this.refreshQuotes(markPrice, live);
+			this.lastQuotePrice = markPrice;
+			this.lastQuoteTime = now;
+		} catch (err: unknown) {
+			const detail = axios.isAxiosError(err)
+				? err.response?.data || err.message
+				: getErrorMessage(err);
+			console.log(`[MM ${this.symbol}] Error updating quotes:`, detail);
+		} finally {
+			this.isProcessing = false;
+		}
+	}
 
-        const avail = parseFloat(live.balances?.available_bal || "0");
+	// Check collateral AND inventory skew independently on a shared throttled /user/live snapshot
+	private async selfHeal(): Promise<BotLiveState | undefined> {
+		let live: BotLiveState | undefined;
+		try {
+			live = await this.client.getLiveState(MM_CONFIG.healthCheckIntervalMs);
+		} catch (err: unknown) {
+			console.warn(
+				`[MM ${this.symbol}] Health check failed:`,
+				getErrorMessage(err),
+			);
+			return undefined;
+		}
+		if (!live) return undefined;
 
-        if (avail < MM_CONFIG.minAvailableBalances) {
-            console.log(`[MM Health] Collateral low ($${avail.toFixed(2)}). Auto-refilling $${MM_CONFIG.refillAmount}...`);
-            await this.client.onRamp(MM_CONFIG.refillAmount).catch(() => {});
+		const avail = Number.parseFloat(live.balances?.available_bal || "0");
+		if (avail < MM_CONFIG.minAvailableBalances) {
+			console.log(
+				`[MM Health] Collateral low ($${avail.toFixed(2)}). Auto-refilling $${MM_CONFIG.refillAmount}...`,
+			);
+			await this.client
+				.onRamp(MM_CONFIG.refillAmount)
+				.catch((err) =>
+					console.warn(
+						`[MM ${this.symbol}] Refill failed:`,
+						getErrorMessage(err),
+					),
+				);
+		}
 
-            const positions = live.postions || live.positions || [];
-            const myPos = positions.find((p) => p.marketId === this.marketId);
-            if (myPos) {
-                const size = Math.abs(parseFloat(myPos.qty || "0"));
-                if (size > MM_CONFIG.maxInventoryQty) {
-                    console.log(`[MM Inventory] Skew too large (${size} ${this.baseToken}). Flattening position...`);
-                    await this.client.exitPosition(this.marketId, size.toString()).catch(() => {});
-                }
-            }
-        }
-    }
+		const positions = live.postions || live.positions || [];
+		const myPos = positions.find((p) => p.marketId === this.marketId);
+		if (myPos) {
+			const size = Math.abs(Number.parseFloat(myPos.qty || "0"));
+			if (size > MM_CONFIG.maxInventoryQty) {
+				console.log(
+					`[MM Inventory] Skew too large (${size} ${this.baseToken}). Flattening position...`,
+				);
+				await this.client
+					.exitPosition(this.marketId, size.toString())
+					.catch((err) =>
+						console.warn(
+							`[MM ${this.symbol}] Inventory exit failed:`,
+							getErrorMessage(err),
+						),
+					);
+			}
+		}
 
-    // job of this function is to refresh quotes using ws-tracked RAM state + 60s REST safety reconcile bro
-    // post-then-cancel so the book never has sudden drops or looks blank to the user
-    private async refreshQuotes(centerPrice: number) {
-        const now = Date.now();
+		return live;
+	}
 
-        // since ws ORDER_UPDATE already removes filled orders from activeBids/activeAsks in RAM,
-        // only hit GET /user/openOrders once every 60s as a safety net against missed ws frames bro
-        if (now - this.lastReconcileTime >= 60_000) {
-            let openOrderIds = new Set<string>();
-            try {
-                const openOrders = await this.client.getOpenOrders();
-                for (const o of openOrders) {
-                    if (o.marketId === this.marketId) {
-                        openOrderIds.add(o.orderId);
-                    }
-                }
-                this.lastReconcileTime = now;
-            } catch {
-                for (const q of this.activeBids.values()) openOrderIds.add(q.id);
-                for (const q of this.activeAsks.values()) openOrderIds.add(q.id);
-            }
+	// Reconcile stale local quotes every 60s using live.openOrders, then post-then-cancel drifted levels
+	private async refreshQuotes(
+		centerPrice: number,
+		cachedLive?: BotLiveState,
+	): Promise<void> {
+		const now = Date.now();
 
-            // clean up any levels that got filled while disconnected so we can replenish them now
-            for (const [level, quote] of this.activeBids.entries()) {
-                if (!openOrderIds.has(quote.id)) {
-                    this.activeBids.delete(level);
-                }
-            }
-            for (const [level, quote] of this.activeAsks.entries()) {
-                if (!openOrderIds.has(quote.id)) {
-                    this.activeAsks.delete(level);
-                }
-            }
-        }
+		if (now - this.lastReconcileTime >= MM_CONFIG.reconcileIntervalMs) {
+			let live = cachedLive;
+			if (!live) {
+				try {
+					live = await this.client.getLiveState();
+				} catch (err: unknown) {
+					console.warn(
+						`[MM ${this.symbol}] Open-order reconcile failed:`,
+						getErrorMessage(err),
+					);
+				}
+			}
 
-        // collect only the drifted/missing levels first so we can fire the whole batch in parallel bro
-        type QuoteTask = {
-            level: number;
-            side: "BID" | "ASK";
-            targetPrice: string;
-            targetQty: string;
-            oldQuote?: ActiveQuote;
-        };
+			if (live?.openOrders) {
+				const openOrderIds = new Set<string>();
+				for (const order of live.openOrders) {
+					if (order.marketId === this.marketId) {
+						openOrderIds.add(order.orderId);
+					}
+				}
+				this.lastReconcileTime = now;
 
-        const tasks: QuoteTask[] = [];
+				for (const [level, quote] of this.activeBids.entries()) {
+					if (!openOrderIds.has(quote.id)) {
+						this.activeBids.delete(level);
+					}
+				}
+				for (const [level, quote] of this.activeAsks.entries()) {
+					if (!openOrderIds.has(quote.id)) {
+						this.activeAsks.delete(level);
+					}
+				}
+			}
+		}
 
-        for (let i = 1; i <= MM_CONFIG.levels; i++) {
-            const offset = (MM_CONFIG.baseSpreadPercent / 2) + (i - 1) * MM_CONFIG.levelSpacing;
-            const targetBidPrice = roundToTick(centerPrice * (1 - offset), this.tickSize);
-            const targetAskPrice = roundToTick(centerPrice * (1 + offset), this.tickSize);
-            const targetQty = roundToStep(this.baseQty * Math.pow(1.25, i - 1), this.stepSize);
+		const tasks: QuoteTask[] = [];
 
-            const currentBid = this.activeBids.get(i);
-            // if the current level is already at target price then we just leave it bro no need to cancel
-            if (!currentBid || currentBid.price !== targetBidPrice) {
-                tasks.push({
-                    level: i,
-                    side: "BID",
-                    targetPrice: targetBidPrice,
-                    targetQty,
-                    oldQuote: currentBid,
-                });
-            }
+		for (let i = 1; i <= MM_CONFIG.levels; i++) {
+			const offset =
+				MM_CONFIG.baseSpreadPercent / 2 + (i - 1) * MM_CONFIG.levelSpacing;
+			const targetBidPrice = roundToIncrement(
+				centerPrice * (1 - offset),
+				this.tickSize,
+				1,
+			);
+			const targetAskPrice = roundToIncrement(
+				centerPrice * (1 + offset),
+				this.tickSize,
+				1,
+			);
+			const targetQty = roundToIncrement(
+				this.baseQty * 1.25 ** (i - 1),
+				this.stepSize,
+				0.001,
+			);
 
-            const currentAsk = this.activeAsks.get(i);
-            if (!currentAsk || currentAsk.price !== targetAskPrice) {
-                tasks.push({
-                    level: i,
-                    side: "ASK",
-                    targetPrice: targetAskPrice,
-                    targetQty,
-                    oldQuote: currentAsk,
-                });
-            }
-        }
+			const currentBid = this.activeBids.get(i);
+			if (!currentBid || currentBid.price !== targetBidPrice) {
+				tasks.push({
+					level: i,
+					side: "BID",
+					targetPrice: targetBidPrice,
+					targetQty,
+					oldQuote: currentBid,
+				});
+			}
 
-        if (tasks.length === 0) return;
+			const currentAsk = this.activeAsks.get(i);
+			if (!currentAsk || currentAsk.price !== targetAskPrice) {
+				tasks.push({
+					level: i,
+					side: "ASK",
+					targetPrice: targetAskPrice,
+					targetQty,
+					oldQuote: currentAsk,
+				});
+			}
+		}
 
-        // cancel the retreating side FIRST when price jumps past half-spread so new quotes never self-trade old ones bro
-        const movingUp = this.lastQuotePrice > 0 && centerPrice > this.lastQuotePrice;
-        const movingDown = this.lastQuotePrice > 0 && centerPrice < this.lastQuotePrice;
-        const preCancelSide: "BID" | "ASK" | null = movingUp ? "ASK" : movingDown ? "BID" : null;
+		if (tasks.length === 0) return;
 
-        const preCancels: Promise<unknown>[] = [];
-        if (preCancelSide) {
-            const activeMap = preCancelSide === "BID" ? this.activeBids : this.activeAsks;
-            for (const task of tasks) {
-                if (task.side === preCancelSide && task.oldQuote) {
-                    activeMap.delete(task.level);
-                    preCancels.push(
-                        this.client
-                            .cancelOrder(task.oldQuote.id, this.marketId, task.side)
-                            .catch(() => {}),
-                    );
-                    task.oldQuote = undefined;
-                }
-            }
-            if (preCancels.length > 0) {
-                await Promise.all(preCancels);
-            }
-        }
+		// Cancel the retreating side first when price moves so new quotes never self-trade against stale ones
+		const movingUp =
+			this.lastQuotePrice > 0 && centerPrice > this.lastQuotePrice;
+		const movingDown =
+			this.lastQuotePrice > 0 && centerPrice < this.lastQuotePrice;
+		const preCancelSide: "BID" | "ASK" | null = movingUp
+			? "ASK"
+			: movingDown
+				? "BID"
+				: null;
 
-        // place all replacement quotes in parallel so consumer.ts digests them in 1 COUNT:20 batch bro
-        const placementResults = await Promise.all(
-            tasks.map((task) =>
-                this.client
-                    .placeOrder({
-                        marketId: this.marketId,
-                        side: task.side,
-                        orderType: "LIMIT",
-                        price: task.targetPrice,
-                        qty: task.targetQty,
-                    })
-                    .catch(() => null),
-            ),
-        );
+		if (preCancelSide) {
+			const activeMap =
+				preCancelSide === "BID" ? this.activeBids : this.activeAsks;
+			const preCancels: Promise<unknown>[] = [];
+			for (const task of tasks) {
+				if (task.side === preCancelSide && task.oldQuote) {
+					const oldId = task.oldQuote.id;
+					activeMap.delete(task.level);
+					preCancels.push(
+						this.client
+							.cancelOrder(oldId, this.marketId, task.side)
+							.catch((err) => {
+								console.warn(
+									`[MM ${this.symbol}] Failed to pre-cancel ${oldId}:`,
+									getErrorMessage(err),
+								);
+							}),
+					);
+					task.oldQuote = undefined;
+				}
+			}
+			if (preCancels.length > 0) {
+				await Promise.all(preCancels);
+			}
+		}
 
-        // cancel old displaced quotes in parallel only after their replacement order landed safely
-        const cancelPromises: Promise<unknown>[] = [];
+		// Place replacement quotes in parallel so engine consumer.ts drains them in one batch
+		const placementResults = await Promise.all(
+			tasks.map((task) =>
+				this.client
+					.placeOrder({
+						marketId: this.marketId,
+						side: task.side,
+						orderType: "LIMIT",
+						price: task.targetPrice,
+						qty: task.targetQty,
+					})
+					.catch((err) => {
+						console.warn(
+							`[MM ${this.symbol}] Place ${task.side} @ ${task.targetPrice} failed:`,
+							getErrorMessage(err),
+						);
+						return null;
+					}),
+			),
+		);
 
-        tasks.forEach((task, idx) => {
-            const res = placementResults[idx];
-            if (!res?.data?.orderId) return;
+		const cancelPromises: Promise<unknown>[] = [];
 
-            const activeMap = task.side === "BID" ? this.activeBids : this.activeAsks;
-            activeMap.set(task.level, {
-                id: res.data.orderId,
-                price: task.targetPrice,
-                qty: task.targetQty,
-            });
+		tasks.forEach((task, idx) => {
+			const res = placementResults[idx];
+			const orderId = res?.data?.orderId;
+			if (!orderId) return;
 
-            if (task.oldQuote) {
-                cancelPromises.push(
-                    this.client
-                        .cancelOrder(task.oldQuote.id, this.marketId, task.side)
-                        .catch(() => {}),
-                );
-            }
-        });
+			const activeMap = task.side === "BID" ? this.activeBids : this.activeAsks;
+			const status = res.data.result?.status;
+			if (status === "FILLED" || status === "CANCELLED") {
+				// Quote executed/closed immediately on placement; do not record it as resting
+				activeMap.delete(task.level);
+			} else {
+				activeMap.set(task.level, {
+					id: orderId,
+					price: task.targetPrice,
+					qty: task.targetQty,
+				});
+			}
 
-        if (cancelPromises.length > 0) {
-            await Promise.all(cancelPromises);
-        }
-    }
+			if (task.oldQuote) {
+				const oldId = task.oldQuote.id;
+				cancelPromises.push(
+					this.client
+						.cancelOrder(oldId, this.marketId, task.side)
+						.catch((err) => {
+							console.warn(
+								`[MM ${this.symbol}] Failed to cancel ${oldId}:`,
+								getErrorMessage(err),
+							);
+						}),
+				);
+			}
+		});
+
+		if (cancelPromises.length > 0) {
+			await Promise.all(cancelPromises);
+		}
+	}
 }
