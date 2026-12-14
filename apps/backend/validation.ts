@@ -1,5 +1,11 @@
 import type { Response } from "express";
-import type { OrderType, TimeInForce, orderSide } from "common";
+import {
+  SUPPORTED_BASE_TOKEN,
+  type BaseToken,
+  type OrderType,
+  type TimeInForce,
+  type orderSide,
+} from "common";
 
 export interface ValidatedCreateOrder {
   marketId: string;
@@ -200,4 +206,97 @@ export function validateCollateralBody(
   }
 
   return { ok: true, data: { amount: amountStr } };
+}
+
+export function validateAuthBody(
+  rawBody: unknown,
+): ValidationResult<{ username: string; password: string }> {
+  if (!isObjectRecord(rawBody)) {
+    return { ok: false, status: 400, message: "Username and password are required" };
+  }
+
+  const { username, password } = rawBody;
+  if (
+    typeof username !== "string" ||
+    username.trim() === "" ||
+    typeof password !== "string" ||
+    password === ""
+  ) {
+    return { ok: false, status: 400, message: "Username and password are required" };
+  }
+
+  return { ok: true, data: { username: username.trim(), password } };
+}
+
+export interface ValidatedCreateMarket {
+  symbol: string;
+  slug: string;
+  baseToken: BaseToken;
+  imgUrl?: string;
+  tickSize: string;
+  stepSize: string;
+}
+
+export function validateCreateMarketBody(
+  rawBody: unknown,
+): ValidationResult<ValidatedCreateMarket> {
+  if (!isObjectRecord(rawBody)) {
+    return { ok: false, status: 400, message: "Invalid request body" };
+  }
+
+  const {
+    symbol,
+    slug,
+    imgUrl,
+    tickSize = "0.1",
+    stepSize = "0.001",
+    baseToken,
+  } = rawBody;
+
+  if (
+    typeof symbol !== "string" ||
+    symbol.trim() === "" ||
+    typeof slug !== "string" ||
+    slug.trim() === "" ||
+    typeof baseToken !== "string" ||
+    baseToken.trim() === ""
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      message: "symbol, slug, and baseToken are required",
+    };
+  }
+
+  if (imgUrl !== undefined && imgUrl !== null && typeof imgUrl !== "string") {
+    return { ok: false, status: 400, message: "Invalid imgUrl" };
+  }
+
+  if (!(SUPPORTED_BASE_TOKEN as readonly string[]).includes(baseToken)) {
+    return { ok: false, status: 400, message: "Unsupported base token" };
+  }
+
+  const tickSizeStr = parsePositiveScalar(tickSize, "tickSize");
+  const stepSizeStr = parsePositiveScalar(stepSize, "stepSize");
+  if (!tickSizeStr || !stepSizeStr) {
+    return {
+      ok: false,
+      status: 400,
+      message: "tickSize and stepSize must be positive numbers",
+    };
+  }
+
+  const normalizedImgUrl = typeof imgUrl === "string" ? imgUrl.trim() : "";
+
+  return {
+    ok: true,
+    data: {
+      symbol: symbol.trim(),
+      slug: slug.trim(),
+      baseToken: baseToken as BaseToken,
+      imgUrl: normalizedImgUrl || undefined,
+      tickSize: tickSizeStr,
+      stepSize: stepSizeStr,
+    },
+  };
 }

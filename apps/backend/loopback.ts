@@ -1,11 +1,11 @@
 import { resolve } from "bun";
-import type { toEngine } from "common";
+import { getErrorMessage, type toEngine } from "common";
 import { createClient } from "redis";
 import { randomUUIDv7 } from "bun";
 
 // We are creating a redis client in this file as this is the only way to use redis streams
-const client = createClient();
-const subscriber = createClient();
+const client = createClient({ url: process.env.REDIS_URL });
+const subscriber = createClient({ url: process.env.REDIS_URL });
 
 // This is the consumer group that consumes/listens request from the backend
 const BACKEND_CONSUMER_GROUP = "backend-consumer-group";
@@ -29,10 +29,6 @@ export function isLoopbackRejected(
     "status" in reply &&
     reply.status === "REJECTED"
   );
-}
-
-function getErrorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 function parseLoopbackData(raw?: string): EngineLoopbackSuccess {
@@ -100,10 +96,6 @@ export function loopback(message: toEngine): Promise<EngineLoopbackReply> {
           const currentPendingPromise = loopBackResolves.get(loopbackId);
 
           if (currentPendingPromise) {
-            if (currentPendingPromise.timer) {
-              clearTimeout(currentPendingPromise.timer);
-            }
-
             loopBackResolves.delete(loopbackId);
 
             currentPendingPromise.reject(

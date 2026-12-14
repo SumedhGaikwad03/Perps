@@ -1,7 +1,7 @@
 import { createClient } from "redis";
 
 // Dedicated Redis connection in Pub/Sub mode (ws gateway is stateless fan-out only)
-export const subscriber = createClient();
+export const subscriber = createClient({ url: process.env.REDIS_URL });
 
 // Attach error listener so temporary Redis hiccups log instead of crashing the ws process
 subscriber.on("error", (err) => {

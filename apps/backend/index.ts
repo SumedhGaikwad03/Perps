@@ -9,9 +9,15 @@ import { userRouter } from "./coreRoutes/userRoutes.account";
 
 export const app = express();
 
-// enable cors for frontend clients
+const corsOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean)
+  : [];
+
+// enable cors for frontend clients (set CORS_ORIGIN in prod as comma-separated origins)
 app.use(cors({
-  origin: true,
+  origin: corsOrigins.length > 0 ? corsOrigins : true,
   credentials: true,
   //options are used to enable browser seq check for the same 
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],

@@ -2,15 +2,15 @@ import { Router } from "express";
 import { prisma } from "db";
 import {
   REDIS_HASH_DATA_FIELD,
-  SUPPORTED_BASE_TOKEN,
+  getErrorMessage,
   redisHashKeys,
-  type BaseToken,
   type DepthSnapshotPayload,
 } from "common";
 
 import { adminMiddleWare } from "../middleWare/authMiddleware";
 import { loopback } from "../loopback";
 import { redisClient, safeJsonParse } from "../redis";
+import { sendError, validateCreateMarketBody } from "../validation";
 
 export const marketRouter = Router();
 
@@ -20,13 +20,6 @@ interface MarketLiveSnapshot {
   lastTradedPrice: string;
   markPrice: string;
   fundingRate: string;
-}
-
-function isSupportedBaseToken(token: unknown): token is BaseToken {
-  return (
-    typeof token === "string" &&
-    (SUPPORTED_BASE_TOKEN as readonly string[]).includes(token)
-  );
 }
 
 // Fetches depth + mark prices for all markets in 1 hGetAll + 1 Redis pipeline batch.
@@ -327,44 +320,11 @@ marketRouter.get("/markets/live", async (_req, res) => {
 
 marketRouter.post("/admin/market", adminMiddleWare, async (req, res) => {
   try {
-    // we destructure the incoming request into the market parameters
-    const {
-      symbol,
-      slug,
-      imgUrl,
-      tickSize = "0.1",
-      stepSize = "0.001",
-      baseToken,
-    } = req.body;
-
-    // check for any missing arguments here
-    if (!symbol || !slug || !baseToken || !imgUrl) {
-      return res
-        .status(400)
-        .json({ message: "The body is for request is not complete bro  " });
+    const parsed = validateCreateMarketBody(req.body);
+    if (!parsed.ok) {
+      return sendError(res, parsed.status, parsed.message);
     }
-
-    if (!isSupportedBaseToken(baseToken)) {
-      return res
-        .status(400)
-        .json({ message: "Unsupported base token bro" });
-    }
-
-    // now to check if the tick size is vaild or not
-
-    const numTick = Number(tickSize);
-    const numStep = Number(stepSize);
-
-    if (
-      !isFinite(numTick) ||
-      !isFinite(numStep) ||
-      numTick <= 0 ||
-      numStep <= 0
-    ) {
-      return res
-        .status(400)
-        .json({ message: "The tick and step size are not vaild bro" });
-    }
+    const { symbol, slug, imgUrl, tickSize, stepSize, baseToken } = parsed.data;
 
     // check for duplicate markets (symbol and slug must be unique)
     const existingMarket = await prisma.market.findFirst({
@@ -374,20 +334,22 @@ marketRouter.post("/admin/market", adminMiddleWare, async (req, res) => {
     });
 
     if (existingMarket) {
-      return res
-        .status(409)
-        .json({ message: `Market already exists with symbol '${existingMarket.symbol}' or slug '${existingMarket.slug}'` });
+      return sendError(
+        res,
+        409,
+        `Market already exists with symbol '${existingMarket.symbol}' or slug '${existingMarket.slug}'`,
+      );
     }
 
     // actual market creataion happens here
     const response = await prisma.market.create({
       data: {
-        slug: slug,
-        symbol: symbol,
+        slug,
+        symbol,
         imgUrl: imgUrl || null,
-        tickSize: tickSize,
-        stepSize: stepSize,
-        baseToken: baseToken,
+        tickSize,
+        stepSize,
+        baseToken,
       },
     });
 
@@ -401,24 +363,25 @@ marketRouter.post("/admin/market", adminMiddleWare, async (req, res) => {
       slug: response.slug,
       tickSize: response.tickSize,
       stepSize: response.stepSize,
-      baseToken: baseToken,
+      baseToken,
     });
     return res.json({
       id: response.id,
       message: " well the market request has arrived as  ",
       engineStatus: queuedLoopbackResponse,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Admin create market error:", error);
 
-    if (error.code === "P2002") {
-      return res.status(409).json({
-        message: "Market already exists",
-      });
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      (error as { code?: unknown }).code === "P2002"
+    ) {
+      return sendError(res, 409, "Market already exists");
     }
 
-    return res
-      .status(500)
-      .json({ error: "Internal Server Error", details: String(error) });
+    return sendError(res, 500, "Internal Server Error", getErrorMessage(error));
   }
 }); 

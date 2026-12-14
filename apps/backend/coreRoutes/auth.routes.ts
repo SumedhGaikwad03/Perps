@@ -1,32 +1,30 @@
 import { prisma } from "db";
+import { getErrorMessage } from "common";
+import { Router } from "express";
+import jwt from "jsonwebtoken";
+import { sendError, validateAuthBody } from "../validation";
 
-import { Router } from "express"; 
-
-import jwt from "jsonwebtoken"; 
-
-export const authRouter = Router();  
+export const authRouter = Router();
 
 // there are all the auth endpoints in the project
 
 authRouter.post("/signup", async (req, res) => {
   try {
-    const { username, password } = req.body;
-
-    if (!username || !password || typeof username !== "string") {
-      return res
-        .status(400)
-        .json({ error: "Username  and password are required" });
+    const parsed = validateAuthBody(req.body);
+    if (!parsed.ok) {
+      return sendError(res, parsed.status, parsed.message);
     }
+    const { username, password } = parsed.data;
 
     // we check for dupicate username here in the database
     const userExist = await prisma.user.findUnique({
       where: {
-        username: username,
+        username,
       },
     });
 
     if (userExist) {
-      return res.status(409).json("This username already exist broo");
+      return sendError(res, 409, "Username already exists");
     }
 
     //hash the password with bun
@@ -35,7 +33,7 @@ authRouter.post("/signup", async (req, res) => {
     // this is db event that stoes the user object in the schema
     const response = await prisma.user.create({
       data: {
-        username: username,
+        username,
         password: hashPassword,
         wallet: {
           create: {
@@ -46,48 +44,39 @@ authRouter.post("/signup", async (req, res) => {
       },
     });
 
-    res.status(201).json({
+    return res.status(201).json({
       id: response.id,
-      message: "You have created an id here ",
+      message: "Account created successfully",
     });
-  } catch (e) {
+  } catch (e: unknown) {
     console.error(e);
-
-    res
-      .status(500)
-      .json({ error: "Internal Server Error", details: String(e) });
+    return sendError(res, 500, "Internal Server Error", getErrorMessage(e));
   }
 });
 
 authRouter.post("/signin", async (req, res) => {
   try {
-    const { username, password } = req.body;
-
-    if (!username || !password) {
-      return res
-        .status(400)
-        .json({ error: "Username and password are required" });
+    const parsed = validateAuthBody(req.body);
+    if (!parsed.ok) {
+      return sendError(res, parsed.status, parsed.message);
     }
+    const { username, password } = parsed.data;
 
     const User = await prisma.user.findUnique({
       where: {
-        username: username,
+        username,
       },
     });
 
     if (!User) {
-      return res
-        .status(401)
-        .json({ message: "This user does not exists broo " });
+      return sendError(res, 401, "Invalid username or password");
     }
 
     // we kinda de-hash the password to verify it with the given password by the user
-    const isPasswordVaild = await Bun.password.verify(password, User!.password);
+    const isPasswordVaild = await Bun.password.verify(password, User.password);
 
     if (!isPasswordVaild) {
-      return res
-        .status(401)
-        .json({ message: "The password or username  is wrong brooo " });
+      return sendError(res, 401, "Invalid username or password");
     }
 
     const secret = process.env.JWT_SECRET;
@@ -100,21 +89,19 @@ authRouter.post("/signin", async (req, res) => {
     const token = jwt.sign(
       {
         // this is the data we are storing inside the token
-        userId: User!.id,
+        userId: User.id,
       },
       secret,
       { expiresIn: "8h" },
     );
 
     return res.status(200).json({
-      id: User!.id,
+      id: User.id,
       token,
     });
-  } catch (e) {
+  } catch (e: unknown) {
     console.error(e);
-    res
-      .status(500)
-      .json({ error: "Internal Server Error", details: String(e) });
+    return sendError(res, 500, "Internal Server Error", getErrorMessage(e));
   }
 });
 

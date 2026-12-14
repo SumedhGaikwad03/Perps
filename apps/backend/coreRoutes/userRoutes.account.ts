@@ -1,9 +1,20 @@
 import { prisma } from "db";
 import { Router } from "express";
-import { REDIS_HASH_DATA_FIELD, redisHashKeys } from "common";
-import { authRouter } from "./auth.routes";
+import {
+  REDIS_HASH_DATA_FIELD,
+  getErrorMessage,
+  redisHashKeys,
+} from "common";
 import { authmiddleware } from "../middleWare/authMiddleware";
-import { redisClient } from "../redis";
+import { redisClient, safeJsonParse } from "../redis";
+import { sendError } from "../validation";
+
+interface LiveOpenOrderRecord {
+  status?: string;
+  qty?: string;
+  filledQty?: string;
+  [key: string]: unknown;
+}
 
 export const userRouter = Router();
 
@@ -27,16 +38,9 @@ userRouter.get("/live", authmiddleware, async (req, res) => {
     // we now have raw balances and raw postions with the poen orders here
 
     const openOrders = rawOpenOrders
-      ? //object values returns an array of values form onject
-        Object.values(rawOpenOrders)
-          .map((openString) => {
-            try {
-              return JSON.parse(openString);
-            } catch {
-              return null;
-            }
-          })
-          .filter((o) => {
+      ? Object.values(rawOpenOrders)
+          .map((openString) => safeJsonParse<LiveOpenOrderRecord>(openString))
+          .filter((o): o is LiveOpenOrderRecord => {
             if (!o) return false;
             if (o.status === "FILLED" || o.status === "CANCELLED") return false;
             const q = parseFloat(o.qty || "0");
@@ -46,14 +50,16 @@ userRouter.get("/live", authmiddleware, async (req, res) => {
           })
       : [];
 
-    const balances = rawBalances
-      ? JSON.parse(rawBalances)
-      : { available_bal: "0", locked_bal: "0" };
-
-    // this lines covert the string into actual position of the array in the system that is processed in the array
+    const balances =
+      safeJsonParse<{ available_bal: string; locked_bal: string }>(rawBalances) ?? {
+        available_bal: "0",
+        locked_bal: "0",
+      };
 
     const postions = rawPositions
-      ? Object.values(rawPositions).map((posStr) => JSON.parse(posStr))
+      ? Object.values(rawPositions)
+          .map((posStr) => safeJsonParse<Record<string, unknown>>(posStr))
+          .filter((pos): pos is Record<string, unknown> => pos !== null)
       : [];
 
     return res.status(200).json({
@@ -65,12 +71,13 @@ userRouter.get("/live", authmiddleware, async (req, res) => {
         openOrders,
       },
     });
-  } catch (error) {
-    res
-      .status(500)
-      .json({
-        message: `There is an internal error in the system as ${error}`,
-      });
+  } catch (error: unknown) {
+    return sendError(
+      res,
+      500,
+      "Failed to fetch live user state",
+      getErrorMessage(error),
+    );
   }
 });
 
@@ -153,11 +160,13 @@ userRouter.get("/openOrders", authmiddleware, async (req, res) => {
     const userId = req.userId!;
     const rawOrders = await redisClient.hGetAll(redisHashKeys.userOpenOrders(userId));
     const openOrders = rawOrders
-      ? Object.values(rawOrders).map((s) => JSON.parse(s))
+      ? Object.values(rawOrders)
+          .map((s) => safeJsonParse<LiveOpenOrderRecord>(s))
+          .filter((o): o is LiveOpenOrderRecord => o !== null)
       : [];
     return res.status(200).json({ status: "SUCCESS", data: openOrders });
-  } catch (error) {
-    res.status(500).json({ message: "Error fetching open orders" });
+  } catch (error: unknown) {
+    return sendError(res, 500, "Error fetching open orders", getErrorMessage(error));
   }
 });
 
@@ -170,8 +179,13 @@ userRouter.get("/orderHistory", authmiddleware, async (req, res) => {
       orderBy: { createdAt: "desc" },
     });
     return res.status(200).json({ status: "SUCCESS", data: orderHistory });
-  } catch (error) {
-    res.status(500).json("There has been an internal service error now bro ");
+  } catch (error: unknown) {
+    return sendError(
+      res,
+      500,
+      "Failed to fetch order history",
+      getErrorMessage(error),
+    );
   }
 });
 
