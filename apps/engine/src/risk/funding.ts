@@ -13,9 +13,9 @@ import {
   mirrorOrderBookDepth,
   publishUserSnapshot,
 } from "../state";
-import type { OrderBook } from "../types";
+import type { DbEventEntry, OrderBook } from "../types";
 import { applyPositionMarginChange } from "../positions";
-import { publisher } from "../streams/publisher";
+import { flushDbEvents } from "../streams/publisher";
 import { adlPosition } from "./adl";
 import { withEngineLock } from "../utils/engineLock";
 import { drawFromInsuranceFund } from "./insurance";
@@ -101,20 +101,20 @@ function resolveMarketPremiumRate(
 }
 
 /**
- * Pass 1: Collects funding payments from payers (draining available balance, then position margin,
- * then purging resting orders) and queues insolvent positions for Pass 3 closure.
+ * Pass 1: Collects funding payments from payers synchronously in RAM and queues DB events into dbEvents.
  */
-async function collectFundingFromPayers(
+function collectFundingFromPayers(
   marketKey: string,
   orderbook: OrderBook,
   markPrice: number,
   premiumRate: number,
   affectedFundingUsers: Set<string>,
-): Promise<{
+  dbEvents: DbEventEntry[],
+): {
   dTotalCollected: Decimal;
   receivers: FundingReceiver[];
   bankruptQueue: BankruptPosition[];
-}> {
+} {
   let dTotalCollected = new Decimal(0);
   const receivers: FundingReceiver[] = [];
   const bankruptQueue: BankruptPosition[] = [];
@@ -155,17 +155,18 @@ async function collectFundingFromPayers(
       // Deduct from position margin first; locked_bal only tracks resting orders.
       if (dCurrentMargin.gt(dShortfall)) {
         dTotalCollected = dTotalCollected.plus(dPaymentValue);
-        await applyPositionMarginChange(
+        applyPositionMarginChange(
           positionKey,
           pos,
           dCurrentMargin.minus(dShortfall).toNumber(),
           markPrice,
+          dbEvents,
         );
       } else {
         pos.margin = "0";
 
         // Purge resting orders to reclaim locked collateral toward the remaining shortfall.
-        const collectedAmount = await purgeUserOrderFromBook(
+        const collectedAmount = purgeUserOrderFromBook(
           pos.userId,
           pos.marketId,
           orderbook,
@@ -207,13 +208,13 @@ async function collectFundingFromPayers(
     });
     affectedFundingUsers.add(pos.userId);
 
-    await publisher.xAdd("db-events", "*", {
+    dbEvents.push({
       eventType: "WALLET_UPDATE",
-      payload: JSON.stringify({
+      payload: {
         userId: pos.userId,
         amountAvail: availStr,
         amountLocked: lockedStr,
-      }),
+      },
     });
   }
 
@@ -221,15 +222,16 @@ async function collectFundingFromPayers(
 }
 
 /**
- * Pass 2: Covers any collection shortfall from the insurance fund, then credits receivers
- * proportionally (scaled to <= 1 if insurance fund is also exhausted).
+ * Pass 2: Covers any collection shortfall from the insurance fund synchronously in RAM,
+ * credits receivers proportionally, and queues DB events into dbEvents.
  */
-async function distributeFundingToReceivers(
+function distributeFundingToReceivers(
   marketKey: string,
   initialCollected: Decimal,
   receivers: FundingReceiver[],
   affectedFundingUsers: Set<string>,
-): Promise<void> {
+  dbEvents: DbEventEntry[],
+): void {
   const dTotalOwed = receivers.reduce(
     (sum, r) => sum.plus(r.paymentValue),
     new Decimal(0),
@@ -239,8 +241,9 @@ async function distributeFundingToReceivers(
   const dFundingShortfall = Decimal.max(0, dTotalOwed.minus(dTotalCollected));
 
   if (dFundingShortfall.gt(0)) {
-    const coveredByReserve = await drawFromInsuranceFund(
+    const coveredByReserve = drawFromInsuranceFund(
       dFundingShortfall.toNumber(),
+      dbEvents,
     );
     dTotalCollected = dTotalCollected.plus(coveredByReserve);
     if (coveredByReserve > 0) {
@@ -272,13 +275,13 @@ async function distributeFundingToReceivers(
     });
     affectedFundingUsers.add(r.userId);
 
-    await publisher.xAdd("db-events", "*", {
+    dbEvents.push({
       eventType: "WALLET_UPDATE",
-      payload: JSON.stringify({
+      payload: {
         userId: r.userId,
         amountAvail: newAvail,
         amountLocked: receiverBal.locked_bal,
-      }),
+      },
     });
   }
 }
@@ -290,6 +293,7 @@ async function closeBankruptPositions(
   bankruptQueue: BankruptPosition[],
   markPrice: number,
   rawPrice: string,
+  dbEvents: DbEventEntry[],
 ): Promise<void> {
   for (const item of bankruptQueue) {
     await executeReverseCloseOrder({
@@ -297,16 +301,17 @@ async function closeBankruptPositions(
       marketId: item.marketId,
       qty: item.qty,
       limitPrice: rawPrice,
+      dbEvents,
     });
 
     const remaining = getPosition(item.posKey);
     if (remaining && new Decimal(remaining.qty).gt(0)) {
-      await adlPosition(remaining, markPrice);
+      adlPosition(remaining, markPrice, dbEvents);
     }
 
-    await publisher.xAdd("db-events", "*", {
+    dbEvents.push({
       eventType: "POSITION_BANKRUPT",
-      payload: JSON.stringify({
+      payload: {
         userId: item.userId,
         marketId: item.marketId,
         side: item.side,
@@ -314,7 +319,7 @@ async function closeBankruptPositions(
         badDebt: item.badDebt,
         // Preserved as "FUNDING_INSOLVANCY" for downstream consumer compatibility.
         reason: "FUNDING_INSOLVANCY",
-      }),
+      },
     });
 
     console.warn(
@@ -332,6 +337,8 @@ export async function fundingRate(): Promise<void> {
 
   await withEngineLock(async () => {
     if (getOrderBooksCount() === 0) return;
+
+    const dbEvents: DbEventEntry[] = [];
 
     for (const [marketKey, orderbook] of getAllOrderBooks()) {
       const perpPrice = orderbook.lastTradedPrice;
@@ -358,27 +365,32 @@ export async function fundingRate(): Promise<void> {
       const affectedFundingUsers = new Set<string>();
 
       const { dTotalCollected, receivers, bankruptQueue } =
-        await collectFundingFromPayers(
+        collectFundingFromPayers(
           marketKey,
           orderbook,
           markPrice,
           premiumRate,
           affectedFundingUsers,
+          dbEvents,
         );
 
-      await distributeFundingToReceivers(
+      distributeFundingToReceivers(
         marketKey,
         dTotalCollected,
         receivers,
         affectedFundingUsers,
+        dbEvents,
       );
 
-      await closeBankruptPositions(bankruptQueue, markPrice, rawPrice);
+      await closeBankruptPositions(bankruptQueue, markPrice, rawPrice, dbEvents);
 
       for (const uid of affectedFundingUsers) {
         publishUserSnapshot(uid);
       }
     }
+
+    // Flush the entire funding settlement across all markets in one atomic Redis multi() batch.
+    await flushDbEvents(dbEvents);
   });
 }
 

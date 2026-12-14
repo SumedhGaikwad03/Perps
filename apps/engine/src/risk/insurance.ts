@@ -2,7 +2,6 @@ import Decimal from "decimal.js";
 import { prisma } from "db";
 import { INSURANCE_FUND_USER_ID } from "../config";
 import { getOrCreateBalance, hasBalance, setBalance } from "../state";
-import { publisher } from "../streams/publisher";
 import type { DbEventEntry } from "../types";
 
 /**
@@ -74,10 +73,13 @@ export function creditInsuranceFund(amount: number): DbEventEntry[] {
 }
 
 /**
- * Draws from the insurance fund to cover bad debt, clamped so the reserve never goes negative.
- * Returns the actual amount covered.
+ * Draws from the insurance fund in RAM to cover bad debt (clamped >= 0) and queues WALLET_UPDATE in dbEvents.
+ * Returns the actual amount covered synchronously.
  */
-export async function drawFromInsuranceFund(neededAmount: number): Promise<number> {
+export function drawFromInsuranceFund(
+  neededAmount: number,
+  dbEvents: DbEventEntry[],
+): number {
   if (!Number.isFinite(neededAmount) || neededAmount <= 0) return 0;
 
   const bal = getOrCreateBalance(INSURANCE_FUND_USER_ID);
@@ -92,13 +94,13 @@ export async function drawFromInsuranceFund(neededAmount: number): Promise<numbe
     locked_bal: bal.locked_bal,
   });
 
-  await publisher.xAdd("db-events", "*", {
+  dbEvents.push({
     eventType: "WALLET_UPDATE",
-    payload: JSON.stringify({
+    payload: {
       userId: INSURANCE_FUND_USER_ID,
       amountAvail: newAvail,
       amountLocked: bal.locked_bal,
-    }),
+    },
   });
 
   return dCovered.toNumber();

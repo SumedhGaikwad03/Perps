@@ -6,7 +6,6 @@ import {
   setBalance,
 } from "../state";
 import { DefaultMrr } from "../config";
-import { publisher } from "../streams/publisher";
 import { calculateRealizedPnl } from "./pnl";
 import Decimal from "decimal.js";
 import type { DbEventEntry, Position } from "../types";
@@ -26,14 +25,14 @@ export function computeLiquidationPrice(
     : entry * (1 + 1 / lev - mmr);
   return liq.toFixed(2);
 }
-// whenever pos.margin changes we have to recalc leverage, liq price, ram state, and db event together so nothing goes stale bro
-export async function applyPositionMarginChange(
+// whenever pos.margin changes we have to recalc leverage, liq price, ram state, and queue db event synchronously
+export function applyPositionMarginChange(
   posKey: string,
   pos: Position,
   newMargin: number,
-  markPrice?: number,
-  dbEvents?: DbEventEntry[],
-): Promise<Position> {
+  markPrice: number | undefined,
+  dbEvents: DbEventEntry[],
+): Position {
   const safeMargin = Math.max(newMargin, 0);
   const qty = parseFloat(pos.qty);
   // use markPrice if passed (like during funding), otherwise fallback to entryPrice
@@ -51,7 +50,7 @@ export async function applyPositionMarginChange(
 
   setPosition(posKey, pos);
 
-  const event: DbEventEntry = {
+  dbEvents.push({
     eventType: "POSITION_UPDATED",
     payload: {
       userId: pos.userId,
@@ -61,23 +60,13 @@ export async function applyPositionMarginChange(
       leverage: Number(pos.leverage),
       liquidationPrice: pos.liquidationPrice,
     },
-  };
-
-  if (dbEvents) {
-    // caller will flush all events together in one redis multi() batch
-    dbEvents.push(event);
-  } else {
-    await publisher.xAdd("db-events", "*", {
-      eventType: event.eventType,
-      payload: JSON.stringify(event.payload),
-    });
-  }
+  });
 
   return pos;
 }
 
-// this function is used for update the position for the order
-export async function updatePositionFills(
+// update user position in RAM for a fill and push any realized balance update into dbEvents (zero Redis I/O inside loops)
+export function updatePositionFills(
   userId: string,
   marketId: string,
   baseToken: string,
@@ -85,7 +74,8 @@ export async function updatePositionFills(
   fillQty: string,
   fillPrice: string,
   leverage: string,
-) {
+  dbEvents: DbEventEntry[],
+): void {
   // here we find the user and the market id for positions in that market here
   const posKey = `${userId}:${marketId}`;
 
@@ -192,13 +182,13 @@ export async function updatePositionFills(
     locked_bal: userBal.locked_bal,
   });
 
-  await publisher.xAdd("db-events", "*", {
+  dbEvents.push({
     eventType: "WALLET_UPDATE",
-    payload: JSON.stringify({
+    payload: {
       userId,
       amountAvail: newBalance.toString(),
       amountLocked: userBal.locked_bal.toString(),
-    }),
+    },
   });
 
   // state mutation for positions using exact Decimal math

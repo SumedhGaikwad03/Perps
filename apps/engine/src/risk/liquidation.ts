@@ -71,7 +71,7 @@ async function liquidatePosition(
 
   // 1. Purge resting orders first to prevent self-matching.
   // Only unlock resting order margin from locked_bal (never subtract pos.margin from locked_bal).
-  const cancelledOrderMargin = await purgeUserOrderFromBook(
+  const cancelledOrderMargin = purgeUserOrderFromBook(
     pos.userId,
     pos.marketId,
     book,
@@ -123,12 +123,13 @@ async function liquidatePosition(
     marketId: pos.marketId,
     qty: pos.qty,
     limitPrice: dBankruptcyPrice.toString(),
+    dbEvents,
   });
 
   // Fall back to ADL against profitable opposing traders if the book could not absorb the full size.
   const remainingPosition = getPosition(posKey);
   if (remainingPosition && new Decimal(remainingPosition.qty).gt(0)) {
-    await adlPosition(remainingPosition, dBankruptcyPrice.toNumber());
+    adlPosition(remainingPosition, dBankruptcyPrice.toNumber(), dbEvents);
   }
 
   // 4. Route any leftover margin surplus (filled better than bankruptcy price) to the insurance fund.

@@ -1,4 +1,5 @@
 import type { toEngine } from "common";
+import type { DbEventEntry } from "../types";
 import { STREAM_KEY, ENGINE_GROUP } from "../config";
 import { getOrderBook, getPosition } from "../state";
 import { publisher } from "../streams/publisher";
@@ -12,6 +13,7 @@ export async function executeReverseCloseOrder(params: {
   limitPrice?: string;
   loopbackId?: string;
   streamEntryId?: string;
+  dbEvents?: DbEventEntry[];
 }): Promise<{ executed: boolean; error?: string }> {
   const {
     userId,
@@ -19,7 +21,7 @@ export async function executeReverseCloseOrder(params: {
     qty,
     limitPrice,
     loopbackId = "",
-    streamEntryId = "",
+    dbEvents,
   } = params;
 
   const book = getOrderBook(marketId);
@@ -67,7 +69,7 @@ export async function executeReverseCloseOrder(params: {
 
   // the dummy order is now created we have to pass this order to the matchiing engine now
   // if the order below fails then we have to implement ADL in the system
-  await executeMatchingFunction(DummyOrder, loopbackId);
+  await executeMatchingFunction(DummyOrder, loopbackId, dbEvents);
 
   return { executed: true };
 }

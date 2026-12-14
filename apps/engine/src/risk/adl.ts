@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import type { Position } from "../types";
+import type { DbEventEntry, Position } from "../types";
 import {
   getAllPositions,
   getPosition,
@@ -11,16 +11,16 @@ import {
   calculateUnrealizedPnl,
   computeLiquidationPrice,
 } from "../positions";
-import { publisher } from "../streams/publisher";
 
 /**
  * Auto-deleveraging (ADL) fallback when the orderbook cannot absorb a liquidated or bankrupt position.
- * Squares off remaining size directly against the highest-scoring profitable opposing traders.
+ * Updates RAM state synchronously and queues DB events into dbEvents for batched flushing.
  */
-export async function adlPosition(
+export function adlPosition(
   bankruptPos: Position,
   settlementPrice: number,
-): Promise<void> {
+  dbEvents: DbEventEntry[],
+): void {
   if (!Number.isFinite(settlementPrice) || settlementPrice <= 0) return;
 
   let dLeftQty = new Decimal(bankruptPos.qty);
@@ -73,7 +73,7 @@ export async function adlPosition(
     const matchQtyStr = dMatchQty.toString();
 
     // Close the bankrupt user's side (opposingSide reduces the position).
-    await updatePositionFills(
+    updatePositionFills(
       bankruptUserId,
       marketId,
       baseToken,
@@ -81,10 +81,11 @@ export async function adlPosition(
       matchQtyStr,
       settlePriceStr,
       "1",
+      dbEvents,
     );
 
     // Reduce the counterparty's position by the exact same qty at settlement price.
-    await updatePositionFills(
+    updatePositionFills(
       target.userId,
       marketId,
       baseToken,
@@ -92,6 +93,7 @@ export async function adlPosition(
       matchQtyStr,
       settlePriceStr,
       "1",
+      dbEvents,
     );
 
     const updatedTarget = getPosition(`${target.userId}:${marketId}`);
@@ -120,9 +122,9 @@ export async function adlPosition(
           liquidationPrice: null,
         };
 
-    await publisher.xAdd("db-events", "*", {
+    dbEvents.push({
       eventType: "POSITION_UPDATED",
-      payload: JSON.stringify(targetPayload),
+      payload: targetPayload,
     });
 
     publishUserSnapshot(target.userId);

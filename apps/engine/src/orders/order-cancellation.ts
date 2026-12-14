@@ -273,7 +273,7 @@ export async function handleCancelOrder(
 }
 
 
-export async function purgeUserOrderFromBook( usedId : string , marketId : string , book : OrderBook) : Promise<number> {
+export function purgeUserOrderFromBook( usedId : string , marketId : string , book : OrderBook) : number {
 
   // this function is used for the process  
    let collectedCollateral = 0 ;

@@ -72,6 +72,7 @@ function collectTradeFee(
 export async function executeMatchingFunction(
   command: Extract<toEngine, { messageType: "CREATE_ORDER" }>,
   loopbackId: string,
+  externalDbEvents?: DbEventEntry[],
 ) {
   // THE EXTRACT KEY WORD is used to narrow down the union types in the in the commons
   // this matching function is used by two of the endpoints in the system that makes this an common way
@@ -81,7 +82,7 @@ export async function executeMatchingFunction(
   const { userId, marketId, side, qty, price, orderType, leverage, orderId } =
     command;
 
-    const dbEvents : DbEventEntry[]=[]; 
+    const dbEvents: DbEventEntry[] = externalDbEvents ?? [];
     const snapshotUsers = new Set<string>([userId]);
 
   // time to destruture the counts here
@@ -216,7 +217,9 @@ export async function executeMatchingFunction(
         });
       }
 
-      await flushDbEvents(dbEvents);
+      if (!externalDbEvents) {
+        await flushDbEvents(dbEvents);
+      }
       publishUserSnapshot(userId);
 
       return;
@@ -485,8 +488,8 @@ export async function executeMatchingFunction(
 
       //
 
-      // this is for the taker id
-      await updatePositionFills(
+      // update taker and maker positions synchronously in RAM (all dbEvents flush together at the end)
+      updatePositionFills(
         userId,
         marketId,
         book.baseToken,
@@ -494,11 +497,10 @@ export async function executeMatchingFunction(
         fill.qty,
         fill.price,
         userLeverage.toString(),
+        dbEvents,
       );
 
-      // this is for the maker id
-
-      await updatePositionFills(
+      updatePositionFills(
         fill.makerUserId,
         marketId,
         book.baseToken,
@@ -506,6 +508,7 @@ export async function executeMatchingFunction(
         fill.qty,
         fill.price,
         makerLeverage.toString(),
+        dbEvents,
       );
 
       // take a tiny 0.02% cut from the maker after position fills finish so closing trades can pay out of released pnl
@@ -818,8 +821,10 @@ export async function executeMatchingFunction(
     publishUserSnapshot(uid);
   }
 
-  // flush all queued matching db-events in one atomic redis multi() round-trip bro
-  await flushDbEvents(dbEvents);
+  // flush queued db-events once here unless an outer risk batch (liquidation/funding) owns the flush
+  if (!externalDbEvents) {
+    await flushDbEvents(dbEvents);
+  }
 
   if (loopbackId) {
     await publisher.xAdd("to-backend", "*", {
