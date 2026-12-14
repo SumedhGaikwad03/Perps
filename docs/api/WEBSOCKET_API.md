@@ -32,7 +32,7 @@ Upgrades an unauthenticated or reconnected socket session to an authenticated st
   "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
 }
 ```
-* **Success Response**: `{ "type": "authenticated", "userId": "..." }` (followed by an initial `USER_SNAPSHOT`)
+* **Success Response**: `{ "type": "authenticated", "userId": "..." }`
 * **Failure Response**: `{ "type": "error", "message": "token not valid" }`
 
 ### B. Channel Subscription (`subscribe`)
@@ -44,7 +44,7 @@ Subscribes the socket to one or more real-time channels.
 }
 ```
 * **Server Confirmation**: `{ "type": "subscribed", "channels": ["depth:BTC_USDC", "trades:BTC_USDC"] }`
-* **Special Behavior on `depth:*` and `markPrice:*`**: The server immediately queries Redis Hashes (`market:<target>:depth` or `market:<target>:markPrice` / `market:markPrices`) and pushes the latest cached snapshot to the client so quiet markets render immediately.
+* **Initial Snapshots**: `apps/ws` is stateless Pub/Sub-only; clients fetch initial orderbook and user state via REST (`GET /api/v1/market/depth` and `GET /api/v1/user/live`) and reconcile on reconnect.
 
 ### C. Channel Unsubscription (`unsubscribe`)
 Removes the socket from specified channels.
@@ -117,7 +117,7 @@ Emitted on every matching execution.
 ```
 
 ### C. Mark Price Update (`channel: markPrice:<baseToken|symbol|marketId>`)
-Emitted on Binance ticker updates and cached snapshot replay.
+Emitted on Binance ticker updates from `apps/engine`.
 ```json
 {
   "channel": "markPrice:BTC",
@@ -130,7 +130,7 @@ Emitted on Binance ticker updates and cached snapshot replay.
 ```
 
 ### D. Private User Notification (`channel: <userId>`)
-Streamed only to authenticated sockets associated with that user ID (forwarded from Redis `pub:user:<userId>` or pushed on connect/auth).
+Streamed only to authenticated sockets associated with that user ID (forwarded from Redis `pub:user:<userId>` when `apps/engine` processes fills, cancels, collateral changes, funding, liquidations, or ADL).
 
 #### Full User Snapshot (`USER_SNAPSHOT`):
 ```json

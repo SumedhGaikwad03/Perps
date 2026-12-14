@@ -33,7 +33,7 @@ apps/web/
 │   ├── services/
 │   │   ├── api.ts                     # Axios REST client with token injection
 │   │   ├── wsClient.ts                # Pure WebSocket transport (reconnect, heartbeat, typed send/events)
-│   │   └── wsStoreSync.ts             # Zustand state bridge, rAF tick batcher, one-way auth subscription
+│   │   └── wsStoreSync.ts             # Zustand state bridge, rAF batcher, REST resync on reconnect/login, one-way auth subscription
 │   ├── stores/
 │   │   ├── useAuthStore.ts            # Authentication state, login, signup, logout
 │   │   ├── useMarketStore.ts          # Selected market, markets list, depth ladder, trades

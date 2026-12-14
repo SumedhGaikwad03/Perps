@@ -66,7 +66,7 @@ Centralizes the shared real-time protocol across `apps/engine`, `apps/ws`, `apps
 | :--- | :--- | :--- |
 | `apps/backend` | `toEngine`, `orderSide`, `OrderType`, `redisHashKeys` | Constructing engine commands and reading Redis mirror hashes. |
 | `apps/engine` | `toEngine`, `DbEventPayloadMap`, `MirrorOpenOrder`, `redisPubChannels`, `redisHashKeys` | Consuming commands, updating Redis hashes, and publishing typed WS/DB events. |
-| `apps/ws` | `MARKET_PUBSUB_PATTERNS`, `USER_PUBSUB_PATTERN`, `redisPubChannels`, `redisHashKeys`, `WsClientMessage`, `WsServerMessage` | Subscribing to Redis Pub/Sub, hydrating snapshots, and validating outbound socket envelopes. |
+| `apps/ws` | `MARKET_PUBSUB_PATTERNS`, `USER_PUBSUB_PATTERN`, `redisPubChannels`, `WsClientMessage`, `WsServerMessage` | Subscribing to Redis Pub/Sub and validating outbound socket envelopes. |
 | `apps/db-events` | `DbEventPayloadMap`, `Payloads.*` | Strongly typed handlers for PostgreSQL persistence. |
 | `apps/tests` | `toEngine`, `OrderResult` | Constructing test payloads and verifying assertions. |
 | `apps/web` | `orderSide`, `OrderType`, `BaseToken`, `wsChannels`, `WsClientMessage`, `WsServerMessage`, type guards | Typing frontend order placement forms and WebSocket stream handlers. |
