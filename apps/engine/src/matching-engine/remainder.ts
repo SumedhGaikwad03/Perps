@@ -8,15 +8,17 @@ import {
 import {
   DeleteMirrordOpenOrder,
   MirrorOpenOrder,
+  adjustBalance,
   getBalance,
   getOrCreateBalance,
   getOrCreateBookPriceLevel,
   mirrorOrderBookDepth,
   publishUserSnapshot,
-  setBalance,
+  pushWalletEvent,
 } from "../state";
 import { flushDbEvents, publisher } from "../streams/publisher";
-import { clampZero, toDecimalOrZero } from "../utils/decimal";
+import { replyToBackend } from "../streams/replies";
+import { clampZero } from "../utils/decimal";
 import { collectTradeFee } from "./fees";
 import type {
   FinalOrderStatus,
@@ -43,39 +45,16 @@ function reconcileTakerBalancesAndFees(
       dExpectedSpent.minus(dTotalActualSpend),
     );
 
-    const latestBalance = getOrCreateBalance(userId);
-    const newLockedBal = clampZero(
-      toDecimalOrZero(latestBalance.locked_bal)
-        .minus(dTotalActualSpend)
-        .minus(dPriceImprovementRefund),
-    ).toString();
-    const newAvailBal = toDecimalOrZero(latestBalance.available_bal)
-      .plus(dPriceImprovementRefund)
-      .toString();
-
-    setBalance(userId, {
-      available_bal: newAvailBal,
-      locked_bal: newLockedBal,
-    });
-
-    dbEvents.push({
-      eventType: "WALLET_UPDATE",
-      payload: {
-        userId,
-        amountAvail: newAvailBal,
-        amountLocked: newLockedBal,
+    adjustBalance(
+      userId,
+      {
+        availDelta: dPriceImprovementRefund,
+        lockedDelta: dTotalActualSpend.plus(dPriceImprovementRefund).neg(),
       },
-    });
+      dbEvents,
+    );
   } else if (!command.reduceOnly) {
-    const latestBalance = getOrCreateBalance(userId);
-    dbEvents.push({
-      eventType: "WALLET_UPDATE",
-      payload: {
-        userId,
-        amountAvail: latestBalance.available_bal,
-        amountLocked: latestBalance.locked_bal,
-      },
-    });
+    pushWalletEvent(userId, getOrCreateBalance(userId), dbEvents);
   }
 
   const isInternalRiskClose = loopbackId === "";
@@ -149,18 +128,11 @@ export async function finalizeOrderRemainder(
       ? new Decimal(0)
       : dRemainingQty.times(dPrice).dividedBy(dLeverage);
 
-    if (dUnusedMargin.gt(0)) {
-      const latestBalance = getBalance(userId);
-      if (latestBalance) {
-        setBalance(userId, {
-          available_bal: toDecimalOrZero(latestBalance.available_bal)
-            .plus(dUnusedMargin)
-            .toString(),
-          locked_bal: clampZero(
-            toDecimalOrZero(latestBalance.locked_bal).minus(dUnusedMargin),
-          ).toString(),
-        });
-      }
+    if (dUnusedMargin.gt(0) && getBalance(userId)) {
+      adjustBalance(userId, {
+        availDelta: dUnusedMargin,
+        lockedDelta: dUnusedMargin.neg(),
+      });
     }
   }
 
@@ -254,19 +226,17 @@ export async function finalizeOrderRemainder(
     await flushDbEvents(dbEvents);
   }
 
-  if (loopbackId) {
-    await publisher.xAdd("to-backend", "*", {
-      loopbackId,
-      status: "SUCCESS",
-      data: JSON.stringify({
-        orderId,
-        marketId,
-        status: finalStatus,
-        exuctedQty: executedQtyStr,
-        remaningQty: remaningQtyStr,
-        fills,
-      }),
-      error: " ",
-    });
-  }
+  await replyToBackend(
+    loopbackId,
+    "SUCCESS",
+    {
+      orderId,
+      marketId,
+      status: finalStatus,
+      exuctedQty: executedQtyStr,
+      remaningQty: remaningQtyStr,
+      fills,
+    },
+    " ",
+  );
 }

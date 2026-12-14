@@ -1,9 +1,8 @@
 import {
+  adjustBalance,
   getPosition,
   setPosition,
   deletePosition,
-  getOrCreateBalance,
-  setBalance,
 } from "../state";
 import { DefaultMrr } from "../config";
 import { calculateRealizedPnl } from "./pnl";
@@ -168,25 +167,11 @@ export function updatePositionFills(
     dClosedQty,
   );
 
-  const userBal = getOrCreateBalance(userId);
-
-  const newBalanceStr = clampZero(
-    toDecimalOrZero(userBal.available_bal).plus(dMarginReduction).plus(dRealisedPnl),
-  ).toString();
-
-  setBalance(userId, {
-    available_bal: newBalanceStr,
-    locked_bal: userBal.locked_bal,
-  });
-
-  dbEvents.push({
-    eventType: "WALLET_UPDATE",
-    payload: {
-      userId,
-      amountAvail: newBalanceStr,
-      amountLocked: userBal.locked_bal.toString(),
-    },
-  });
+  adjustBalance(
+    userId,
+    { availDelta: dMarginReduction.plus(dRealisedPnl) },
+    dbEvents,
+  );
 
   // state mutation for positions using exact Decimal math
   if (dIncomingQty.gte(dExistingQty)) {

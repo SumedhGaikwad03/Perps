@@ -1,14 +1,13 @@
 import type { toEngine } from "common";
-import type { EngineAckClient } from "../types";
+import type { DbEventEntry, EngineAckClient } from "../types";
 import { safeDecimal, toDecimalOrZero } from "../utils/decimal";
-import { STREAM_KEY, ENGINE_GROUP } from "../config";
 import {
-  getOrCreateBalance,
+  adjustBalance,
   getBalance,
-  setBalance,
   publishUserSnapshot,
 } from "../state";
-import { flushDbEvents, publisher } from "../streams/publisher";
+import { flushDbEvents } from "../streams/publisher";
+import { rejectAndAck, replyAndAck } from "../streams/replies";
 
 // we pass four things to the redis client namely the 
 //1. command "narrowerd down" 2. loopbackid 3. streamEntry cliend read 
@@ -29,61 +28,32 @@ export async function handleOnRamp(
 
       if (!dAmount || dAmount.lte(0)) {
         console.log("The amount is too low ");
-
-        await publisher.xAdd("to-backend", "*", {
-          loopbackId,
-          status: "REJECTED",
-          data: "",
-          error: "AMOUNT_IS_TOO_LOW",
-        });
-
-        // every rejected or passed requets must be ack by the engine
-        await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+        await rejectAndAck(clientRead, streamEntryId, loopbackId, "AMOUNT_IS_TOO_LOW");
         return;
       }
 
-      const currentBalances = getOrCreateBalance(userId);
-
-      const newBalance = toDecimalOrZero(currentBalances.available_bal)
-        .plus(dAmount)
-        .toString();
-
-      setBalance(userId, {
-        available_bal: newBalance,
-        locked_bal: currentBalances.locked_bal,
-      });
+      const dbEvents: DbEventEntry[] = [];
+      const updated = adjustBalance(
+        userId,
+        { availDelta: dAmount },
+        dbEvents,
+      );
 
       console.log(
         `Engine has onrampeed the balances for this userid : ${userId} by  this amount ${dAmount.toString()}`,
       );
 
-      await publisher.xAdd("to-backend", "*", {
-        loopbackId: loopbackId,
-        status: "SUCCESS",
-        data: JSON.stringify({
-          userId,
-          available_bal: newBalance,
-          locked_bal: currentBalances.locked_bal,
-        }),
-        error: "",
-      });
-
       // flush WALLET_UPDATE and final user balance hash together in one Redis multi() batch
-      await flushDbEvents([
-        {
-          eventType: "WALLET_UPDATE",
-          payload: {
-            userId,
-            amountAvail: newBalance,
-            amountLocked: currentBalances.locked_bal,
-          },
-        },
-      ]);
+      await flushDbEvents(dbEvents);
 
       // push full user snapshot so frontend updates wallet immediately without extra http poll bro
       publishUserSnapshot(userId);
 
-      await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+      await replyAndAck(clientRead, streamEntryId, loopbackId, "SUCCESS", {
+        userId,
+        available_bal: updated.available_bal,
+        locked_bal: updated.locked_bal,
+      });
       return;
 }
 
@@ -100,74 +70,47 @@ export async function handleOffRamp(
       const dAmountToDeduct = safeDecimal(amount);
 
       if (!dAmountToDeduct || dAmountToDeduct.lte(0)) {
-        await publisher.xAdd("to-backend", "*", {
-          loopbackId,
-          status: "REJECTED",
-          data: "",
-          error: "INVALID_WITHDRAW_AMOUNT",
-        });
-        await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+        await rejectAndAck(clientRead, streamEntryId, loopbackId, "INVALID_WITHDRAW_AMOUNT");
         return;
       }
 
       const currentBalances = getBalance(userId);
 
-      
-
-
-      if(!currentBalances){
-
-        await publisher.xAdd("to-backend","*",{
+      if (!currentBalances) {
+        await rejectAndAck(
+          clientRead,
+          streamEntryId,
           loopbackId,
-          status : "REJECTED",
-          data : "",
-          error : "THE_USER_BALNCES_DOES_NOT_EXIST_BRO",
-        });
-        await clientRead.xAck(STREAM_KEY,ENGINE_GROUP,streamEntryId);
-     return;
+          "THE_USER_BALNCES_DOES_NOT_EXIST_BRO",
+        );
+        return;
       }
 
       const dAvailBal = toDecimalOrZero(currentBalances.available_bal);
       if (dAvailBal.lt(dAmountToDeduct)) {
-        await publisher.xAdd("to-backend","*",{
+        await rejectAndAck(
+          clientRead,
+          streamEntryId,
           loopbackId,
-          status : "REJECTED",
-          data : "",
-          error : "BROO_YOU_DONT_HAVE_ENOUGH_BALANCE_WITHDRAW_BRO"
-        });
-        await clientRead.xAck(STREAM_KEY,ENGINE_GROUP,streamEntryId);
-     return;
-
+          "BROO_YOU_DONT_HAVE_ENOUGH_BALANCE_WITHDRAW_BRO",
+        );
+        return;
       }
 
-      const newAvailBal = dAvailBal.minus(dAmountToDeduct).toString();
+      const dbEvents: DbEventEntry[] = [];
+      adjustBalance(userId, { availDelta: dAmountToDeduct.neg() }, dbEvents);
 
-      setBalance(userId, {
-        available_bal: newAvailBal,
-        locked_bal: currentBalances!.locked_bal,
-      });
-
-      await flushDbEvents([
-        {
-          eventType: "WALLET_UPDATE",
-          payload: {
-            userId,
-            amountAvail: newAvailBal,
-            amountLocked: currentBalances!.locked_bal,
-          },
-        },
-      ]);
-
-      await publisher.xAdd("to-backend", "*", {
-        loopbackId,
-        status: "SUCCESS",
-        error: "",
-        data: "THE_AMOUNT_WAS_TRANSFERED_BRO",
-      });
+      await flushDbEvents(dbEvents);
 
       publishUserSnapshot(userId);
 
-      await clientRead.xAck(STREAM_KEY,ENGINE_GROUP,streamEntryId);
-     return; 
+      await replyAndAck(
+        clientRead,
+        streamEntryId,
+        loopbackId,
+        "SUCCESS",
+        "THE_AMOUNT_WAS_TRANSFERED_BRO",
+      );
+      return; 
 }
 

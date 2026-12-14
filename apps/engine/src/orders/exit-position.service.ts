@@ -4,7 +4,7 @@ import type { DbEventEntry, EngineAckClient } from "../types";
 import { safeDecimal } from "../utils/decimal";
 import { STREAM_KEY, ENGINE_GROUP } from "../config";
 import { getOrderBook, getPosition } from "../state";
-import { publisher } from "../streams/publisher";
+import { rejectAndAck } from "../streams/replies";
 import { executeMatchingFunction } from "../matching-engine";
 
 export async function executeReverseCloseOrder(params: {
@@ -97,12 +97,13 @@ export async function handleExitPosition(
   });
 
   if (!result.executed) {
-    await publisher.xAdd("to-backend", "*", {
+    await rejectAndAck(
+      clientRead,
+      streamEntryId,
       loopbackId,
-      status: "REJECTED",
-      data: "",
-      error: result.error || "EXIT_POSITION_FAILED_BRO",
-    });
+      result.error || "EXIT_POSITION_FAILED_BRO",
+    );
+    return;
   }
 
   // now everthing is handeled by the engine

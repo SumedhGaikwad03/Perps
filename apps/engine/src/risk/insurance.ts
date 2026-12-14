@@ -1,7 +1,12 @@
 import Decimal from "decimal.js";
 import { prisma } from "db";
 import { INSURANCE_FUND_USER_ID } from "../config";
-import { getOrCreateBalance, hasBalance, setBalance } from "../state";
+import {
+  adjustBalance,
+  getOrCreateBalance,
+  hasBalance,
+  setBalance,
+} from "../state";
 import { flushDirtyBalances } from "../streams/publisher";
 import type { DbEventEntry } from "../types";
 import { safeDecimal } from "../utils/decimal";
@@ -54,26 +59,9 @@ export function creditInsuranceFund(amount: Decimal.Value): DbEventEntry[] {
   const dAmount = safeDecimal(amount);
   if (!dAmount || dAmount.lte(0)) return [];
 
-  const bal = getOrCreateBalance(INSURANCE_FUND_USER_ID);
-  const newAvail = new Decimal(bal.available_bal || "0")
-    .plus(dAmount)
-    .toString();
-
-  setBalance(INSURANCE_FUND_USER_ID, {
-    available_bal: newAvail,
-    locked_bal: bal.locked_bal,
-  });
-
-  return [
-    {
-      eventType: "WALLET_UPDATE",
-      payload: {
-        userId: INSURANCE_FUND_USER_ID,
-        amountAvail: newAvail,
-        amountLocked: bal.locked_bal,
-      },
-    },
-  ];
+  const events: DbEventEntry[] = [];
+  adjustBalance(INSURANCE_FUND_USER_ID, { availDelta: dAmount }, events);
+  return events;
 }
 
 /**
@@ -92,21 +80,7 @@ export function drawFromInsuranceFund(
   if (dAvail.lte(0)) return new Decimal(0);
 
   const dCovered = Decimal.min(dAvail, dNeeded);
-  const newAvail = dAvail.minus(dCovered).toString();
-
-  setBalance(INSURANCE_FUND_USER_ID, {
-    available_bal: newAvail,
-    locked_bal: bal.locked_bal,
-  });
-
-  dbEvents.push({
-    eventType: "WALLET_UPDATE",
-    payload: {
-      userId: INSURANCE_FUND_USER_ID,
-      amountAvail: newAvail,
-      amountLocked: bal.locked_bal,
-    },
-  });
+  adjustBalance(INSURANCE_FUND_USER_ID, { availDelta: dCovered.neg() }, dbEvents);
 
   return dCovered;
 }

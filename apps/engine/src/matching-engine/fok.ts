@@ -1,11 +1,11 @@
 import Decimal from "decimal.js";
 import {
-  getOrCreateBalance,
+  adjustBalance,
   getUserOpenOrdersMap,
   publishUserSnapshot,
-  setBalance,
 } from "../state";
-import { flushDbEvents, publisher } from "../streams/publisher";
+import { flushDbEvents } from "../streams/publisher";
+import { replyToBackend } from "../streams/replies";
 import { clampZero, toDecimalOrZero } from "../utils/decimal";
 import type { MatchingRunContext } from "./types";
 
@@ -74,40 +74,22 @@ export async function rejectFokOrder(ctx: MatchingRunContext): Promise<void> {
     ctx;
   const { userId } = command;
 
-  const bal = getOrCreateBalance(userId);
   const dMarginToUnlock = command.reduceOnly
     ? new Decimal(0)
     : dQty.times(dPrice).dividedBy(dLeverage);
 
-  const newAvail = toDecimalOrZero(bal.available_bal)
-    .plus(dMarginToUnlock)
-    .toString();
-  const newLocked = clampZero(
-    toDecimalOrZero(bal.locked_bal).minus(dMarginToUnlock),
-  ).toString();
+  adjustBalance(
+    userId,
+    { availDelta: dMarginToUnlock, lockedDelta: dMarginToUnlock.neg() },
+    dbEvents,
+  );
 
-  setBalance(userId, {
-    available_bal: newAvail,
-    locked_bal: newLocked,
-  });
-
-  dbEvents.push({
-    eventType: "WALLET_UPDATE",
-    payload: {
-      userId,
-      amountAvail: newAvail,
-      amountLocked: newLocked,
-    },
-  });
-
-  if (loopbackId) {
-    await publisher.xAdd("to-backend", "*", {
-      loopbackId,
-      status: "REJECTED",
-      data: "",
-      error: "THE_FOK_ORDER_IS_NOT_POSSIBLE_BRO_NOT_ENOUGH_QTY",
-    });
-  }
+  await replyToBackend(
+    loopbackId,
+    "REJECTED",
+    "",
+    "THE_FOK_ORDER_IS_NOT_POSSIBLE_BRO_NOT_ENOUGH_QTY",
+  );
 
   if (!externalDbEvents) {
     await flushDbEvents(dbEvents);

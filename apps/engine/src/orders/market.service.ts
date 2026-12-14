@@ -1,7 +1,6 @@
 import type { toEngine } from "common";
 import type { EngineAckClient, OrderBook, PriceLevel } from "../types";
 import { safeDecimal } from "../utils/decimal";
-import { STREAM_KEY, ENGINE_GROUP } from "../config";
 import {
   hasOrderBook,
   setOrderBook,
@@ -11,6 +10,7 @@ import {
   mirrorOrderBookDepth,
 } from "../state";
 import { publisher } from "../streams/publisher";
+import { rejectAndAck, replyAndAck } from "../streams/replies";
 
 export async function handleCreateMarket(
   command: Extract<toEngine, { messageType: "CREATE_MARKET" }>,
@@ -26,16 +26,7 @@ export async function handleCreateMarket(
       // we have to check if the duplicate market even exist
 
       if (hasOrderBook(marketId)) {
-        await publisher.xAdd("to-backend", "*", {
-          loopbackId,
-          status: "REJECTED",
-          data: "",
-          error: "MARKET_ALREADY_EXISTS",
-        });
-
-        // we ack the req as this req has been processed
-        await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
-
+        await rejectAndAck(clientRead, streamEntryId, loopbackId, "MARKET_ALREADY_EXISTS");
         return;
       }
 
@@ -43,15 +34,12 @@ export async function handleCreateMarket(
 
       if (!rawBaseToken || !isBaseTokenSupported(rawBaseToken)) {
         console.log("this base token does not exist in the project broo");
-
-        await publisher.xAdd("to-backend", "*", {
+        await rejectAndAck(
+          clientRead,
+          streamEntryId,
           loopbackId,
-          status: "REJECTED",
-          data: "",
-          error: "BASE_TOKEN_DOES_NOT_SUPPORTED",
-        });
-
-        await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+          "BASE_TOKEN_DOES_NOT_SUPPORTED",
+        );
         return;
       }
 
@@ -64,13 +52,12 @@ export async function handleCreateMarket(
         dTickSize.lte(0) ||
         dStepSize.lte(0)
       ) {
-        await publisher.xAdd("to-backend", "*", {
+        await rejectAndAck(
+          clientRead,
+          streamEntryId,
           loopbackId,
-          status: "REJECTED",
-          data: "",
-          error: "THE_TICK_SIZE_IS_INVAILD_BRO",
-        });
-        await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+          "THE_TICK_SIZE_IS_INVAILD_BRO",
+        );
         return;
       }
 
@@ -98,19 +85,6 @@ export async function handleCreateMarket(
       // the orderbook has been created for the
 
       mirrorOrderBookDepth(marketId);
-      await publisher.xAdd("to-backend", "*", {
-        loopbackId,
-        status: "SUCCESS",
-        data: JSON.stringify({
-          marketId,
-          baseToken,
-          symbol,
-          tickSize,
-          stepSize,
-          status: "INTIATILISED",
-        }),
-        error: "",
-      });
 
       await publisher.xAdd("db-events", "*", {
         eventType: "MARKET_CREATED",
@@ -124,6 +98,13 @@ export async function handleCreateMarket(
         }),
       });
 
-      await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+      await replyAndAck(clientRead, streamEntryId, loopbackId, "SUCCESS", {
+        marketId,
+        baseToken,
+        symbol,
+        tickSize,
+        stepSize,
+        status: "INTIATILISED",
+      });
       return;
 }

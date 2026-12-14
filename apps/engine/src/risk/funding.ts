@@ -1,6 +1,7 @@
 import Decimal from "decimal.js";
 import { purgeUserOrderFromBook, executeReverseCloseOrder } from "../orders";
 import {
+  adjustBalance,
   getOrderBooksCount,
   getAllOrderBooks,
   getMarkPrice,
@@ -9,6 +10,7 @@ import {
   getBalance,
   setPosition,
   setBalance,
+  pushWalletEvent,
   getPredictedFundingRate,
   setPredictedFundingRate,
   mirrorOrderBookDepth,
@@ -217,23 +219,14 @@ function collectFundingFromPayers(
       }
     }
 
-    const availStr = dAvail.toString();
-    const lockedStr = dLocked.toString();
+    const updatedBal = {
+      available_bal: dAvail.toString(),
+      locked_bal: dLocked.toString(),
+    };
 
-    setBalance(pos.userId, {
-      available_bal: availStr,
-      locked_bal: lockedStr,
-    });
+    setBalance(pos.userId, updatedBal);
     affectedFundingUsers.add(pos.userId);
-
-    dbEvents.push({
-      eventType: "WALLET_UPDATE",
-      payload: {
-        userId: pos.userId,
-        amountAvail: availStr,
-        amountLocked: lockedStr,
-      },
-    });
+    pushWalletEvent(pos.userId, updatedBal, dbEvents);
   }
 
   return { dTotalCollected, receivers, bankruptQueue };
@@ -279,28 +272,11 @@ function distributeFundingToReceivers(
   if (dPayoutScale.lte(0)) return;
 
   for (const r of receivers) {
-    const receiverBal = getBalance(r.userId);
-    if (!receiverBal) continue;
+    if (!getBalance(r.userId)) continue;
 
     const dActualCredit = r.paymentValue.mul(dPayoutScale);
-    const newAvail = new Decimal(receiverBal.available_bal)
-      .plus(dActualCredit)
-      .toString();
-
-    setBalance(r.userId, {
-      available_bal: newAvail,
-      locked_bal: receiverBal.locked_bal,
-    });
+    adjustBalance(r.userId, { availDelta: dActualCredit }, dbEvents);
     affectedFundingUsers.add(r.userId);
-
-    dbEvents.push({
-      eventType: "WALLET_UPDATE",
-      payload: {
-        userId: r.userId,
-        amountAvail: newAvail,
-        amountLocked: receiverBal.locked_bal,
-      },
-    });
   }
 }
 

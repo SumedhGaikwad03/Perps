@@ -1,7 +1,7 @@
 import Decimal from "decimal.js";
 import { DEFAULT_TRADE_FEE_RATE, INSURANCE_FUND_USER_ID } from "../config";
 import { creditInsuranceFund } from "../risk";
-import { getBalance, setBalance } from "../state";
+import { adjustBalance, getBalance } from "../state";
 import type { DbEventEntry } from "../types";
 import { safeDecimal, toDecimalOrZero } from "../utils/decimal";
 
@@ -28,24 +28,12 @@ export function collectTradeFee(
 
   if (dActualFee.lte(0)) return { fee: new Decimal(0), events: [] };
 
-  const updatedAvail = dAvail.minus(dActualFee).toString();
-  setBalance(traderUserId, {
-    available_bal: updatedAvail,
-    locked_bal: bal.locked_bal,
-  });
+  const events: DbEventEntry[] = [];
+  adjustBalance(traderUserId, { availDelta: dActualFee.neg() }, events);
+  events.push(...creditInsuranceFund(dActualFee));
 
   return {
     fee: dActualFee,
-    events: [
-      {
-        eventType: "WALLET_UPDATE",
-        payload: {
-          userId: traderUserId,
-          amountAvail: updatedAvail,
-          amountLocked: bal.locked_bal,
-        },
-      },
-      ...creditInsuranceFund(dActualFee),
-    ],
+    events,
   };
 }

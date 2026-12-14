@@ -4,12 +4,12 @@ import type { EngineAckClient } from "../types";
 import { safeDecimal, toDecimalOrZero } from "../utils/decimal";
 import { STREAM_KEY, ENGINE_GROUP } from "../config";
 import {
+  adjustBalance,
   getOrderBook,
   getOrCreateBalance,
-  setBalance,
   getPositionByUserMarket,
 } from "../state";
-import { publisher } from "../streams/publisher";
+import { rejectAndAck } from "../streams/replies";
 import { executeMatchingFunction } from "../matching-engine";
 import {
   validateOrderParams,
@@ -46,16 +46,7 @@ export async function handleCreateOrder(
   // we extact order book from the market
 
   if (!book) {
-    await publisher.xAdd("to-backend", "*", {
-      loopbackId,
-      status: "REJECTED",
-      data: "",
-      error: "MARKET_NOT_FOUND_BRO",
-    });
-
-    // to avoid reprocessing or publishing this entry here
-
-    await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+    await rejectAndAck(clientRead, streamEntryId, loopbackId, "MARKET_NOT_FOUND_BRO");
     return;
   }
 
@@ -78,14 +69,13 @@ export async function handleCreateOrder(
   );
 
   if (!paramValidation.isValid) {
-    await publisher.xAdd("to-backend", "*", {
+    await rejectAndAck(
+      clientRead,
+      streamEntryId,
       loopbackId,
-      status: "REJECTED",
-      data: paramValidation.data ?? "",
-      error: paramValidation.error,
-    });
-
-    await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+      paramValidation.error,
+      paramValidation.data ?? "",
+    );
     return;
   }
 
@@ -117,14 +107,13 @@ export async function handleCreateOrder(
   );
 
   if (!reduceOnlyValidation.isValid) {
-    await publisher.xAdd("to-backend", "*", {
+    await rejectAndAck(
+      clientRead,
+      streamEntryId,
       loopbackId,
-      status: "REJECTED",
-      data: reduceOnlyValidation.data ?? "",
-      error: reduceOnlyValidation.error,
-    });
-
-    await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+      reduceOnlyValidation.error,
+      reduceOnlyValidation.data ?? "",
+    );
     return;
   }
 
@@ -140,14 +129,12 @@ export async function handleCreateOrder(
   const dAvailBalance = toDecimalOrZero(userBalance.available_bal);
 
   if (dAvailBalance.lt(dReqMargin)) {
-    await publisher.xAdd("to-backend", "*", {
+    await rejectAndAck(
+      clientRead,
+      streamEntryId,
       loopbackId,
-      status: "REJECTED",
-      data: "",
-      error: "INVAILD_AVAILABLE_BAL_BROO",
-    });
-    // this file ack the fact that the engine has admited that this request is acknowldge
-    await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+      "INVAILD_AVAILABLE_BAL_BROO",
+    );
     return;
   }
 
@@ -167,10 +154,10 @@ export async function handleCreateOrder(
       reduceOnly: command.reduceOnly,
     });
   }
-  // we reduce the margin here form the available balances
-  setBalance(userId, {
-    available_bal: dAvailBalance.minus(dReqMargin).toString(),
-    locked_bal: toDecimalOrZero(userBalance.locked_bal).plus(dReqMargin).toString(),
+  // Lock required margin before matching; DB sync happens in remainder.ts so externalDbEvents keeps flush ownership.
+  adjustBalance(userId, {
+    availDelta: dReqMargin.neg(),
+    lockedDelta: dReqMargin,
   });
 
   await executeMatchingFunction(command, loopbackId);

@@ -7,9 +7,9 @@ import type {
   OpenOrder,
   OrderBook,
 } from "../types";
-import { STREAM_KEY, ENGINE_GROUP } from "../config";
 import {
   DeleteMirrordOpenOrder,
+  adjustBalance,
   deleteBookPriceLevel,
   getOrderBook,
   getOrCreateBalance,
@@ -17,25 +17,9 @@ import {
   getUserOpenOrdersMap,
   mirrorOrderBookDepth,
   publishUserSnapshot,
-  setBalance,
 } from "../state";
 import { flushDbEvents, publisher } from "../streams/publisher";
-
-async function rejectCancel(
-  clientRead: EngineAckClient,
-  streamEntryId: string,
-  loopbackId: string,
-  error: string,
-  data = "",
-): Promise<void> {
-  await publisher.xAdd("to-backend", "*", {
-    loopbackId,
-    status: "REJECTED",
-    data,
-    error,
-  });
-  await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
-}
+import { rejectAndAck, replyAndAck } from "../streams/replies";
 
 // Cancels a resting limit order using O(1) lookup via userOpenOrders instead of scanning the book
 export async function handleCancelOrder(
@@ -48,12 +32,18 @@ export async function handleCancelOrder(
 
   const book = getOrderBook(marketId);
   if (!book) {
-    await rejectCancel(clientRead, streamEntryId, loopbackId, "MARKET_DOES_NOT_EXISTS_BRO");
+    await rejectAndAck(clientRead, streamEntryId, loopbackId, "MARKET_DOES_NOT_EXISTS_BRO");
     return;
   }
 
   if (side !== "BID" && side !== "ASK") {
-    await rejectCancel(clientRead, streamEntryId, loopbackId, "THE PROVIDED SIDE IS NOT VAILD VRO ", " ");
+    await rejectAndAck(
+      clientRead,
+      streamEntryId,
+      loopbackId,
+      "THE PROVIDED SIDE IS NOT VAILD VRO ",
+      " ",
+    );
     return;
   }
 
@@ -65,7 +55,7 @@ export async function handleCancelOrder(
     indexedOrder.price == null ||
     (indexedSide && indexedSide !== side)
   ) {
-    await rejectCancel(clientRead, streamEntryId, loopbackId, "THE_ORDER_WAS_NOT_FOUND_OR_FILLED");
+    await rejectAndAck(clientRead, streamEntryId, loopbackId, "THE_ORDER_WAS_NOT_FOUND_OR_FILLED");
     return;
   }
 
@@ -77,7 +67,7 @@ export async function handleCancelOrder(
     : -1;
 
   if (!level || idx === -1) {
-    await rejectCancel(clientRead, streamEntryId, loopbackId, "THE_ORDER_WAS_NOT_FOUND_OR_FILLED");
+    await rejectAndAck(clientRead, streamEntryId, loopbackId, "THE_ORDER_WAS_NOT_FOUND_OR_FILLED");
     return;
   }
 
@@ -106,35 +96,22 @@ export async function handleCancelOrder(
         .dividedBy(dLeverage.gt(0) ? dLeverage : 1);
   const dLockedBal = toDecimalOrZero(userBalance.locked_bal);
   const dMarginToUnlock = Decimal.min(dRemainingMargin, dLockedBal);
-  const newAvailBal = toDecimalOrZero(userBalance.available_bal)
-    .plus(dMarginToUnlock)
-    .toString();
-  const newLockedBal = clampZero(dLockedBal.minus(dMarginToUnlock)).toString();
 
-  setBalance(userId, {
-    available_bal: newAvailBal,
-    locked_bal: newLockedBal,
+  const dbEvents: DbEventEntry[] = [];
+  adjustBalance(
+    userId,
+    { availDelta: dMarginToUnlock, lockedDelta: dMarginToUnlock.neg() },
+    dbEvents,
+  );
+  dbEvents.push({
+    eventType: "ORDER_CANCELLED",
+    payload: {
+      orderId,
+      userId,
+      marketId,
+      status: "CANCELLED",
+    },
   });
-
-  const dbEvents: DbEventEntry[] = [
-    {
-      eventType: "WALLET_UPDATE",
-      payload: {
-        userId,
-        amountAvail: newAvailBal,
-        amountLocked: newLockedBal,
-      },
-    },
-    {
-      eventType: "ORDER_CANCELLED",
-      payload: {
-        orderId,
-        userId,
-        marketId,
-        status: "CANCELLED",
-      },
-    },
-  ];
   await flushDbEvents(dbEvents);
 
   mirrorOrderBookDepth(marketId);
@@ -151,19 +128,12 @@ export async function handleCancelOrder(
 
   publishUserSnapshot(userId);
 
-  await publisher.xAdd("to-backend", "*", {
-    loopbackId,
-    status: "SUCCESS",
-    data: JSON.stringify({
-      orderId,
-      marketId,
-      status: "CANCELLED",
-      unfilledQty,
-    }),
-    error: "",
+  await replyAndAck(clientRead, streamEntryId, loopbackId, "SUCCESS", {
+    orderId,
+    marketId,
+    status: "CANCELLED",
+    unfilledQty,
   });
-
-  await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
 }
 
 // Removes all resting orders for a user in this market in O(userOrders) instead of scanning the full book

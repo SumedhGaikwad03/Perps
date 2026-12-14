@@ -7,12 +7,12 @@ import {
 import {
   DeleteMirrordOpenOrder,
   MirrorOpenOrder,
+  adjustBalance,
   deleteBookPriceLevel,
   getBalance,
-  setBalance,
 } from "../state";
 import { publisher } from "../streams/publisher";
-import { clampZero, toDecimalOrZero } from "../utils/decimal";
+import { toDecimalOrZero } from "../utils/decimal";
 import type { MatchedFill, MatchingRunContext } from "./types";
 
 // Matches taker quantity against crossing opposing levels with Cancel-Maker STP.
@@ -68,15 +68,11 @@ export function matchAgainstBook(
           const dMakerLocked = toDecimalOrZero(makerBal.locked_bal);
           const dUnlock = Decimal.min(dProratedLocked, dMakerLocked);
           if (dUnlock.gt(0)) {
-            const newAvail = toDecimalOrZero(makerBal.available_bal)
-              .plus(dUnlock)
-              .toString();
-            const newLocked = clampZero(dMakerLocked.minus(dUnlock)).toString();
-            setBalance(userId, { available_bal: newAvail, locked_bal: newLocked });
-            dbEvents.push({
-              eventType: "WALLET_UPDATE",
-              payload: { userId, amountAvail: newAvail, amountLocked: newLocked },
-            });
+            adjustBalance(
+              userId,
+              { availDelta: dUnlock, lockedDelta: dUnlock.neg() },
+              dbEvents,
+            );
           }
         }
 

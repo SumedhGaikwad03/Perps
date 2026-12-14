@@ -2,6 +2,7 @@ import Decimal from "decimal.js";
 import { DefaultMrr, liquidationIntervalMs } from "../config";
 import { purgeUserOrderFromBook, executeReverseCloseOrder } from "../orders";
 import {
+  adjustBalance,
   getPositionsCount,
   getMarkPricesCount,
   getAllPositions,
@@ -9,7 +10,6 @@ import {
   getOrderBook,
   getMarkPrice,
   getOrCreateBalance,
-  setBalance,
   publishUserSnapshot,
 } from "../state";
 import type { DbEventEntry, OrderBook, Position } from "../types";
@@ -19,7 +19,7 @@ import { calculateMaintenanceMargin, calculateEquity } from "./margin";
 import { adlPosition } from "./adl";
 import { withEngineLock } from "../utils/engineLock";
 import { creditInsuranceFund } from "./insurance";
-import { clampZero, safeDecimal, toDecimalOrZero } from "../utils/decimal";
+import { safeDecimal } from "../utils/decimal";
 
 interface LiquidationMetrics {
   equity: Decimal;
@@ -78,27 +78,14 @@ async function liquidatePosition(
   );
 
   if (dCancelledOrderMargin.gt(0)) {
-    const userBal = getOrCreateBalance(pos.userId);
-    const newAvail = toDecimalOrZero(userBal.available_bal)
-      .plus(dCancelledOrderMargin)
-      .toString();
-    const newLocked = clampZero(
-      toDecimalOrZero(userBal.locked_bal).minus(dCancelledOrderMargin),
-    ).toString();
-
-    setBalance(pos.userId, {
-      available_bal: newAvail,
-      locked_bal: newLocked,
-    });
-
-    dbEvents.push({
-      eventType: "WALLET_UPDATE",
-      payload: {
-        userId: pos.userId,
-        amountAvail: newAvail,
-        amountLocked: newLocked,
+    adjustBalance(
+      pos.userId,
+      {
+        availDelta: dCancelledOrderMargin,
+        lockedDelta: dCancelledOrderMargin.neg(),
       },
-    });
+      dbEvents,
+    );
   }
 
   // Snapshot available balance before closing so only leftover position margin is routed to insurance.
@@ -140,20 +127,11 @@ async function liquidatePosition(
   );
 
   if (dLiquidationSurplus.gt(0)) {
-    const availBeforeCloseStr = dAvailBeforeClose.toString();
-    setBalance(pos.userId, {
-      available_bal: availBeforeCloseStr,
-      locked_bal: postCloseBal.locked_bal,
-    });
-
-    dbEvents.push({
-      eventType: "WALLET_UPDATE",
-      payload: {
-        userId: pos.userId,
-        amountAvail: availBeforeCloseStr,
-        amountLocked: postCloseBal.locked_bal,
-      },
-    });
+    adjustBalance(
+      pos.userId,
+      { availDelta: dLiquidationSurplus.neg() },
+      dbEvents,
+    );
 
     dbEvents.push(...creditInsuranceFund(dLiquidationSurplus));
   }

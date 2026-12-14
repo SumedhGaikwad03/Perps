@@ -1,7 +1,7 @@
 import Decimal from "decimal.js";
 import { computeLiquidationPrice, updatePositionFills } from "../positions";
-import { getBalance, getPosition, setBalance } from "../state";
-import { clampZero, toDecimalOrZero } from "../utils/decimal";
+import { adjustBalance, getBalance, getPosition } from "../state";
+import { toDecimalOrZero } from "../utils/decimal";
 import { collectTradeFee } from "./fees";
 import type { MatchedFill, MatchingRunContext } from "./types";
 
@@ -28,23 +28,11 @@ export function settleMatchedFills(
     const dMakerMarginToRelease = toDecimalOrZero(fill.makerMarginToRealase);
 
     if (makerBal && dMakerMarginToRelease.gt(0)) {
-      const updatedLockedBalance = clampZero(
-        toDecimalOrZero(makerBal.locked_bal).minus(dMakerMarginToRelease),
-      ).toString();
-
-      setBalance(fill.makerUserId, {
-        available_bal: makerBal.available_bal,
-        locked_bal: updatedLockedBalance,
-      });
-
-      dbEvents.push({
-        eventType: "WALLET_UPDATE",
-        payload: {
-          userId: fill.makerUserId,
-          amountAvail: makerBal.available_bal,
-          amountLocked: updatedLockedBalance,
-        },
-      });
+      adjustBalance(
+        fill.makerUserId,
+        { lockedDelta: dMakerMarginToRelease.neg() },
+        dbEvents,
+      );
     }
 
     updatePositionFills(

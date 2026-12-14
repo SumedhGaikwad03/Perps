@@ -1,4 +1,6 @@
-import type { UserBalance } from "../types";
+import type Decimal from "decimal.js";
+import type { DbEventEntry, UserBalance } from "../types";
+import { clampZero, toDecimalOrZero } from "../utils/decimal";
 
 // Master register for balances to keep all the balances for the users
 const Balances: Map<string, UserBalance> = new Map();
@@ -70,6 +72,49 @@ export function updateBalance(
     locked_bal,
   });
   markBalanceDirty(userId);
+}
+
+// Appends a WALLET_UPDATE DB event matching the user's current RAM/Redis balance snapshot.
+export function pushWalletEvent(
+  userId: string,
+  balance: UserBalance,
+  dbEvents: DbEventEntry[],
+): void {
+  dbEvents.push({
+    eventType: "WALLET_UPDATE",
+    payload: {
+      userId,
+      amountAvail: balance.available_bal,
+      amountLocked: balance.locked_bal,
+    },
+  });
+}
+
+// Atomically applies clamped Decimal balance deltas in RAM, marks Redis dirty,
+// and queues a synced WALLET_UPDATE event whenever dbEvents is provided.
+export function adjustBalance(
+  userId: string,
+  deltas: { availDelta?: Decimal.Value; lockedDelta?: Decimal.Value },
+  dbEvents?: DbEventEntry[],
+): UserBalance {
+  const current = getOrCreateBalance(userId);
+  const nextAvail = clampZero(
+    toDecimalOrZero(current.available_bal).plus(deltas.availDelta ?? 0),
+  ).toString();
+  const nextLocked = clampZero(
+    toDecimalOrZero(current.locked_bal).plus(deltas.lockedDelta ?? 0),
+  ).toString();
+
+  const updated: UserBalance = {
+    available_bal: nextAvail,
+    locked_bal: nextLocked,
+  };
+  setBalance(userId, updated);
+
+  if (dbEvents) {
+    pushWalletEvent(userId, updated, dbEvents);
+  }
+  return updated;
 }
 
 // Checks whether a user exists in the balance map.
