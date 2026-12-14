@@ -150,6 +150,7 @@ model Fill {
   createdAt      DateTime @default(now())
 
   @@index([marketId, createdAt])
+  @@index([createdAt])
   @@index([maker_id])
   @@index([taker_id])
 }

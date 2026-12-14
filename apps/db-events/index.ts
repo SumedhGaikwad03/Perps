@@ -1,9 +1,9 @@
 // Redis stream consumer for persisting batched engine events into PostgreSQL.
+import { getErrorMessage } from "common";
 import { createClient } from "redis";
 import { processStreamBatch } from "./src/batcher";
-import { getErrorMessage } from "./src/types";
 
-const redis = createClient();
+const redis = createClient({ url: process.env.REDIS_URL });
 
 const STREAM_KEY = "db-events";
 const CONSUMER_GROUP = "db-consumer-group";
