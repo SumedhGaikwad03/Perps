@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { ChevronDown, Plus, Minus, LogOut, Wallet, User as UserIcon, PlusCircle, PieChart, ShieldCheck } from "lucide-react";
 import { useMarketStore } from "../../stores/useMarketStore";
 import { useAuthStore } from "../../stores/useAuthStore";
-import { wsManager } from "../../services/websocket";
+import { wsStoreSync } from "../../services/wsStoreSync";
 import { AuthModal } from "../modals/AuthModal";
 import { DepositModal } from "../modals/DepositModal";
 import { WithdrawModal } from "../modals/WithdrawModal";
@@ -93,7 +93,7 @@ export const Header: React.FC<HeaderProps> = ({
   const handleSelectMarket = (m: any) => {
     setActiveMarket(m);
     setIsMarketDropdownOpen(false);
-    wsManager.switchSymbol(m.symbol);
+    wsStoreSync.switchSymbol(m.symbol);
   };
 
   const currentPrice = markPrice && parseFloat(markPrice) > 0

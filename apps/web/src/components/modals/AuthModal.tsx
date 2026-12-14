@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import { X, Lock, User as UserIcon } from "lucide-react";
 import { authService } from "../../services/api";
 import { useAuthStore } from "../../stores/useAuthStore";
-import { wsManager } from "../../services/websocket";
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -46,7 +45,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
       }
 
       await fetchWallet();
-      wsManager.connect();
       setUsername("");
       setPassword("");
       onClose();

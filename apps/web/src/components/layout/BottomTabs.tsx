@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { useUserStore } from "../../stores/useUserStore";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useMarketStore } from "../../stores/useMarketStore";
-import { wsManager } from "../../services/websocket";
+import { wsStoreSync } from "../../services/wsStoreSync";
 import { PositionsTable } from "../positions/PositionsTable";
 import { OpenOrdersTable } from "../positions/OpenOrdersTable";
 import { TradeHistoryTable } from "../positions/TradeHistoryTable";
@@ -26,7 +26,7 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({ onNavigateToPortfolio })
     if (tab === "trades") {
       // fetch past fills from postgres only on demand
       fetchTradeHistory();
-    } else if (!wsManager.isConnected()) {
+    } else if (!wsStoreSync.isConnected()) {
       // http fallback only when ws is temporarily disconnected
       const latestWallet = await fetchLiveUser();
       if (latestWallet) setWallet(latestWallet);

@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import type { UserProfile, UserWallet } from "../types";
 import { userService } from "../services/api";
-import { wsManager } from "../services/websocket";
 import { useUserStore } from "./useUserStore";
 
 interface AuthState {
@@ -41,7 +40,6 @@ export const useAuthStore = create<AuthState>((set) => {
         isAuthenticated: true,
         wallet: { amountAvail: "0", amountLocked: "0" },
       });
-      wsManager.authenticate(user.token);
     },
 
     logout: () => {

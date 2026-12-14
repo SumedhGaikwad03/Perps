@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { X, ShieldCheck, Key, Image, TrendingUp, CheckCircle2, Eye, EyeOff } from "lucide-react";
 import { marketService } from "../../services/api";
 import { useMarketStore } from "../../stores/useMarketStore";
-import { wsManager } from "../../services/websocket";
+import { wsStoreSync } from "../../services/wsStoreSync";
 
 interface CreateMarketModalProps {
   isOpen: boolean;
@@ -121,7 +121,7 @@ export const CreateMarketModal: React.FC<CreateMarketModalProps> = ({ isOpen, on
       const newMarket = updatedMarkets.find((m) => m.symbol === symbol || m.id === res.id);
       if (newMarket) {
         setActiveMarket(newMarket);
-        wsManager.switchSymbol(newMarket.symbol);
+        wsStoreSync.switchSymbol(newMarket.symbol);
       }
 
       setTimeout(() => {

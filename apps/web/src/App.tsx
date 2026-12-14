@@ -14,7 +14,7 @@ import { useMarketStore } from "./stores/useMarketStore";
 import { useAuthStore } from "./stores/useAuthStore";
 import { useUserStore } from "./stores/useUserStore";
 import { marketService } from "./services/api";
-import { wsManager } from "./services/websocket";
+import { wsStoreSync } from "./services/wsStoreSync";
 import type { Market } from "./types";
 
 export const App: React.FC = () => {
@@ -57,7 +57,7 @@ export const App: React.FC = () => {
       const target = markets.find((m) => m.symbol === symbol || m.id === symbol);
       if (target) {
         setActiveMarket(target);
-        wsManager.switchSymbol(target.symbol);
+        wsStoreSync.switchSymbol(target.symbol);
       }
     }
   };
@@ -80,18 +80,18 @@ export const App: React.FC = () => {
 
   const handleSelectMarketFromMarketsPage = (m: Market) => {
     setActiveMarket(m);
-    wsManager.switchSymbol(m.symbol);
+    wsStoreSync.switchSymbol(m.symbol);
     handleNavigate("live", m.symbol);
   };
 
-  // Initial Bootstrapping
+  // Initial Bootstrapping (connect gateway socket once on mount)
   useEffect(() => {
     async function init() {
       try {
         const marketsData = await marketService.getMarkets();
         if (marketsData && Array.isArray(marketsData) && marketsData.length > 0) {
           setMarkets(marketsData);
-          wsManager.connect(marketsData[0].symbol);
+          wsStoreSync.connect(marketsData[0].symbol);
         } else {
           // Fallback market if database has not seeded yet
           const fallback: Market = {
@@ -105,26 +105,28 @@ export const App: React.FC = () => {
             markPrice: "89000.00",
           };
           setMarkets([fallback]);
-          wsManager.connect(fallback.symbol);
-        }
-
-        if (isAuthenticated) {
-          // single initial sync on login; live updates stream over ws USER_SNAPSHOT bro
-          const latestWallet = await fetchLiveUser();
-          if (latestWallet) setWallet(latestWallet);
+          wsStoreSync.connect(fallback.symbol);
         }
       } catch (err) {
         console.warn("Could not load markets from API, connecting WS fallback:", err);
-        wsManager.connect("BTC_USDC");
+        wsStoreSync.connect("BTC_USDC");
       }
     }
 
     init();
 
     return () => {
-      wsManager.disconnect();
+      wsStoreSync.disconnect();
     };
-  }, [isAuthenticated]);
+  }, []);
+
+  // HTTP fallback hydration on login only if WS is not connected (otherwise WS auth pushes USER_SNAPSHOT)
+  useEffect(() => {
+    if (!isAuthenticated || wsStoreSync.isConnected()) return;
+    fetchLiveUser().then((latestWallet) => {
+      if (latestWallet) setWallet(latestWallet);
+    });
+  }, [isAuthenticated, fetchLiveUser, setWallet]);
 
   return (
     <div className="flex h-screen w-screen flex-col bg-canvas text-slate-100 overflow-x-auto overflow-y-hidden font-sans">
