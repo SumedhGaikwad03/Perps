@@ -82,17 +82,18 @@ export async function startEngineConsumer(clientRead: any): Promise<void> {
         for (const entry of messages) {
           if (!entry) continue;
 
-          // updating the last processed id so that our snapshot always knows the exact bookmark in the stream broo
-          lastProcessedEntryId = entry.id;
           const loopbackId = entry.message.loopbackId;
 
           try {
             const command: toEngine = JSON.parse(entry.message.payload!);
             await executeEngineCommand(command, loopbackId, entry.id, clientRead);
+            // advance bookmark only after the command finishes mutating RAM and flushing events
+            lastProcessedEntryId = entry.id;
           } catch (entryErr) {
             console.error(`[Engine Entry Error] (${entry.id}):`, entryErr);
             // ack malformed payloads so one bad message doesnt poison-loop the whole queue bro
             await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, entry.id).catch(() => {});
+            lastProcessedEntryId = entry.id;
           }
         }
       });
@@ -126,17 +127,23 @@ export async function replayStreamCatchUp(
     const missedEntries = await clientRead.xRange("engine", `(${fromStreamId}`, "+");
 
     if (missedEntries && missedEntries.length > 0) {
-      console.log(`[Stream Replay] Catching up ${missedEntries.length} these are the un supported entries`);
+      console.log(`[Stream Replay] Catching up ${missedEntries.length} un-snapshotted entries`);
 
-      for (const entry of missedEntries) {
-        lastProcessedEntryId = entry.id;
-
-        const loopbackId = entry.message.loopbackId;
-        const command: toEngine = JSON.parse(entry.message.payload!);
-        // the command variable holds the entire object with all its fields 
-        await executeEngineCommand(command, loopbackId, entry.id, clientRead);
-      }
-      console.log(`[Stream Replay ] Catch up is now completed , state is fully updated `);
+      await withEngineLock(async () => {
+        for (const entry of missedEntries) {
+          if (!entry) continue;
+          const loopbackId = entry.message.loopbackId;
+          try {
+            const command: toEngine = JSON.parse(entry.message.payload!);
+            await executeEngineCommand(command, loopbackId, entry.id, clientRead);
+            lastProcessedEntryId = entry.id;
+          } catch (entryErr) {
+            console.error(`[Stream Replay Entry Error] (${entry.id}):`, entryErr);
+            lastProcessedEntryId = entry.id;
+          }
+        }
+      });
+      console.log(`[Stream Replay] Catch up completed, state is fully updated`);
     }
   } catch (err) {
     console.error("[Stream Replay Error]:", err);

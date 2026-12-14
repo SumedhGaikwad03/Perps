@@ -85,7 +85,7 @@ export async function takeEngineSnapShot( redisClient : any , lastStreamId : str
    console.log(`[Snapshot] Saved in-memory state in ${elapsed}ms (Bookmaek ID :${lastStreamId})`);
 }
 
-// this line here restores in memory state from the redis snapshot now 
+// this here restores in memory state from the redis snapshot now 
 
 export async function loadEngineSnapshot(redisClient : any) : Promise<string | null> {
    // tries to fetch the last snapshot form the key 
@@ -94,7 +94,22 @@ export async function loadEngineSnapshot(redisClient : any) : Promise<string | n
 
     console.log("[Engine Bootstrap] found the latest snapshot now Restoring the state...");
     const startTime = performance.now();
-    const snapshot : EngineSnapShot = JSON.parse(raw);
+    let snapshot: EngineSnapShot;
+    try {
+      snapshot = JSON.parse(raw) as EngineSnapShot;
+      if (
+        !snapshot ||
+        !Array.isArray(snapshot.balances) ||
+        !Array.isArray(snapshot.positions) ||
+        !Array.isArray(snapshot.orderbooks)
+      ) {
+        console.error("[Engine Bootstrap] Invalid snapshot schema, falling back to DB");
+        return null;
+      }
+    } catch (err) {
+      console.error("[Engine Bootstrap] Corrupt snapshot JSON, falling back to DB:", err);
+      return null;
+    }
 
      // beloe is the step by step rescontruction of the engine 
 
@@ -130,40 +145,31 @@ export async function loadEngineSnapshot(redisClient : any) : Promise<string | n
 
      setOrderBook(ob.marketId,book);
 
-     // we have to remiiror for the sake of front end update 
-     // the dashboard there 
-    for (const [price, level] of bidsMap) {
-      for (const order of level.orders) {
-        MirrorOpenOrder({
-          orderId: order.originalOrderId,
-          userId: order.userId,
-          marketId: ob.marketId,
-          orderSide: "BID",
-          orderType: "LIMIT",
-          price,
-          qty: order.qty,
-          filledQty: order.filledQty,
-          status: "OPEN",
-          lockedMargin: order.lockedMargin,
-        } as any);
-      }
-    }
-    for (const [price, level] of asksMap) {
-      for (const order of level.orders) {
-        MirrorOpenOrder({
-          orderId: order.originalOrderId,
-          userId: order.userId,
-          marketId: ob.marketId,
-          orderSide: "ASK",
-          orderType: "LIMIT",
-          price,
-          qty: order.qty,
-          filledQty: order.filledQty,
-          status: "OPEN",
-          lockedMargin: order.lockedMargin,
-        } as any);
-      }
-    }
+     // rebuild userOpenOrders RAM index + Redis mirror preserving status, leverage, and reduceOnly
+     for (const [sideMap, orderSide] of [
+       [bidsMap, "BID"],
+       [asksMap, "ASK"],
+     ] as const) {
+       for (const [price, level] of sideMap) {
+         for (const order of level.orders) {
+           const filledNum = parseFloat(order.filledQty || "0");
+           MirrorOpenOrder({
+             orderId: order.originalOrderId,
+             userId: order.userId,
+             marketId: ob.marketId,
+             orderSide,
+             orderType: "LIMIT",
+             price,
+             qty: order.qty,
+             filledQty: order.filledQty,
+             status: filledNum > 0 ? "PARTIALLY_FILLED" : "OPEN",
+             leverage: order.leverage,
+             reduceOnly: Boolean(order.reduceOnly),
+             lockedMargin: order.lockedMargin,
+           } as any);
+         }
+       }
+     }
     // Refresh depth hash in Redis
     mirrorOrderBookDepth(ob.marketId);
   } 

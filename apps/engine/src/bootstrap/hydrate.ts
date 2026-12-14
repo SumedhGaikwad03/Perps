@@ -113,6 +113,7 @@ console.log(`Hydrated ${postions.length} positions in the market `);
 const restingOrders = await prisma.order.findMany({
 
     where : {
+        timeInForce : "GTC",
         status : {in : ["OPEN","PARTIALLY_FILLED"]}
     },
     orderBy : {

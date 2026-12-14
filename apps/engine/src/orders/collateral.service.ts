@@ -95,6 +95,17 @@ export async function handleOffRamp(
 
       const amountToDeduct = parseFloat(amount);
 
+      if (!Number.isFinite(amountToDeduct) || amountToDeduct <= 0) {
+        await publisher.xAdd("to-backend", "*", {
+          loopbackId,
+          status: "REJECTED",
+          data: "",
+          error: "INVALID_WITHDRAW_AMOUNT",
+        });
+        await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+        return;
+      }
+
       const currentBalances = getBalance(userId);
 
       

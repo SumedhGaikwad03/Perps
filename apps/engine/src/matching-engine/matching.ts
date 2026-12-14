@@ -654,8 +654,9 @@ export async function executeMatchingFunction(
           available_bal: (
             parseFloat(latestBalance!.available_bal) + unusedMargin
           ).toString(),
-          locked_bal: (
-            parseFloat(latestBalance!.locked_bal) - unusedMargin
+          locked_bal: Math.max(
+            0,
+            parseFloat(latestBalance!.locked_bal) - unusedMargin,
           ).toString(),
         });
       }
@@ -709,6 +710,17 @@ export async function executeMatchingFunction(
         amountLocked: newLockedBal,
       },
     });
+  } else if (!command.reduceOnly) {
+    // Ensure 0-fill GTC locks and 0-fill IOC unlocks sync final taker balance to Postgres.
+    const latestBalance = getOrCreateBalance(userId);
+    dbEvents.push({
+      eventType: "WALLET_UPDATE",
+      payload: {
+        userId,
+        amountAvail: latestBalance.available_bal,
+        amountLocked: latestBalance.locked_bal,
+      },
+    });
   }
 
   // charge the taker trade fee per fill so db-events records exact takerFee on each fill bro
@@ -745,6 +757,7 @@ export async function executeMatchingFunction(
     reduceOnly: Boolean(command.reduceOnly),
     initialMargin: initialMargin.toString(),
     lockedMargin: remainingOrderMargin.toString(),
+    status: finalStatus === "CANCELLED" ? "CANCELLED" : "OPEN",
   };
   // this is we havt to tell the user that the order is done and is ready a that info should go to the
   // dashboard websocket now
@@ -760,7 +773,7 @@ export async function executeMatchingFunction(
       redisPubChannels.user(userId),
       JSON.stringify(takerUpdateMsg),
     )
-    .catch((err) => `The error is defined as ${err}`);
+    .catch((err) => console.error("Error publishing taker order update:", err));
 
   dbEvents.push({
     eventType: "ORDER_ACCEPTED",

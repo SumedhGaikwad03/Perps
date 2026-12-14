@@ -5,6 +5,7 @@ import { startFundingRatePoller, startLiquidationPoller, ensureInsuranceFundAcco
 import { startEngineConsumer, publisher, replayStreamCatchUp, lastProcessedEntryId } from "./src/streams";
 import { bootstrapEngine } from "./src/bootstrap/hydrate";
 import { loadEngineSnapshot, takeEngineSnapShot } from "./src/state";
+import { withEngineLock } from "./src/utils/engineLock";
 
 export { SUPPORTED_BASE_TOKEN, type BaseToken } from "./src/types";
 
@@ -52,25 +53,41 @@ startLiquidationPoller();
 startBinanceWebSocket();
 console.log("all the backgrouund daemons are now working here ");
 
-setInterval (async () => {
-
-  if(lastProcessedEntryId !== "0-0"){
-    // this means that we are ready to take the engine snapshot now 
-    await takeEngineSnapShot(clientRead, lastProcessedEntryId)
-    .catch(console.error);
+let isSnapshotting = false;
+setInterval(async () => {
+  if (isSnapshotting || lastProcessedEntryId === "0-0") return;
+  isSnapshotting = true;
+  try {
+    // Acquire engine lock so periodic snapshots never serialize RAM mid-command.
+    await withEngineLock(async () => {
+      if (lastProcessedEntryId !== "0-0") {
+        await takeEngineSnapShot(clientRead, lastProcessedEntryId);
+      }
+    });
+  } catch (err) {
+    console.error("[Snapshot Interval Error]:", err);
+  } finally {
+    isSnapshotting = false;
   }
-}, 5*60*1000);
+}, 5 * 60 * 1000);
 
+let isShuttingDown = false;
 const handelShutDown = async () => {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
 
-  console.log(`\n [Engine Shutdown] Signal receivied as to
-     make it happen we have to snapshot the engine to a better state`);
+  console.log(`\n [Engine Shutdown] Signal received, waiting for in-flight lock before snapshot...`);
 
-  if(lastProcessedEntryId !== "0-0"){
-    await takeEngineSnapShot(clientRead,lastProcessedEntryId)
-    .catch(console.error);
+  try {
+    await withEngineLock(async () => {
+      if (lastProcessedEntryId !== "0-0") {
+        await takeEngineSnapShot(clientRead, lastProcessedEntryId);
+      }
+    });
+  } catch (err) {
+    console.error("[Engine Shutdown Snapshot Error]:", err);
   }
-  process.exit(0);   
+  process.exit(0);
 };
 
 // when we press ctrl c then this should happen 
