@@ -1,3 +1,4 @@
+import { redisHashKeys } from "common";
 import { publisher } from "../streams";
 import type { Position } from "../types";
 
@@ -16,7 +17,7 @@ export function mirrorPositionsToRedis( position : Position) {
     return ;
   }
   publisher
-    .hSet(`user:${position.userId}:positions`, position.marketId, JSON.stringify(position))
+    .hSet(redisHashKeys.userPositions(position.userId), position.marketId, JSON.stringify(position))
     .catch((error) => {
       console.log(`Failed to mirror position for user ${position.userId}:`, error);
     });
@@ -39,7 +40,7 @@ export function deleteMirroredPosition(posKey : string){
   }
 
   publisher
-    .hDel(`user:${userId}:positions`, marketId)
+    .hDel(redisHashKeys.userPositions(userId), marketId)
     .catch((error)=> {
       console.log(`There was a error in the file broo for the user and clearng his pos${userId} and {} `)
     })

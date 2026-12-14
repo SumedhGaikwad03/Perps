@@ -1,4 +1,11 @@
-import type { OrderAcceptedPayload, toEngine } from "common";
+import {
+  redisPubChannels,
+  type OrderAcceptedPayload,
+  type TradeTapePayload,
+  type UserOrderCancelledPayload,
+  type UserOrderUpdatePayload,
+  type toEngine,
+} from "common";
 import type { DbEventEntry, OpenOrder, PriceLevel } from "../types";
 import Decimal from "decimal.js";
 import {
@@ -305,15 +312,16 @@ export async function executeMatchingFunction(
             status: "CANCELLED",
           },
         });
+        const cancelledMsg: UserOrderCancelledPayload = {
+          eventType: "ORDER_CANCELLED",
+          orderId: restingOrder.originalOrderId,
+          marketId,
+          status: "CANCELLED",
+        };
         publisher
           .publish(
-            `pub:user:${userId}`,
-            JSON.stringify({
-              eventType: "ORDER_CANCELLED",
-              orderId: restingOrder.originalOrderId,
-              marketId,
-              status: "CANCELLED",
-            }),
+            redisPubChannels.user(userId),
+            JSON.stringify(cancelledMsg),
           )
           .catch(() => {});
 
@@ -378,19 +386,20 @@ export async function executeMatchingFunction(
       const isMakerFullyFilled = newRestingFilled.gte(dRestingQty);
 
       // notify maker user websocket directly that their order was filled / updated now
+      const makerUpdateMsg: UserOrderUpdatePayload = {
+        eventType: "ORDER_UPDATE",
+        orderId: restingOrder.originalOrderId,
+        status: isMakerFullyFilled ? "FILLED" : "PARTIALLY_FILLED",
+        executeQty: restingOrder.filledQty,
+        remaningQty: Decimal.max(
+          0,
+          dRestingQty.minus(newRestingFilled),
+        ).toString(),
+      };
       publisher
         .publish(
-          `pub:user:${restingOrder.userId}`,
-          JSON.stringify({
-            eventType: "ORDER_UPDATE",
-            orderId: restingOrder.originalOrderId,
-            status: isMakerFullyFilled ? "FILLED" : "PARTIALLY_FILLED",
-            executeQty: restingOrder.filledQty,
-            remaningQty: Decimal.max(
-              0,
-              dRestingQty.minus(newRestingFilled),
-            ).toString(),
-          }),
+          redisPubChannels.user(restingOrder.userId),
+          JSON.stringify(makerUpdateMsg),
         )
         .catch((err) =>
           console.error("Error publishing maker order update:", err),
@@ -763,16 +772,17 @@ export async function executeMatchingFunction(
   };
   // this is we havt to tell the user that the order is done and is ready a that info should go to the
   // dashboard websocket now
+  const takerUpdateMsg: UserOrderUpdatePayload = {
+    eventType: "ORDER_UPDATE",
+    orderId,
+    status: finalStatus,
+    executeQty: executedQtyStr,
+    remaningQty: remaningQtyStr,
+  };
   publisher
     .publish(
-      `pub:user:${userId}`,
-      JSON.stringify({
-        eventType: "ORDER_UPDATE",
-        orderId,
-        status: finalStatus,
-        executeQty: executedQtyStr,
-        remaningQty: remaningQtyStr,
-      }),
+      redisPubChannels.user(userId),
+      JSON.stringify(takerUpdateMsg),
     )
     .catch((err) => `The error is defined as ${err}`);
 
@@ -811,19 +821,20 @@ export async function executeMatchingFunction(
 
   // time to broadcast all executed trades to websocket subscribers now
   if (fills.length > 0) {
-    const tradePayload = JSON.stringify({
+    const tradeTapeObj: TradeTapePayload = {
       marketId,
       symbol: book.symbol,
       fills,
       timestamp: Date.now(),
-    });
+    };
+    const tradePayload = JSON.stringify(tradeTapeObj);
     publisher
-      .publish(`pub:trades:${marketId}`, tradePayload)
+      .publish(redisPubChannels.trades(marketId), tradePayload)
       .catch((err) =>
         console.error("Error publishing trades by marketId:", err),
       );
     publisher
-      .publish(`pub:trades:${book.symbol}`, tradePayload)
+      .publish(redisPubChannels.trades(book.symbol), tradePayload)
       .catch((err) => console.error("Error publishing trades by symbol:", err));
   }
 

@@ -1,6 +1,7 @@
 import { prisma } from "db";
 import { createClient } from "redis";
 import { Router } from "express";
+import { REDIS_HASH_DATA_FIELD, redisHashKeys } from "common";
 import { authRouter } from "./auth.routes";
 import { authmiddleware } from "../middleWare/authMiddleware";
 //import{createClient} from "redis";
@@ -26,10 +27,10 @@ userRouter.get("/live", authmiddleware, async (req, res) => {
 
     const [rawBalances, rawPositions, rawOpenOrders] = await Promise.all([
       // the key here is balances and then the key here is the data endpoint now
-      redisClient.hGet(`user:${userId}:balances`, "data"),
+      redisClient.hGet(redisHashKeys.userBalances(userId), REDIS_HASH_DATA_FIELD),
       // this line here is used to take an object with us to the for all the postion the user has
-      redisClient.hGetAll(`user:${userId}:positions`),
-      redisClient.hGetAll(`user:${userId}:open_orders`),
+      redisClient.hGetAll(redisHashKeys.userPositions(userId)),
+      redisClient.hGetAll(redisHashKeys.userOpenOrders(userId)),
     ]);
 
     // we now have raw balances and raw postions with the poen orders here
@@ -159,7 +160,7 @@ userRouter.get("/openOrders", authmiddleware, async (req, res) => {
 
   try {
     const userId = req.userId!;
-    const rawOrders = await redisClient.hGetAll(`user:${userId}:open_orders`);
+    const rawOrders = await redisClient.hGetAll(redisHashKeys.userOpenOrders(userId));
     const openOrders = rawOrders
       ? Object.values(rawOrders).map((s) => JSON.parse(s))
       : [];

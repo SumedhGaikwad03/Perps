@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { createClient } from "redis";
 import { prisma } from "db";
+import { REDIS_HASH_DATA_FIELD, redisHashKeys } from "common";
 
 import { adminMiddleWare } from "../middleWare/authMiddleware";
 
@@ -20,7 +21,7 @@ const INSURANCE_FUND_USER_ID = "exchange_insurance_fund";
 // and fall back to postgres wallet if redis hasnt synced yet bro
 async function fetchInsuranceFundBalance(): Promise<string> {
   try {
-    const raw = await redisClient.hGet(`user:${INSURANCE_FUND_USER_ID}:balances`, "data");
+    const raw = await redisClient.hGet(redisHashKeys.userBalances(INSURANCE_FUND_USER_ID), REDIS_HASH_DATA_FIELD);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed?.available_bal !== undefined) {
@@ -88,7 +89,7 @@ marketRouter.get("/market/depth", async (req, res) => {
     }
 
     // time to fetch the depth data form redis in memory mirror
-    const rawDepth = await redisClient.hGet(`market:${targetMarketId}:depth`, "data");
+    const rawDepth = await redisClient.hGet(redisHashKeys.marketDepth(targetMarketId), REDIS_HASH_DATA_FIELD);
 
     if (!rawDepth) {
       return res.status(200).json({
@@ -130,13 +131,13 @@ marketRouter.get("/markets", async (_req, res) => {
     const marketsData = await Promise.all(
       markets.map(async (m) => {
         // get the live last traded price form redis depth snapshot
-        const rawDepth = await redisClient.hGet(`market:${m.id}:depth`, "data");
+        const rawDepth = await redisClient.hGet(redisHashKeys.marketDepth(m.id), REDIS_HASH_DATA_FIELD);
         const depth = rawDepth ? JSON.parse(rawDepth) : null;
         const lastTradedPrice = depth ? depth.lastTradedPrice : "0";
 
         // fetch live mark price from redis (Binance WebSocket feed)
-        const rawMarkPrice = (await redisClient.hGet("market:markPrices", m.baseToken)) ||
-                             (await redisClient.hGet(`market:${m.id}:markPrice`, "data")) ||
+        const rawMarkPrice = (await redisClient.hGet(redisHashKeys.marketMarkPrices, m.baseToken)) ||
+                             (await redisClient.hGet(redisHashKeys.marketMarkPrice(m.id), REDIS_HASH_DATA_FIELD)) ||
                              (depth?.markPrice ? String(depth.markPrice) : undefined);
         const markPrice = rawMarkPrice && parseFloat(rawMarkPrice) > 0 ? rawMarkPrice : (lastTradedPrice || "0");
 
@@ -214,12 +215,12 @@ marketRouter.get("/live", async (_req, res) => {
 
     const liveData = await Promise.all(
       markets.map(async (m) => {
-        const rawDepth = await redisClient.hGet(`market:${m.id}:depth`, "data");
+        const rawDepth = await redisClient.hGet(redisHashKeys.marketDepth(m.id), REDIS_HASH_DATA_FIELD);
         const depth = rawDepth ? JSON.parse(rawDepth) : null;
         const lastTradedPrice = depth ? depth.lastTradedPrice : "0";
         const rawMarkPrice =
-          (await redisClient.hGet("market:markPrices", m.baseToken)) ||
-          (await redisClient.hGet(`market:${m.id}:markPrice`, "data")) ||
+          (await redisClient.hGet(redisHashKeys.marketMarkPrices, m.baseToken)) ||
+          (await redisClient.hGet(redisHashKeys.marketMarkPrice(m.id), REDIS_HASH_DATA_FIELD)) ||
           (depth?.markPrice ? String(depth.markPrice) : undefined);
         const markPrice = rawMarkPrice && parseFloat(rawMarkPrice) > 0 ? rawMarkPrice : (lastTradedPrice || "0");
 

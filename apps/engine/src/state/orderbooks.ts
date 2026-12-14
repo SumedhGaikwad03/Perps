@@ -1,6 +1,12 @@
 import type { OrderBook } from "../types";
 import { DEFAULT_BASE_TOKEN_MAP } from "../config";
-import type  { OrderAcceptedPayload } from "common";
+import {
+  REDIS_HASH_DATA_FIELD,
+  redisHashKeys,
+  redisPubChannels,
+  type DepthSnapshotPayload,
+  type OrderAcceptedPayload,
+} from "common";
 import { publisher } from "../streams/publisher";
 import { getMarkPrice, getPredictedFundingRate } from "./prices";
 
@@ -75,7 +81,7 @@ function publishDepthSnapshot(marketId: string, depth = 50): void {
 
   // stringify once instead of 4 times so we dont burn cpu duplicating the same json string bro
   // this is the order book snapshot now that we publish 
-  const payload = JSON.stringify({
+  const depthPayload: DepthSnapshotPayload = {
     marketId,
     symbol: book.symbol,
     lastTradedPrice: book.lastTradedPrice.toString(),
@@ -84,15 +90,16 @@ function publishDepthSnapshot(marketId: string, depth = 50): void {
     bids,
     asks,
     timestamp: Date.now(),
-  });
+  };
+  const payload = JSON.stringify(depthPayload);
 
   // fire all 4 depth updates together in one redis multi() batch
   // this is used to publish all of this updates all at once 
   const tx = publisher.multi();
-  tx.hSet(`market:${marketId}:depth`, "data", payload);
-  tx.hSet(`market:${book.symbol}:depth`, "data", payload);
-  tx.publish(`pub:depth:${marketId}`, payload);
-  tx.publish(`pub:depth:${book.symbol}`, payload);
+  tx.hSet(redisHashKeys.marketDepth(marketId), REDIS_HASH_DATA_FIELD, payload);
+  tx.hSet(redisHashKeys.marketDepth(book.symbol), REDIS_HASH_DATA_FIELD, payload);
+  tx.publish(redisPubChannels.depth(marketId), payload);
+  tx.publish(redisPubChannels.depth(book.symbol), payload);
   tx.exec().catch((error) => {
     console.error("There was an error in mirroring depth snapshot:", error);
   });
@@ -195,7 +202,7 @@ export function MirrorOpenOrder(order: any): void {
 
   // we are naming this field as with the data as order.orderId as a single user can have many orders 
   publisher
-    .hSet(`user:${order.userId}:open_orders`, order.orderId, JSON.stringify(payloadToStore))
+    .hSet(redisHashKeys.userOpenOrders(order.userId), order.orderId, JSON.stringify(payloadToStore))
     .catch((err) => console.log("THERE HAS BEEN AN ERROR BROOO..", err));
 }
 
@@ -213,6 +220,6 @@ export function DeleteMirrordOpenOrder(userId: string, orderId: string) {
   }
   // we delete that pirtuclar order in the engine 
   publisher
-    .hDel(`user:${userId}:open_orders`, orderId)
+    .hDel(redisHashKeys.userOpenOrders(userId), orderId)
     .catch((err) => console.log("THERE HAS BEEN ERROR AS", err));
 }

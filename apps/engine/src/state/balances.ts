@@ -1,3 +1,4 @@
+import { REDIS_HASH_DATA_FIELD, redisHashKeys } from "common";
 import type { UserBalance } from "../types";
 import { publisher } from "../streams/publisher";
 
@@ -12,7 +13,7 @@ export function mirrorBalancesToRedis(userId : string , balance : UserBalance){
 
   return ;
  }
- publisher.hSet(`user:${userId}:balances`, `data`, JSON.stringify(balance))
+ publisher.hSet(redisHashKeys.userBalances(userId), REDIS_HASH_DATA_FIELD, JSON.stringify(balance))
  .catch((error)=> {
    console.log("redis mirror failed to get the balances for this user ", userId , "becasue of this err", error);
 
@@ -81,9 +82,9 @@ export function deleteBalance(userId: string): boolean {
 }
 
 // Returns total count of tracked balances in memory.
-export function getBalancesCount(): number {
-  return Balances.size;
-}
+// export function getBalancesCount(): number {
+//   return Balances.size;
+// }
 
 // this process yeild each user one by one and the .entries() endpoint serves balances of each user one by one 
 // to the main 
@@ -92,6 +93,6 @@ export function getAllBalances(): IterableIterator<[string, UserBalance]> {
 }
 
 // Clears all balances from memory (used for test teardown/resets).
-export function clearBalances(): void {
-  Balances.clear();
-}
+// export function clearBalances(): void {
+//   Balances.clear();
+// }

@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import type { toEngine } from "common";
+import { redisPubChannels, type UserOrderCancelledPayload, type toEngine } from "common";
 import type { OpenOrder, OrderBook } from "../types";
 import { STREAM_KEY, ENGINE_GROUP } from "../config";
 import { getOrderBook, getOrCreateBalance, setBalance, mirrorOrderBookDepth, publishUserSnapshot } from "../state";
@@ -245,12 +245,13 @@ export async function handleCancelOrder(
       mirrorOrderBookDepth(marketId);
 
       // notify user websocket directly that the order is cancelled now
-      publisher.publish(`pub:user:${userId}`, JSON.stringify({
+      const cancelledMsg: UserOrderCancelledPayload = {
         eventType: "ORDER_CANCELLED",
         orderId,
         marketId,
         status: "CANCELLED",
-      })).catch((err) => console.error("Error publishing order cancellation:", err));
+      };
+      publisher.publish(redisPubChannels.user(userId), JSON.stringify(cancelledMsg)).catch((err) => console.error("Error publishing order cancellation:", err));
 
       // push fresh wallet + open_orders snapshot straight from RAM bro
       publishUserSnapshot(userId);

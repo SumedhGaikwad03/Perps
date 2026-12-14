@@ -1,3 +1,4 @@
+import { redisPubChannels, type UserSnapshotPayload } from "common";
 import { INSURANCE_FUND_USER_ID } from "../config";
 import { publisher } from "../streams/publisher";
 import { getOrCreateBalance } from "./balances";
@@ -19,16 +20,18 @@ export function publishUserSnapshot(userId: string): void {
   
   const openOrders = getUserOpenOrdersSnapshot(userId);
 
+  const snapshotPayload: UserSnapshotPayload = {
+    eventType: "USER_SNAPSHOT",
+    balances,
+    positions,
+    openOrders,
+  };
+
   publisher
     .publish(
       // the reason we publish this here is we dont want to over burden the ram while doing this 
-      `pub:user:${userId}`,
-      JSON.stringify({
-        eventType: "USER_SNAPSHOT",
-        balances,
-        positions,
-        openOrders,
-      }),
+      redisPubChannels.user(userId),
+      JSON.stringify(snapshotPayload),
     )
     .catch((err) => console.error(`Error publishing USER_SNAPSHOT for ${userId}:`, err));
 }
