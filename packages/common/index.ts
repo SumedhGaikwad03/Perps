@@ -310,5 +310,7 @@ export interface MirrorOpenOrder {
 
 // all the values are now created 
 
+export * from "./ws-protocol";
+
 
 
