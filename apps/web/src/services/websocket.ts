@@ -1,7 +1,18 @@
+import {
+  isControlMessage,
+  isDepthMessage,
+  isMarkPriceMessage,
+  isTradesMessage,
+  isUserMessage,
+  wsChannels,
+  type TradeTapeFill,
+  type WsClientMessage,
+  type WsServerMessage,
+} from "common";
 import { useMarketStore } from "../stores/useMarketStore";
 import { useUserStore } from "../stores/useUserStore";
 import { useAuthStore } from "../stores/useAuthStore";
-import type { TradeFill } from "../types";
+import type { OrderbookData, TradeFill } from "../types";
 
 const WS_URL = "ws://localhost:3001";
 
@@ -16,7 +27,7 @@ class WebSocketManager {
   // we buffer incoming websocket ticks here so the ui updates smoothly on each frame 
   // this eliminates jitter and makes sure react does not choke when trades happen fast 
   private pendingMarkPrice: string | null = null;
-  private pendingOrderbook: any = null;
+  private pendingOrderbook: OrderbookData | null = null;
   private pendingTrades: TradeFill[] = [];
   private rafId: number | null = null;
 
@@ -128,7 +139,7 @@ class WebSocketManager {
 
       this.ws.onmessage = (event) => {
         try {
-          const payload = JSON.parse(event.data);
+          const payload = JSON.parse(event.data) as WsServerMessage;
           this.handleMessage(payload);
         } catch (e) {
           console.error("[WS] Error parsing message:", e);
@@ -165,10 +176,10 @@ class WebSocketManager {
       this.send({
         action: "unsubscribe",
         channels: [
-          `depth:${this.currentSymbol}`,
-          `trades:${this.currentSymbol}`,
-          `markPrice:${this.currentSymbol}`,
-          `markPrice:${oldBase}`,
+          wsChannels.depth(this.currentSymbol),
+          wsChannels.trades(this.currentSymbol),
+          wsChannels.markPrice(this.currentSymbol),
+          wsChannels.markPrice(oldBase),
         ],
       });
     }
@@ -196,51 +207,52 @@ class WebSocketManager {
     this.send({
       action: "subscribe",
       channels: [
-        `depth:${symbol}`,
-        `trades:${symbol}`,
-        `markPrice:${symbol}`,
-        `markPrice:${baseToken}`,
+        wsChannels.depth(symbol),
+        wsChannels.trades(symbol),
+        wsChannels.markPrice(symbol),
+        wsChannels.markPrice(baseToken),
       ],
     });
   }
 
-  private handleMessage(payload: any) {
-    // type is send by the index.ts file , channel is the key and data is the actual data in the system 
-    const { channel, data, type } = payload;
+  private handleMessage(payload: WsServerMessage) {
+    if (isControlMessage(payload)) {
+      if (payload.type === "pong") return;
+      return;
+    }
 
-    if (type === "pong") return;
-
-    // real-time mark price from websocket gateway 
-    if (channel && channel.startsWith("markPrice:")) {
-      if (data && data.markPrice && parseFloat(data.markPrice) > 0) {
+    // real-time mark price from websocket gateway
+    if (isMarkPriceMessage(payload)) {
+      const { data } = payload;
+      if (data.markPrice && parseFloat(data.markPrice) > 0) {
         this.pendingMarkPrice = String(data.markPrice);
         this.scheduleFlush();
       }
       return;
     }
 
-    // real-time depth book updates coming from matching engine 
-    if (channel && channel.startsWith("depth:")) {
-      if (data) {
-        this.pendingOrderbook = {
-          bids: data.bids || [],
-          asks: data.asks || [],
-          lastTradedPrice: data.lastTradedPrice,
-          fundingRate: data.fundingRate,
-        };
-        // only update markPrice if explicit markPrice is provided here 
-        if (data.markPrice && parseFloat(data.markPrice) > 0) {
-          this.pendingMarkPrice = String(data.markPrice);
-        }
-        this.scheduleFlush();
+    // real-time depth book updates coming from matching engine
+    if (isDepthMessage(payload)) {
+      const { data } = payload;
+      this.pendingOrderbook = {
+        bids: data.bids || [],
+        asks: data.asks || [],
+        lastTradedPrice: data.lastTradedPrice,
+        fundingRate: data.fundingRate,
+      };
+      // only update markPrice if explicit markPrice is provided here
+      if (data.markPrice && parseFloat(data.markPrice) > 0) {
+        this.pendingMarkPrice = String(data.markPrice);
       }
+      this.scheduleFlush();
       return;
     }
 
-    // real-time trade tape fills coming from matching engine 
-    if (channel && channel.startsWith("trades:")) {
-      if (data && data.fills && Array.isArray(data.fills)) {
-        const newTrades: TradeFill[] = data.fills.map((fill: any) => ({
+    // real-time trade tape fills coming from matching engine
+    if (isTradesMessage(payload)) {
+      const { data } = payload;
+      if (Array.isArray(data.fills)) {
+        const newTrades: TradeFill[] = data.fills.map((fill: TradeTapeFill) => ({
           price: fill.price,
           qty: fill.qty,
           timestamp: data.timestamp || Date.now(),
@@ -254,34 +266,47 @@ class WebSocketManager {
       return;
     }
 
-    // full user state snapshot pushed straight from engine RAM or ws initial auth (zero http polling bro)
-    if (data && data.eventType === "USER_SNAPSHOT") {
-      const wallet = useUserStore.getState().hydrateSnapshot(data);
-      if (wallet) {
-        useAuthStore.getState().setWallet(wallet);
+    // private user events routed from pub:user:<userId> or initial connect snapshot
+    if (isUserMessage(payload)) {
+      const { data } = payload;
+      switch (data.eventType) {
+        // full user state snapshot pushed straight from engine RAM or ws initial auth (zero http polling bro)
+        case "USER_SNAPSHOT": {
+          const wallet = useUserStore.getState().hydrateSnapshot(data);
+          if (wallet) {
+            useAuthStore.getState().setWallet(wallet);
+          }
+          return;
+        }
+        // real-time wallet update (WALLET_UPDATE)
+        case "WALLET_UPDATE": {
+          useAuthStore.getState().setWallet({
+            amountAvail: String(data.amountAvail ?? data.available_bal ?? "0"),
+            amountLocked: String(data.amountLocked ?? data.locked_bal ?? "0"),
+          });
+          return;
+        }
+        // private user order updates (ORDER_UPDATE, ORDER_CANCELLED)
+        case "ORDER_UPDATE": {
+          useUserStore.getState().updateOrder({
+            orderId: data.orderId,
+            status: data.status,
+            filledQty: data.executeQty,
+          });
+          return;
+        }
+        case "ORDER_CANCELLED": {
+          useUserStore.getState().updateOrder({
+            orderId: data.orderId,
+            status: data.status,
+          });
+          return;
+        }
       }
-      return;
-    }
-
-    // real-time wallet update (WALLET_UPDATE)
-    if (data && data.eventType === "WALLET_UPDATE") {
-      useAuthStore.getState().setWallet({
-        amountAvail: String(data.amountAvail ?? data.available_bal ?? "0"),
-        amountLocked: String(data.amountLocked ?? data.locked_bal ?? "0"),
-      });
-    }
-
-    // private user order updates (ORDER_UPDATE, ORDER_CANCELLED)
-    if (data && (data.eventType === "ORDER_UPDATE" || data.eventType === "ORDER_CANCELLED")) {
-      useUserStore.getState().updateOrder({
-        orderId: data.orderId,
-        status: data.status,
-        filledQty: data.executeQty,
-      });
     }
   }
 
-  private send(data: any) {
+  private send(data: WsClientMessage) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(data));
     }

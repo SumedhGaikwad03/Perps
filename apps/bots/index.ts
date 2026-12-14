@@ -2,6 +2,13 @@
 
 import WebSocket from "ws";
 import axios from "axios";
+import {
+  isMarkPriceMessage,
+  isUserMessage,
+  wsChannels,
+  type WsClientMessage,
+  type WsServerMessage,
+} from "common";
 import { ExchangeClient } from "./client";
 import { MarketMakerBot } from "./marketMaker";
 import { TakerBot } from "./takerBot";
@@ -70,9 +77,10 @@ function connectWebSocket(){
     ws.on("open" , () => {
         console.log("[BOT Manager] Connected to Ws Gateway");
 
-        const channels = markets.map((m:any )=> `markPrice:${m.baseToken}`);
+        const channels = markets.map((m: any) => wsChannels.markPrice(m.baseToken));
+        const subscribeMsg: WsClientMessage = { action: "subscribe", channels };
 
-        ws.send(JSON.stringify({action : "subscribe" , channels}));
+        ws.send(JSON.stringify(subscribeMsg));
 
         setTimeout(()=> {
             console.log("bot manager has starting Taker Bots");
@@ -88,26 +96,28 @@ function connectWebSocket(){
      // this is the incoming mark price so that the market maker can quote 
     ws.on("message", (raw) => {
       try {
-        const msg = JSON.parse(raw.toString());
+        const msg = JSON.parse(raw.toString()) as WsServerMessage;
 
         // clear filled/cancelled MM quotes in RAM immediately when engine pushes to pub:user:bot_market_maker bro
-        if (msg.channel === MM_USER_ID && msg.data) {
-          const { eventType, orderId, status } = msg.data;
+        if (isUserMessage(msg) && msg.channel === MM_USER_ID) {
+          const { data } = msg;
           if (
-            orderId &&
-            (eventType === "ORDER_CANCELLED" ||
-              (eventType === "ORDER_UPDATE" && (status === "FILLED" || status === "CANCELLED")))
+            data.eventType === "ORDER_CANCELLED" ||
+            (data.eventType === "ORDER_UPDATE" &&
+              (data.status === "FILLED" || data.status === "CANCELLED"))
           ) {
-            for (const bot of mmBots.values()) {
-              bot.onOrderClosed(orderId);
+            if (data.orderId) {
+              for (const bot of mmBots.values()) {
+                bot.onOrderClosed(data.orderId);
+              }
             }
           }
           return;
         }
 
-        if (msg.channel && msg.channel.startsWith("markPrice:")) {
+        if (isMarkPriceMessage(msg)) {
           const token = msg.channel.replace("markPrice:", "").toUpperCase();
-          const price = parseFloat(msg.data?.markPrice || "0");
+          const price = parseFloat(msg.data.markPrice || "0");
           if (price > 0 && mmBots.has(token)) {
             // this is what updates the bids and asks for thr 
             mmBots.get(token)!.onMarkPriceUpdate(price);

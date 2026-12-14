@@ -9,6 +9,7 @@
 
   "dependencies": {
     "axios" : "^1.7.9",
+    "common": "workspace:*",
     "jsonwebtoken": "^9.0.2",
     "ws": "^8.18.0",
     "db" : "workspace:*"
