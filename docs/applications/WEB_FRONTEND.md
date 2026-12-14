@@ -32,7 +32,8 @@ apps/web/
 │   │   └── format.ts                  # Decimal normalization and tick/step size formatters
 │   ├── services/
 │   │   ├── api.ts                     # Axios REST client with token injection
-│   │   └── websocket.ts               # WebSocket manager, reconnection, pub/sub dispatcher
+│   │   ├── wsClient.ts                # Pure WebSocket transport (reconnect, heartbeat, typed send/events)
+│   │   └── wsStoreSync.ts             # Zustand state bridge, rAF tick batcher, one-way auth subscription
 │   ├── stores/
 │   │   ├── useAuthStore.ts            # Authentication state, login, signup, logout
 │   │   ├── useMarketStore.ts          # Selected market, markets list, depth ladder, trades
@@ -70,8 +71,8 @@ apps/web/
 File: [apps/web/src/stores/useAuthStore.ts](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/web/src/stores/useAuthStore.ts)
 * **Properties**: `user: { id, token } | null`, `isAuthenticated: boolean`, `wallet: { amountAvail, amountLocked }`, `isLoading: boolean`.
 * **Behavior**:
-  - Restores session on load from `localStorage.getItem("token")` and `localStorage.getItem("userId")`.
-  - Upon successful `signIn` or `signUp`, saves credentials, sets Axios headers, and immediately triggers `wsManager.authenticate(token)` to authorize in-flight WebSockets.
+  - Starts logged out on fresh page load and saves credentials on `login`.
+  - WebSocket authentication reacts automatically via `wsStoreSync`'s one-way subscription to `useAuthStore` (no circular import back to WS transport).
 
 ### 2. `useMarketStore`
 File: [apps/web/src/stores/useMarketStore.ts](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/web/src/stores/useMarketStore.ts)
