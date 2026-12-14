@@ -1,75 +1,73 @@
-import type { NextFunction , Request , Response } from "express"; 
+import type { NextFunction, Request, Response } from "express";
+import jwt, { type JwtPayload } from "jsonwebtoken";
 
-import jwt, { type JwtPayload } from "jsonwebtoken" ; 
-
-
-export function authmiddleware ( req : Request , res: Response , next :NextFunction){
-
-    // accept both custom token header or standard bearer authorization bro
-    const authHeader = req.headers.authorization;
-    const token = (req.headers.token as string) || (authHeader ? authHeader.replace(/^Bearer\s+/i, "") : "");
-
-    //const {userId} = req.body.userId; 
-
-    try {
-
-        const decoded = jwt.verify(token , process.env.JWT_SECRET!)  as JwtPayload ; 
-
-        if(decoded.userId){
-
-            req.userId = decoded.userId; 
-            next();
-        }
-        else{
-            res.status(403).json({
-               message: "Incorrect token "
-            }) 
-        }
-        
-
-
+function verifyJwtToken(token: string, secret: string): JwtPayload | null {
+  try {
+    return jwt.verify(token, secret) as JwtPayload;
+  } catch (err) {
+    // Expected failures when token is expired, signed for another secret, or malformed.
+    if (
+      err instanceof Error &&
+      (err.name === "JsonWebTokenError" ||
+        err.name === "TokenExpiredError" ||
+        err.name === "NotBeforeError")
+    ) {
+      return null;
     }
-    catch(e){
-        res.status(403).json({
-
-               Message : "Incorrect token "
-            })
-            
-        }
-
-
+    console.warn("[Auth] Unexpected JWT verification error:", err);
+    return null;
+  }
 }
 
-export function adminMiddleWare(req : Request , res : Response , next : NextFunction){
+export function authmiddleware(req: Request, res: Response, next: NextFunction) {
+  // accept both custom token header or standard bearer authorization bro
+  const authHeader = req.headers.authorization;
+  const token =
+    (req.headers.token as string) ||
+    (authHeader ? authHeader.replace(/^Bearer\s+/i, "") : "");
 
-    const adminSecret =
-        (req.headers.admin_secret as string) ||
-        (req.headers["x-admin-token"] as string) ||
-        (req.headers.token as string); 
+  const secret = process.env.JWT_SECRET;
+  if (!secret || !token) {
+    return res.status(403).json({ message: "Incorrect token" });
+  }
 
-    // If raw admin secret matches ADMIN_SECRET
-    if (adminSecret && adminSecret === process.env.ADMIN_SECRET) {
-        if (req.headers.token) {
-            try {
-                const userDecoded = jwt.verify(req.headers.token as string, process.env.JWT_SECRET!) as JwtPayload;
-                if (userDecoded?.userId) {
-                    (req as any).userId = userDecoded.userId;
-                }
-            } catch (e) {}
-        }
-        return next();
+  const decoded = verifyJwtToken(token, secret);
+  if (decoded?.userId) {
+    req.userId = decoded.userId;
+    return next();
+  }
+
+  return res.status(403).json({ message: "Incorrect token" });
+}
+
+export function adminMiddleWare(req: Request, res: Response, next: NextFunction) {
+  const adminSecret =
+    (req.headers.admin_secret as string) ||
+    (req.headers["x-admin-token"] as string) ||
+    (req.headers.token as string);
+
+  // Raw shared admin secret fast path
+  if (adminSecret && process.env.ADMIN_SECRET && adminSecret === process.env.ADMIN_SECRET) {
+    if (req.headers.token && process.env.JWT_SECRET) {
+      const userDecoded = verifyJwtToken(
+        req.headers.token as string,
+        process.env.JWT_SECRET,
+      );
+      if (userDecoded?.userId) {
+        req.userId = userDecoded.userId;
+      }
     }
+    return next();
+  }
 
-    // If signed JWT passed
-    if (adminSecret) {
-        try {
-            const decoded = jwt.verify(adminSecret, process.env.ADMIN_SECRET!) as JwtPayload; 
-            if(decoded && decoded.userId){
-                (req as any).userId = decoded.userId; 
-                return next();
-            }
-        } catch(e) {}
+  // Signed admin JWT path
+  if (adminSecret && process.env.ADMIN_SECRET) {
+    const decoded = verifyJwtToken(adminSecret, process.env.ADMIN_SECRET);
+    if (decoded?.userId) {
+      req.userId = decoded.userId;
+      return next();
     }
+  }
 
-    return res.status(403).json({message : "Token is invaild bro "});
+  return res.status(403).json({ message: "Token is invaild bro " });
 }

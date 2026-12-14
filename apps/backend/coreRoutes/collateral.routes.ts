@@ -1,38 +1,34 @@
 import { Router } from "express";
-import { loopback } from "../loopback";
+import { isLoopbackRejected, loopback } from "../loopback";
 import { authmiddleware } from "../middleWare/authMiddleware";
+import { sendError, validateCollateralBody } from "../validation";
 
 export const collateralRouter = Router();
 
 collateralRouter.post("/onRamp", authmiddleware, async (req, res) => {
   try {
-    const userId: string = req.userId!;
-
-    const findAmount = req.body.amount;
-    if (
-      findAmount === null ||
-      findAmount === undefined ||
-      Array.isArray(findAmount) ||
-      typeof findAmount === "object" ||
-      typeof findAmount === "boolean" ||
-      (typeof findAmount === "string" && findAmount.trim() === "")
-    ) {
-      return res.status(400).json("Invalid amount format");
+    const userId = req.userId;
+    if (!userId) {
+      return sendError(res, 401, "Unauthorized");
     }
 
-    const numAmount = Number(findAmount);
-    if (!Number.isFinite(numAmount) || isNaN(numAmount) || numAmount <= 0) {
-      return res.status(400).json("The amount is negative or invalid broo");
+    const validation = validateCollateralBody(req.body, "Invalid amount");
+    if (!validation.ok) {
+      return sendError(res, validation.status, validation.message);
     }
 
     const queuedLoopbackResponse = await loopback({
       messageType: "ON_RAMP",
-      amount: req.body.amount.toString(),
-      userId: userId,
+      amount: validation.data.amount,
+      userId,
     });
 
-    if (queuedLoopbackResponse) {
-      console.log(`money deposited in da bank `);
+    if (isLoopbackRejected(queuedLoopbackResponse)) {
+      return sendError(
+        res,
+        400,
+        queuedLoopbackResponse.error || "Deposit rejected by engine",
+      );
     }
 
     return res.status(200).json({
@@ -41,27 +37,32 @@ collateralRouter.post("/onRamp", authmiddleware, async (req, res) => {
     });
   } catch (error) {
     console.log("There has been an Onramp error as  : ", error);
-    return res.status(500);
+    return sendError(res, 500, "Internal Server Error", String(error));
   }
 });
 
 collateralRouter.post("/offRamp", authmiddleware, async (req, res) => {
   try {
-    const userId = req.userId!;
-
-    if (!req.body.amount || isNaN(parseFloat(req.body.amount)) || parseFloat(req.body.amount) <= 0) {
-      return res.status(400).json({ message: "Invalid withdrawal amount" });
+    const userId = req.userId;
+    if (!userId) {
+      return sendError(res, 401, "Unauthorized");
     }
 
-    const amount = req.body.amount.toString();
+    const validation = validateCollateralBody(
+      req.body,
+      "Invalid withdrawal amount",
+    );
+    if (!validation.ok) {
+      return sendError(res, validation.status, validation.message);
+    }
 
-    const queuedLoopBackResponse: any = await loopback({
+    const queuedLoopBackResponse = await loopback({
       messageType: "OFF_RAMP",
-      userId: userId,
-      amount: amount,
+      userId,
+      amount: validation.data.amount,
     });
 
-    if (queuedLoopBackResponse?.status === "REJECTED") {
+    if (isLoopbackRejected(queuedLoopBackResponse)) {
       return res.status(400).json({
         message: queuedLoopBackResponse.error || "Withdrawal rejected by engine",
         result: queuedLoopBackResponse,
@@ -74,6 +75,11 @@ collateralRouter.post("/offRamp", authmiddleware, async (req, res) => {
     });
   } catch (error) {
     console.log("Error in offRamp:", error);
-    return res.status(500).json({ message: "Internal server error during withdrawal", error: String(error) });
+    return sendError(
+      res,
+      500,
+      "Internal server error during withdrawal",
+      String(error),
+    );
   }
 });

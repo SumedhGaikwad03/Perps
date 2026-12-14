@@ -11,10 +11,43 @@ const subscriber = createClient();
 const BACKEND_CONSUMER_GROUP = "backend-consumer-group";
 const WORKER_NAME = "backend-instance-one";
 
+export type EngineLoopbackSuccess = Record<string, unknown> | string | null;
+
+export interface EngineLoopbackRejected {
+  status: "REJECTED";
+  error: string;
+}
+
+export type EngineLoopbackReply = EngineLoopbackSuccess | EngineLoopbackRejected;
+
+export function isLoopbackRejected(
+  reply: EngineLoopbackReply,
+): reply is EngineLoopbackRejected {
+  return (
+    typeof reply === "object" &&
+    reply !== null &&
+    "status" in reply &&
+    reply.status === "REJECTED"
+  );
+}
+
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function parseLoopbackData(raw?: string): EngineLoopbackSuccess {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return raw;
+  }
+}
+
 // This is the object we store in the loopback resolves id that will have an identifier and the object that will be of this shape
 // to resolve or reject the promise
 interface DefferedPromise {
-  resolve: (value: unknown) => void;
+  resolve: (value: EngineLoopbackReply) => void;
   reject: (reason: unknown) => void;
   timer?: ReturnType<typeof setTimeout>; // We store timeout id here
 }
@@ -40,7 +73,7 @@ async function initializeRedis() {
 const loopBackResolves = new Map<string, DefferedPromise>();
 
 // This loopback function accepts messages typed as toEngine
-export function loopback(message: toEngine): Promise<unknown> {
+export function loopback(message: toEngine): Promise<EngineLoopbackReply> {
   return new Promise((resolve, reject) => {
     // Generates a random cryptographically secure uuid for each redis request cycle
     const loopbackId = randomUUIDv7();
@@ -136,8 +169,7 @@ async function main() {
         }
 
         if (status === "SUCCESS") {
-          const parsedData = data || null;
-          pendingPromise?.resolve(parsedData);
+          pendingPromise?.resolve(parseLoopbackData(data));
         } else if (status === "REJECTED") {
           pendingPromise?.resolve({
             status: "REJECTED",
@@ -154,16 +186,16 @@ async function main() {
       if (ackIds.length > 0) {
         await subscriber.xAck("to-backend", BACKEND_CONSUMER_GROUP, ackIds);
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.log("consumer erroe in backend ", error);
-      if (error?.message?.includes("NOGROUP")) {
+      if (getErrorMessage(error).includes("NOGROUP")) {
         try {
           await client.xGroupCreate("to-backend", BACKEND_CONSUMER_GROUP, "0", {
             MKSTREAM: true,
           });
           console.log("Successfully recreated backend-consumer-group");
-        } catch (groupErr: any) {
-          if (!groupErr?.message?.includes("BUSYGROUP")) {
+        } catch (groupErr: unknown) {
+          if (!getErrorMessage(groupErr).includes("BUSYGROUP")) {
             console.error("Failed to re-create backend group:", groupErr);
           }
         }
