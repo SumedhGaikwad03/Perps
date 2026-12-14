@@ -6,9 +6,13 @@
 //do that we have to make sure that we have endpoints that would enable the dashboadrd for the user to user from
 import { prisma } from "db";
 
-import { ConnectionTimeoutError, createClient } from "redis";
+import { createClient } from "redis";
 
 import type * as Payloads from "common";
+
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
 const redis = createClient();
 
@@ -33,8 +37,8 @@ async function startWorker() {
     console.log(
       `db worker is now running with the key as ${STREAM_KEY} and with group ${CONSUMER_GROUP}`,
     );
-  } catch (error: any) {
-    if (!error?.message?.includes("BUSYGROUP")) {
+  } catch (error: unknown) {
+    if (!getErrorMessage(error).includes("BUSYGROUP")) {
       throw error;
     }
     console.log("DB consumer group already exists");
@@ -86,29 +90,42 @@ async function startWorker() {
           continue;
         }
 
-        let parsed: any;
+        let parsedRaw: unknown;
         try {
-          parsed = JSON.parse(payloadString);
+          parsedRaw = JSON.parse(payloadString);
         } catch (parseErr) {
           console.error(`[db-worker] bad json on ${entry.id}:`, parseErr);
           ackIds.push(entry.id);
           continue;
         }
 
+        if (typeof parsedRaw !== "object" || parsedRaw === null) {
+          ackIds.push(entry.id);
+          continue;
+        }
+
         // keep only the latest wallet snapshot for each user in this batch bro
         if (eventType === "WALLET_UPDATE") {
-          const prev = walletLatest.get(parsed.userId);
+          const payload = parsedRaw as Payloads.WalletTransactionPayload;
+          const prev = walletLatest.get(payload.userId);
           const supersededIds = prev ? [...prev.supersededIds, prev.id] : [];
-          walletLatest.set(parsed.userId, { id: entry.id, supersededIds, payload: parsed });
+          walletLatest.set(payload.userId, { id: entry.id, supersededIds, payload });
           continue;
         }
 
         // keep only the latest position snapshot per user:market in this batch
         if (eventType === "POSITION_UPDATED") {
-          const posKey = `${parsed.userId}:${parsed.marketId}`;
+          const payload = parsedRaw as Payloads.PositionUpdatePayload;
+          const posKey = `${payload.userId}:${payload.marketId}`;
           const prev = positionLatest.get(posKey);
           const supersededIds = prev ? [...prev.supersededIds, prev.id] : [];
-          positionLatest.set(posKey, { id: entry.id, supersededIds, payload: parsed });
+          positionLatest.set(posKey, { id: entry.id, supersededIds, payload });
+          continue;
+        }
+
+        if (!isDbEventType(eventType)) {
+          console.warn(`[db-worker], this event ${eventType} is not supported`);
+          ackIds.push(entry.id);
           continue;
         }
 
@@ -116,7 +133,8 @@ async function startWorker() {
         // and only ack those stale ids after closeUserPositionsAndOrders succeeds below bro
         let liquidatedStaleIds: string[] = [];
         if (eventType === "POSITION_LIQUIDATED" || eventType === "POSITION_BANKRUPT") {
-          const posKey = `${parsed.userId}:${parsed.marketId}`;
+          const { userId, marketId } = parsedRaw as { userId: string; marketId: string };
+          const posKey = `${userId}:${marketId}`;
           const stalePos = positionLatest.get(posKey);
           if (stalePos) {
             liquidatedStaleIds = [...stalePos.supersededIds, stalePos.id];
@@ -125,7 +143,7 @@ async function startWorker() {
         }
 
         try {
-          await processEvent(eventType, parsed);
+          await processEvent(eventType, parsedRaw as Payloads.DbEventPayloadMap[typeof eventType]);
           ackIds.push(entry.id, ...liquidatedStaleIds);
         } catch (dbError) {
           console.error(
@@ -141,7 +159,7 @@ async function startWorker() {
       await Promise.all([
         ...Array.from(walletLatest.values()).map(async ({ id, supersededIds, payload }) => {
           try {
-            await handelWalletUpdate(payload);
+            await handleWalletUpdate(payload);
             ackIds.push(id, ...supersededIds);
           } catch (err) {
             console.error(`[db-worker] WALLET_UPDATE failed (${id}):`, err);
@@ -149,7 +167,7 @@ async function startWorker() {
         }),
         ...Array.from(positionLatest.values()).map(async ({ id, supersededIds, payload }) => {
           try {
-            await handelPositionUpdated(payload);
+            await handlePositionUpdated(payload);
             ackIds.push(id, ...supersededIds);
           } catch (err) {
             console.error(`[db-worker] POSITION_UPDATED failed (${id}):`, err);
@@ -161,16 +179,16 @@ async function startWorker() {
       if (ackIds.length > 0) {
         await redis.xAck(STREAM_KEY, CONSUMER_GROUP, ackIds);
       }
-    } catch (loopError: any) {
+    } catch (loopError: unknown) {
       console.error(`there was an enexpected steam error as `, loopError);
-      if (loopError?.message?.includes("NOGROUP")) {
+      if (getErrorMessage(loopError).includes("NOGROUP")) {
         try {
           await redis.xGroupCreate(STREAM_KEY, CONSUMER_GROUP, "0", {
             MKSTREAM: true,
           });
           console.log("Successfully recreated db-consumer-group");
-        } catch (groupErr: any) {
-          if (!groupErr?.message?.includes("BUSYGROUP")) {
+        } catch (groupErr: unknown) {
+          if (!getErrorMessage(groupErr).includes("BUSYGROUP")) {
             console.error("Failed to re-create db group:", groupErr);
           }
         }
@@ -185,50 +203,34 @@ async function startWorker() {
 
 //1. this is the trade executed for the event handler
 
-async function processEvent(eventType: string, payload: any) {
+type EventHandlerMap = {
+  [K in Payloads.dbEvent]: (payload: Payloads.DbEventPayloadMap[K]) => Promise<void>;
+};
 
-  switch (eventType) {
-    case "TRADE_EXECUTED":
-      await handelTradeExecuted(payload as Payloads.TradeExecutedPayload);
-      break;
+const eventHandlers: EventHandlerMap = {
+  TRADE_EXECUTED: handleTradeExecuted,
+  ORDER_CANCELLED: handleOrderCancelled,
+  POSITION_LIQUIDATED: handlePositionLiquidated,
+  POSITION_UPDATED: handlePositionUpdated,
+  POSITION_BANKRUPT: handlePositionBankrupt,
+  MARKET_CREATED: handleMarketCreated,
+  ORDER_ACCEPTED: handleOrderAccepted,
+  WALLET_UPDATE: handleWalletUpdate,
+};
 
-    case "ORDER_CANCELLED":
-      await handelOrderCancelled(payload as Payloads.OrderCancelledPayload);
-      break;
+function isDbEventType(eventType: string): eventType is Payloads.dbEvent {
+  return eventType in eventHandlers;
+}
 
-    case "POSITION_LIQUIDATED":
-      await handelPositionLiquadated(
-        payload as Payloads.PositionLiquidatedPayload,
-      );
-      break;
+async function processEvent<K extends Payloads.dbEvent>(
+  eventType: K,
+  payload: Payloads.DbEventPayloadMap[K],
+): Promise<void> {
+  await eventHandlers[eventType](payload);
+}
+// this is the function that we have defined for the system here
 
-    case "POSITION_UPDATED":
-      await handelPositionUpdated(payload as Payloads.PositionUpdatePayload);
-      break;   
-
-    case "POSITION_BANKRUPT":
-      await handelPositionBankrupt(payload as Payloads.PositionBankruptPayload);
-      break;
-
-    case "MARKET_CREATED":
-      await handelMarketCreated(payload as Payloads.MarketCreatedPayload);
-      break;
-
-    case "ORDER_ACCEPTED":
-      await handelOrderAccepted(payload as Payloads.OrderAcceptedPayload);
-      break;
-
-    case "WALLET_UPDATE":
-      await handelWalletUpdate(payload as Payloads.WalletTransactionPayload);
-      break;
-
-    default:
-      console.warn(`[db-worker], this event ${eventType} is not supported`);
-  }
-} 
-// this is the function that we have defined for the system here 
-
-async function handelTradeExecuted(payload: Payloads.TradeExecutedPayload) {
+async function handleTradeExecuted(payload: Payloads.TradeExecutedPayload) {
   const { takerOrderId, takerUserId, marketId, fills } = payload;
 
   if (!fills || fills.length === 0) {
@@ -306,7 +308,7 @@ async function handelTradeExecuted(payload: Payloads.TradeExecutedPayload) {
 }
 
 // this is handel the accepted order
-async function handelOrderAccepted(payload: Payloads.OrderAcceptedPayload) {
+async function handleOrderAccepted(payload: Payloads.OrderAcceptedPayload) {
   const {
     userId,
     marketId,
@@ -352,7 +354,7 @@ async function handelOrderAccepted(payload: Payloads.OrderAcceptedPayload) {
   console.log(`the order is persistaed as ${orderId}`);
 }
 // this is the endpoint to cancell order here
-async function handelOrderCancelled(payload: Payloads.OrderCancelledPayload) {
+async function handleOrderCancelled(payload: Payloads.OrderCancelledPayload) {
   const { orderId } = payload;
 
   await prisma.order.update({
@@ -391,7 +393,7 @@ async function closeUserPositionsAndOrders(userId: string, marketId: string) {
   ]);
 }
 
-async function handelPositionUpdated(payload: Payloads.PositionUpdatePayload) {
+async function handlePositionUpdated(payload: Payloads.PositionUpdatePayload) {
   const { userId, marketId, size, entryPrice, leverage, liquidationPrice } =
     payload;
 
@@ -420,7 +422,7 @@ async function handelPositionUpdated(payload: Payloads.PositionUpdatePayload) {
 }
 // the code below is used to handel the liquadation of postions
 
-async function handelPositionLiquadated(
+async function handlePositionLiquidated(
   payload: Payloads.PositionLiquidatedPayload,
 ) {
   const { marketId, userId } = payload;
@@ -431,7 +433,7 @@ async function handelPositionLiquadated(
   console.log("The users postions and orders are wiped out bro ");
 }
 
-async function handelPositionBankrupt(
+async function handlePositionBankrupt(
   payload: Payloads.PositionBankruptPayload,
 ) {
   const { marketId, userId } = payload;
@@ -442,7 +444,7 @@ async function handelPositionBankrupt(
   console.log("The users position is liquadated broo ");
 }
 
-async function handelMarketCreated(payload: Payloads.MarketCreatedPayload) {
+async function handleMarketCreated(payload: Payloads.MarketCreatedPayload) {
   const { marketId, tickSize, stepSize, symbol, slug, baseToken } = payload;
 
   // we have destructured all the properties from the market
@@ -464,7 +466,7 @@ async function handelMarketCreated(payload: Payloads.MarketCreatedPayload) {
 
 
 
-async function handelWalletUpdate(payload: Payloads.WalletTransactionPayload) {
+async function handleWalletUpdate(payload: Payloads.WalletTransactionPayload) {
   //destructing the payload here
 
   const { userId, amountAvail, amountLocked } = payload;
