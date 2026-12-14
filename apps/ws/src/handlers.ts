@@ -8,7 +8,6 @@ import {
   removeChannelSubscriber,
   sendJson,
 } from "./registries";
-import { sendCachedChannelSnapshot, sendUserSnapshot } from "./snapshots";
 
 function extractValidChannels(channels: unknown[]): string[] {
   return channels.filter(
@@ -17,10 +16,10 @@ function extractValidChannels(channels: unknown[]): string[] {
 }
 
 // handle heartbeat ping, in-socket jwt auth, and channel subscribe/unsubscribe commands from a client
-export async function handleWsMessage(
+export function handleWsMessage(
   ws: ServerWebSocket<SocketData>,
   rawMessage: string | Buffer,
-): Promise<void> {
+): void {
   let data: Partial<ClientMessage>;
   try {
     data = JSON.parse(rawMessage.toString()) as Partial<ClientMessage>;
@@ -52,24 +51,19 @@ export async function handleWsMessage(
 
       addUserSocket(userId, ws);
       sendJson(ws, { type: "authenticated", userId });
-      await sendUserSnapshot(ws, userId);
     } catch {
       sendJson(ws, { type: "error", message: "token not valid" });
     }
     return;
   }
 
-  // register this socket on each requested channel and send cached snapshots in parallel so quiet markets load fast
+  // register this socket on each requested channel (initial depth/user snapshots come from REST)
   if (data.action === "subscribe" && Array.isArray(data.channels)) {
     const validChannels = extractValidChannels(data.channels);
 
     for (const ch of validChannels) {
       addChannelSubscriber(ch, ws);
     }
-
-    await Promise.all(
-      validChannels.map((ch) => sendCachedChannelSnapshot(ws, ch)),
-    );
 
     sendJson(ws, { type: "subscribed", channels: validChannels });
     return;

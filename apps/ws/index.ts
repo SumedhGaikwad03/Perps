@@ -10,7 +10,6 @@ import {
   removeUserSocket,
   sendJson,
 } from "./src/registries";
-import { sendUserSnapshot } from "./src/snapshots";
 import { handleWsMessage } from "./src/handlers";
 
 await connectRedis();
@@ -48,17 +47,16 @@ Bun.serve<SocketData>({
 
   websocket: {
     open(ws) {
-      // if authenticated via handshake token, register socket and push initial user snapshot
+      // if authenticated via handshake token, bind socket to userId for private pub:user:* pushes
       if (ws.data.userId) {
         addUserSocket(ws.data.userId, ws);
-        sendUserSnapshot(ws, ws.data.userId).catch(() => {});
       }
 
       sendJson(ws, { type: "connected", id: ws.data.id });
     },
 
-    async message(ws, message) {
-      await handleWsMessage(ws, message);
+    message(ws, message) {
+      handleWsMessage(ws, message);
     },
 
     close(ws) {
