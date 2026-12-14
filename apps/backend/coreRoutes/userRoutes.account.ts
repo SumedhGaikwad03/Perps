@@ -1,20 +1,11 @@
 import { prisma } from "db";
-import { createClient } from "redis";
 import { Router } from "express";
 import { REDIS_HASH_DATA_FIELD, redisHashKeys } from "common";
 import { authRouter } from "./auth.routes";
 import { authmiddleware } from "../middleWare/authMiddleware";
-//import{createClient} from "redis";
+import { redisClient } from "../redis";
 
 export const userRouter = Router();
-
-const redisClient = createClient();
-
-redisClient
-  .connect()
-  .catch((error) =>
-    console.log("BRO THERE WAS ERROR IN THE CONNECTION TO THE CLIENT "),
-  );
 
 // we have to fectech the real time data of the engine here under the live endpoint
 
