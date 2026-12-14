@@ -10,17 +10,18 @@ export type OrderValidationResult =
 export function validateOrderParams(
   command: Extract<toEngine, { messageType: "CREATE_ORDER" }>,
   book: OrderBook,
-  numQty: number,
-  numPrice: number,
-  userLeverage: number,
+  dQty: Decimal | null,
+  dPrice: Decimal | null,
+  dLeverage: Decimal | null,
 ): OrderValidationResult {
   const { price, orderType, side } = command;
 
   // checks if the user has given a vaild price and quantity
   if (
-    !Number.isFinite(numQty) ||
-    numQty <= 0 ||
-    (orderType === "LIMIT" && (!price || numPrice <= 0))
+    !dQty ||
+    dQty.lte(0) ||
+    (orderType === "LIMIT" && (!price || !dPrice || dPrice.lte(0))) ||
+    (orderType === "MARKET" && price && (!dPrice || dPrice.lt(0)))
   ) {
     return {
       isValid: false,
@@ -40,7 +41,7 @@ export function validateOrderParams(
     };
   }
 
-  if (userLeverage <= 0 || !Number.isFinite(userLeverage)) {
+  if (!dLeverage || dLeverage.lte(0)) {
     return {
       isValid: false,
       error: "INVAILD_LEVERAGE_BRO",
@@ -110,8 +111,8 @@ export function validateOrderParams(
 export function validateReduceOnlyOrder(
   command: Extract<toEngine, { messageType: "CREATE_ORDER" }>,
   position: Position | undefined,
-  currentQty: number,
-  numQty: number,
+  dCurrentQty: Decimal,
+  dQty: Decimal,
   side: "BID" | "ASK",
 ): OrderValidationResult {
   // this check if the user has passes the reduce only command that means that the user
@@ -119,7 +120,7 @@ export function validateReduceOnlyOrder(
   // the current opening positions
   if (command.reduceOnly) {
     // we check if the user currenlty holds an existing position here
-    if (!position || currentQty <= 0) {
+    if (!position || dCurrentQty.lte(0)) {
       return {
         isValid: false,
         error: "NO_OPEN_POSITION_TO_REDUCE",
@@ -148,7 +149,7 @@ export function validateReduceOnlyOrder(
 
     // now we check the qty that is required that here
     // the amount that the user can safely de-leverage here
-    if (numQty > currentQty) {
+    if (dQty.gt(dCurrentQty)) {
       return {
         isValid: false,
         error: "THE_REQUIRED_POSITION_AMOUNT_IS_NOT_ENOUGH",
@@ -164,9 +165,11 @@ export function validateReduceOnlyOrder(
 // or creating a new position not closing the old one
 export function calculateRequiredMargin(
   reduceOnly: boolean | undefined,
-  numQty: number,
-  numPrice: number,
-  userLeverage: number,
-): number {
-  return reduceOnly ? 0 : (numQty * numPrice) / userLeverage;
+  dQty: Decimal,
+  dPrice: Decimal,
+  dLeverage: Decimal,
+): Decimal {
+  return reduceOnly
+    ? new Decimal(0)
+    : dQty.times(dPrice).dividedBy(dLeverage);
 }

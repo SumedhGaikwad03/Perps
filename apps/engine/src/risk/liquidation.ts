@@ -19,10 +19,11 @@ import { calculateMaintenanceMargin, calculateEquity } from "./margin";
 import { adlPosition } from "./adl";
 import { withEngineLock } from "../utils/engineLock";
 import { creditInsuranceFund } from "./insurance";
+import { clampZero, safeDecimal, toDecimalOrZero } from "../utils/decimal";
 
 interface LiquidationMetrics {
-  equity: number;
-  maintenanceMargin: number;
+  equity: Decimal;
+  maintenanceMargin: Decimal;
 }
 
 /**
@@ -31,28 +32,27 @@ interface LiquidationMetrics {
  */
 function getLiquidationMetrics(
   pos: Position,
-  markPrice: number,
+  dMarkPrice: Decimal,
 ): LiquidationMetrics | null {
-  const entryPrice = parseFloat(pos.entryPrice);
-  const initialMargin = parseFloat(pos.margin);
-  const qty = parseFloat(pos.qty);
+  const dQty = safeDecimal(pos.qty);
+  if (!dQty || dQty.lte(0)) return null;
 
-  if (qty <= 0) return null;
-
-  const unrealizedPnl = calculateUnrealizedPnl(
+  const dUnrealizedPnl = calculateUnrealizedPnl(
     pos.side,
-    entryPrice,
-    markPrice,
-    qty,
+    pos.entryPrice,
+    dMarkPrice,
+    dQty,
   );
-  const equity = calculateEquity(initialMargin, unrealizedPnl);
-  const maintenanceMargin = calculateMaintenanceMargin(
-    qty,
-    markPrice,
+  const dEquity = calculateEquity(pos.margin, dUnrealizedPnl);
+  const dMaintenanceMargin = calculateMaintenanceMargin(
+    dQty,
+    dMarkPrice,
     DefaultMrr,
   );
 
-  return equity <= maintenanceMargin ? { equity, maintenanceMargin } : null;
+  return dEquity.lte(dMaintenanceMargin)
+    ? { equity: dEquity, maintenanceMargin: dMaintenanceMargin }
+    : null;
 }
 
 /**
@@ -71,20 +71,19 @@ async function liquidatePosition(
 
   // 1. Purge resting orders first to prevent self-matching.
   // Only unlock resting order margin from locked_bal (never subtract pos.margin from locked_bal).
-  const cancelledOrderMargin = purgeUserOrderFromBook(
+  const dCancelledOrderMargin = purgeUserOrderFromBook(
     pos.userId,
     pos.marketId,
     book,
   );
 
-  if (cancelledOrderMargin > 0) {
+  if (dCancelledOrderMargin.gt(0)) {
     const userBal = getOrCreateBalance(pos.userId);
-    const newAvail = new Decimal(userBal.available_bal)
-      .plus(cancelledOrderMargin)
+    const newAvail = toDecimalOrZero(userBal.available_bal)
+      .plus(dCancelledOrderMargin)
       .toString();
-    const newLocked = Decimal.max(
-      0,
-      new Decimal(userBal.locked_bal).minus(cancelledOrderMargin),
+    const newLocked = clampZero(
+      toDecimalOrZero(userBal.locked_bal).minus(dCancelledOrderMargin),
     ).toString();
 
     setBalance(pos.userId, {
@@ -129,7 +128,7 @@ async function liquidatePosition(
   // Fall back to ADL against profitable opposing traders if the book could not absorb the full size.
   const remainingPosition = getPosition(posKey);
   if (remainingPosition && new Decimal(remainingPosition.qty).gt(0)) {
-    adlPosition(remainingPosition, dBankruptcyPrice.toNumber(), dbEvents);
+    adlPosition(remainingPosition, dBankruptcyPrice, dbEvents);
   }
 
   // 4. Route any leftover margin surplus (filled better than bankruptcy price) to the insurance fund.
@@ -156,7 +155,7 @@ async function liquidatePosition(
       },
     });
 
-    dbEvents.push(...creditInsuranceFund(dLiquidationSurplus.toNumber()));
+    dbEvents.push(...creditInsuranceFund(dLiquidationSurplus));
   }
 
   // 5. Emit liquidation event so Postgres cancels any leftover orders and closes the position.
@@ -167,8 +166,8 @@ async function liquidatePosition(
       status: "SUCESSS",
       userId: pos.userId,
       marketId: pos.marketId,
-      equity,
-      mrr: maintenanceMargin,
+      equity: equity.toString(),
+      mrr: maintenanceMargin.toString(),
       markPrice: getMarkPrice(book.baseToken),
     },
   });
@@ -205,10 +204,10 @@ export async function sweepLiquidations(): Promise<void> {
       const rawPrice = getMarkPrice(book.baseToken);
       if (!rawPrice) continue;
 
-      const markPrice = parseFloat(rawPrice);
-      if (!Number.isFinite(markPrice) || markPrice <= 0) continue;
+      const dMarkPrice = safeDecimal(rawPrice);
+      if (!dMarkPrice || dMarkPrice.lte(0)) continue;
 
-      const metrics = getLiquidationMetrics(pos, markPrice);
+      const metrics = getLiquidationMetrics(pos, dMarkPrice);
       if (!metrics) continue;
 
       await liquidatePosition(posKey, pos, book, rawPrice, metrics, dbEvents);

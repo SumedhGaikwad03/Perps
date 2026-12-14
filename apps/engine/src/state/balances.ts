@@ -1,24 +1,30 @@
-import { REDIS_HASH_DATA_FIELD, redisHashKeys } from "common";
 import type { UserBalance } from "../types";
-import { publisher } from "../streams/publisher";
 
 // Master register for balances to keep all the balances for the users
 const Balances: Map<string, UserBalance> = new Map();
 
+// Track users whose RAM balance changed during a turn so Redis mirrors once per turn instead of 4-6x per fill
+const dirtyBalanceUsers = new Set<string>();
+let onDirtyBalance: (() => void) | null = null;
 
-// this is the new endpoint to make the balces mirror the actual balences as
+export function registerBalanceFlushHook(hook: () => void): void {
+  onDirtyBalance = hook;
+}
 
-export function mirrorBalancesToRedis(userId : string , balance : UserBalance){
- if(!publisher.isOpen){
+function markBalanceDirty(userId: string): void {
+  dirtyBalanceUsers.add(userId);
+  onDirtyBalance?.();
+}
 
-  return ;
- }
- publisher.hSet(redisHashKeys.userBalances(userId), REDIS_HASH_DATA_FIELD, JSON.stringify(balance))
- .catch((error)=> {
-   console.log("redis mirror failed to get the balances for this user ", userId , "becasue of this err", error);
-
- });
-
+export function takeDirtyBalances(): Array<[string, UserBalance]> {
+  if (dirtyBalanceUsers.size === 0) return [];
+  const entries: Array<[string, UserBalance]> = [];
+  for (const userId of dirtyBalanceUsers) {
+    const bal = Balances.get(userId);
+    if (bal) entries.push([userId, bal]);
+  }
+  dirtyBalanceUsers.clear();
+  return entries;
 }
 
 // Returns the user's balance if present in the state map, or undefined if the user has no balance record.
@@ -38,37 +44,32 @@ export function getOrCreateBalance(userId: string): UserBalance {
       locked_bal: "0",
     };
     Balances.set(userId, bal);
-
-     
-   // creating an hash state to build up the in memory array in the engine 
-  mirrorBalancesToRedis(userId, bal);
+    // mark dirty so the new zero balance mirrors once with the rest of this turn
+    markBalanceDirty(userId);
   }
   return bal;
 }
 
-// Sets or replaces a user's stored balance record using string-based financial values.
+// Sets or replaces a user's stored balance record in RAM and queues one batched Redis mirror
 export function setBalance(userId: string, balance: UserBalance): void {
   Balances.set(userId, {
     available_bal: balance.available_bal,
     locked_bal: balance.locked_bal,
   });
-  const newBal = {available_bal : balance.available_bal , locked_bal : balance.locked_bal}
-
-  mirrorBalancesToRedis(userId, newBal);
+  markBalanceDirty(userId);
 }
 
-// Updates a user's balance using string-based financial amounts.
+// Updates a user's balance in RAM and queues one batched Redis mirror
 export function updateBalance(
   userId: string,
   available_bal: string,
   locked_bal: string,
 ): void {
-  const newBal = {
+  Balances.set(userId, {
     available_bal,
     locked_bal,
-  };
-  Balances.set(userId, newBal);
-  mirrorBalancesToRedis(userId, newBal);
+  });
+  markBalanceDirty(userId);
 }
 
 // Checks whether a user exists in the balance map.
@@ -78,6 +79,7 @@ export function hasBalance(userId: string): boolean {
 
 // Removes a user's balance record from memory.
 export function deleteBalance(userId: string): boolean {
+  dirtyBalanceUsers.delete(userId);
   return Balances.delete(userId);
 }
 

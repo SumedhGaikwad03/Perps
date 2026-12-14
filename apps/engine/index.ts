@@ -18,8 +18,8 @@ try {
   await clientRead.xGroupCreate(STREAM_KEY, ENGINE_GROUP, "0", {
     MKSTREAM: true,
   });
-} catch (error: any) {
-  if (!error?.message?.includes("BUSYGROUP")) {
+} catch (error: unknown) {
+  if (!(error instanceof Error) || !error.message.includes("BUSYGROUP")) {
     throw error;
   }
 }
@@ -72,7 +72,7 @@ setInterval(async () => {
 }, 5 * 60 * 1000);
 
 let isShuttingDown = false;
-const handelShutDown = async () => {
+const handleShutDown = async () => {
   if (isShuttingDown) return;
   isShuttingDown = true;
 
@@ -91,11 +91,11 @@ const handelShutDown = async () => {
 };
 
 // when we press ctrl c then this should happen 
-process.on("SIGINT" , handelShutDown);
+process.on("SIGINT" , handleShutDown);
 
 // when an external process kills the system 
 
-process.on("SIGTERM", handelShutDown);
+process.on("SIGTERM", handleShutDown);
 
 console.log("ALl background daemons working . Listenting for orders..."); 
 

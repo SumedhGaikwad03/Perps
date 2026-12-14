@@ -9,16 +9,18 @@ import {
   getBalance,
   setPosition,
   setBalance,
+  getPredictedFundingRate,
   setPredictedFundingRate,
   mirrorOrderBookDepth,
   publishUserSnapshot,
 } from "../state";
-import type { DbEventEntry, OrderBook } from "../types";
+import type { DbEventEntry, OrderBook, Position } from "../types";
 import { applyPositionMarginChange } from "../positions";
 import { flushDbEvents } from "../streams/publisher";
 import { adlPosition } from "./adl";
 import { withEngineLock } from "../utils/engineLock";
 import { drawFromInsuranceFund } from "./insurance";
+import { safeDecimal } from "../utils/decimal";
 
 interface FundingReceiver {
   userId: string;
@@ -31,11 +33,16 @@ interface BankruptPosition {
   marketId: string;
   side: "LONG" | "SHORT";
   qty: string;
-  badDebt: number;
+  badDebt: string;
 }
 
-// Stores periodic (perp - mark) / mark samples per market so a single late trade cannot skew the hour.
-const premiumSamples = new Map<string, number[]>();
+interface PremiumBucket {
+  samples: number[];
+  sum: number;
+}
+
+// store periodic (perp - mark) / mark samples with a running sum so 10s TWAP checks stay O(1) bro
+const premiumSamples = new Map<string, PremiumBucket>();
 
 const MAX_TWAP_SAMPLES = 360; // 1 hour at 10s intervals
 const FUNDING_RATE_CLAMP = 0.0005;
@@ -60,19 +67,29 @@ function recordFundingSample(): void {
     }
 
     const spotPremium = (perpPrice - markPrice) / markPrice;
-    const list = premiumSamples.get(marketKey) || [];
-    list.push(spotPremium);
-    if (list.length > MAX_TWAP_SAMPLES) list.shift();
-    premiumSamples.set(marketKey, list);
+    let bucket = premiumSamples.get(marketKey);
+    if (!bucket) {
+      bucket = { samples: [], sum: 0 };
+      premiumSamples.set(marketKey, bucket);
+    }
+    bucket.samples.push(spotPremium);
+    bucket.sum += spotPremium;
+    if (bucket.samples.length > MAX_TWAP_SAMPLES) {
+      const oldest = bucket.samples.shift()!;
+      bucket.sum -= oldest;
+    }
 
-    // Mirror running TWAP into depth snapshot so the UI displays the exact engine rate.
-    const avg = list.reduce((acc, v) => acc + v, 0) / list.length;
+    // only push depth snapshot to redis if the displayed funding rate actually changed bro
+    const avg = bucket.sum / bucket.samples.length;
     const clamped = Math.min(
       Math.max(avg, -FUNDING_RATE_CLAMP),
       FUNDING_RATE_CLAMP,
     );
-    setPredictedFundingRate(marketKey, clamped.toFixed(6));
-    mirrorOrderBookDepth(marketKey);
+    const nextRate = clamped.toFixed(6);
+    if (getPredictedFundingRate(marketKey) !== nextRate) {
+      setPredictedFundingRate(marketKey, nextRate);
+      mirrorOrderBookDepth(marketKey);
+    }
   }
 }
 
@@ -81,15 +98,17 @@ function resolveMarketPremiumRate(
   perpPrice: number,
   markPrice: number,
 ): number {
-  const samples = premiumSamples.get(marketKey);
+  const bucket = premiumSamples.get(marketKey);
   let premiumRate = 0;
 
-  if (samples && samples.length > 0) {
-    const sum = samples.reduce((acc, v) => acc + v, 0);
-    premiumRate = sum / samples.length;
-    premiumSamples.set(marketKey, []);
-    setPredictedFundingRate(marketKey, "0");
-    mirrorOrderBookDepth(marketKey);
+  if (bucket && bucket.samples.length > 0) {
+    premiumRate = bucket.sum / bucket.samples.length;
+    bucket.samples.length = 0;
+    bucket.sum = 0;
+    if (getPredictedFundingRate(marketKey) !== "0") {
+      setPredictedFundingRate(marketKey, "0");
+      mirrorOrderBookDepth(marketKey);
+    }
   } else {
     premiumRate = markPrice > 0 ? (perpPrice - markPrice) / markPrice : 0;
   }
@@ -108,6 +127,7 @@ function collectFundingFromPayers(
   orderbook: OrderBook,
   markPrice: number,
   premiumRate: number,
+  marketPositions: Array<[string, Position]>,
   affectedFundingUsers: Set<string>,
   dbEvents: DbEventEntry[],
 ): {
@@ -121,8 +141,7 @@ function collectFundingFromPayers(
   const dAbsRate = new Decimal(Math.abs(premiumRate));
   const dMarkPrice = new Decimal(markPrice);
 
-  for (const [positionKey, pos] of Array.from(getAllPositions())) {
-    if (pos.marketId !== marketKey) continue;
+  for (const [positionKey, pos] of marketPositions) {
 
     const dQty = new Decimal(pos.qty);
     if (dQty.lte(0)) continue;
@@ -158,7 +177,7 @@ function collectFundingFromPayers(
         applyPositionMarginChange(
           positionKey,
           pos,
-          dCurrentMargin.minus(dShortfall).toNumber(),
+          dCurrentMargin.minus(dShortfall),
           markPrice,
           dbEvents,
         );
@@ -166,12 +185,11 @@ function collectFundingFromPayers(
         pos.margin = "0";
 
         // Purge resting orders to reclaim locked collateral toward the remaining shortfall.
-        const collectedAmount = purgeUserOrderFromBook(
+        const dCollectedFromOrders = purgeUserOrderFromBook(
           pos.userId,
           pos.marketId,
           orderbook,
         );
-        const dCollectedFromOrders = new Decimal(collectedAmount);
         dLocked = Decimal.max(0, dLocked.minus(dCollectedFromOrders));
 
         const dUnpaidAfterMargin = dShortfall.minus(dCurrentMargin);
@@ -194,7 +212,7 @@ function collectFundingFromPayers(
           marketId: pos.marketId,
           side: pos.side,
           qty: pos.qty,
-          badDebt: dBadDebt.toNumber(),
+          badDebt: dBadDebt.toString(),
         });
       }
     }
@@ -241,14 +259,14 @@ function distributeFundingToReceivers(
   const dFundingShortfall = Decimal.max(0, dTotalOwed.minus(dTotalCollected));
 
   if (dFundingShortfall.gt(0)) {
-    const coveredByReserve = drawFromInsuranceFund(
-      dFundingShortfall.toNumber(),
+    const dCoveredByReserve = drawFromInsuranceFund(
+      dFundingShortfall,
       dbEvents,
     );
-    dTotalCollected = dTotalCollected.plus(coveredByReserve);
-    if (coveredByReserve > 0) {
+    dTotalCollected = dTotalCollected.plus(dCoveredByReserve);
+    if (dCoveredByReserve.gt(0)) {
       console.warn(
-        `[INSURANCE_FUND] covered $${coveredByReserve.toFixed(4)} funding bad debt in ${marketKey}`,
+        `[INSURANCE_FUND] covered $${dCoveredByReserve.toFixed(4)} funding bad debt in ${marketKey}`,
       );
     }
   }
@@ -340,12 +358,23 @@ export async function fundingRate(): Promise<void> {
 
     const dbEvents: DbEventEntry[] = [];
 
+    // group all positions by marketId once so M markets x P positions stays O(M + P) instead of O(M * P) bro
+    const positionsByMarket = new Map<string, Array<[string, Position]>>();
+    for (const entry of getAllPositions()) {
+      const list = positionsByMarket.get(entry[1].marketId);
+      if (list) {
+        list.push(entry);
+      } else {
+        positionsByMarket.set(entry[1].marketId, [entry]);
+      }
+    }
+
     for (const [marketKey, orderbook] of getAllOrderBooks()) {
       const perpPrice = orderbook.lastTradedPrice;
       const rawPrice = getMarkPrice(orderbook.baseToken);
       if (!rawPrice) continue;
 
-      const markPrice = parseFloat(rawPrice);
+      const markPrice = safeDecimal(rawPrice)?.toNumber() ?? NaN;
       if (
         !Number.isFinite(perpPrice) ||
         perpPrice <= 0 ||
@@ -360,7 +389,10 @@ export async function fundingRate(): Promise<void> {
         perpPrice,
         markPrice,
       );
-      if (premiumRate === 0) continue;
+      const marketPositions = positionsByMarket.get(marketKey);
+      if (premiumRate === 0 || !marketPositions || marketPositions.length === 0) {
+        continue;
+      }
 
       const affectedFundingUsers = new Set<string>();
 
@@ -370,6 +402,7 @@ export async function fundingRate(): Promise<void> {
           orderbook,
           markPrice,
           premiumRate,
+          marketPositions,
           affectedFundingUsers,
           dbEvents,
         );

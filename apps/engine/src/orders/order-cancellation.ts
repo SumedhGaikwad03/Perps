@@ -1,9 +1,16 @@
 import Decimal from "decimal.js";
 import { redisPubChannels, type UserOrderCancelledPayload, type toEngine } from "common";
-import type { DbEventEntry, OpenOrder, OrderBook } from "../types";
+import { clampZero, toDecimalOrZero } from "../utils/decimal";
+import type {
+  DbEventEntry,
+  EngineAckClient,
+  OpenOrder,
+  OrderBook,
+} from "../types";
 import { STREAM_KEY, ENGINE_GROUP } from "../config";
 import {
   DeleteMirrordOpenOrder,
+  deleteBookPriceLevel,
   getOrderBook,
   getOrCreateBalance,
   getUserOpenOrder,
@@ -15,7 +22,7 @@ import {
 import { flushDbEvents, publisher } from "../streams/publisher";
 
 async function rejectCancel(
-  clientRead: { xAck: (key: string, group: string, id: string) => Promise<any> },
+  clientRead: EngineAckClient,
   streamEntryId: string,
   loopbackId: string,
   error: string,
@@ -35,7 +42,7 @@ export async function handleCancelOrder(
   command: Extract<toEngine, { messageType: "CANCEL_ORDER" }>,
   loopbackId: string,
   streamEntryId: string,
-  clientRead: { xAck: (key: string, group: string, id: string) => Promise<any> },
+  clientRead: EngineAckClient,
 ): Promise<void> {
   const { userId, marketId, orderId, side } = command;
 
@@ -75,30 +82,34 @@ export async function handleCancelOrder(
   }
 
   const foundOrder = level.orders.splice(idx, 1)[0]!;
-  const unexecutedQty = Math.max(
-    0,
-    parseFloat(foundOrder.qty) - parseFloat(foundOrder.filledQty || "0"),
+  const dUnexecutedQty = clampZero(
+    toDecimalOrZero(foundOrder.qty).minus(toDecimalOrZero(foundOrder.filledQty)),
   );
-  const unfilledQty = unexecutedQty.toString();
+  const unfilledQty = dUnexecutedQty.toString();
 
   // Keep price level quantity exact with Decimal so cancelled levels leave zero dust
-  level.totalQty = Decimal.max(
-    0,
-    new Decimal(level.totalQty || "0").minus(unexecutedQty),
+  level.totalQty = clampZero(
+    toDecimalOrZero(level.totalQty).minus(dUnexecutedQty),
   ).toString();
   if (level.orders.length === 0) {
-    sideBook.delete(priceKey);
+    deleteBookPriceLevel(book, side === "BID" ? "BID" : "ASK", priceKey);
   }
 
   DeleteMirrordOpenOrder(userId, orderId);
 
   const userBalance = getOrCreateBalance(userId);
-  const remainingMargin = foundOrder.reduceOnly
-    ? 0
-    : (unexecutedQty * parseFloat(priceKey)) / parseFloat(foundOrder.leverage || "1");
-  const marginToUnlock = Math.min(remainingMargin, parseFloat(userBalance.locked_bal || "0"));
-  const newAvailBal = (parseFloat(userBalance.available_bal) + marginToUnlock).toString();
-  const newLockedBal = Math.max(0, parseFloat(userBalance.locked_bal) - marginToUnlock).toString();
+  const dLeverage = toDecimalOrZero(foundOrder.leverage || "1");
+  const dRemainingMargin = foundOrder.reduceOnly
+    ? new Decimal(0)
+    : dUnexecutedQty
+        .times(toDecimalOrZero(priceKey))
+        .dividedBy(dLeverage.gt(0) ? dLeverage : 1);
+  const dLockedBal = toDecimalOrZero(userBalance.locked_bal);
+  const dMarginToUnlock = Decimal.min(dRemainingMargin, dLockedBal);
+  const newAvailBal = toDecimalOrZero(userBalance.available_bal)
+    .plus(dMarginToUnlock)
+    .toString();
+  const newLockedBal = clampZero(dLockedBal.minus(dMarginToUnlock)).toString();
 
   setBalance(userId, {
     available_bal: newAvailBal,
@@ -160,31 +171,30 @@ export function purgeUserOrderFromBook(
   userId: string,
   marketId: string,
   book: OrderBook,
-): number {
+): Decimal {
   const userOrders = getUserOpenOrdersMap(userId);
-  if (!userOrders || userOrders.size === 0) return 0;
+  if (!userOrders || userOrders.size === 0) return new Decimal(0);
 
-  const targetLevels = new Map<string, { sideBook: OrderBook["bids"]; priceKey: string }>();
+  const targetLevels = new Map<string, { sideBook: OrderBook["bids"]; levelSide: "BID" | "ASK"; priceKey: string }>();
   for (const entry of userOrders.values()) {
     if (entry.marketId !== marketId || entry.price == null) continue;
     const entrySide = entry.orderSide || entry.side;
-    const sideBook =
-      entrySide === "BID" ? book.bids : entrySide === "ASK" ? book.asks : null;
-    if (!sideBook) continue;
+    if (entrySide !== "BID" && entrySide !== "ASK") continue;
+    const sideBook = entrySide === "BID" ? book.bids : book.asks;
 
     const priceKey = String(entry.price);
     const dedupeKey = `${entrySide}:${priceKey}`;
     if (!targetLevels.has(dedupeKey)) {
-      targetLevels.set(dedupeKey, { sideBook, priceKey });
+      targetLevels.set(dedupeKey, { sideBook, levelSide: entrySide, priceKey });
     }
   }
 
-  if (targetLevels.size === 0) return 0;
+  if (targetLevels.size === 0) return new Decimal(0);
 
-  let collectedCollateral = 0;
+  let dCollectedCollateral = new Decimal(0);
   const ordersToDelete: string[] = [];
 
-  for (const { sideBook, priceKey } of targetLevels.values()) {
+  for (const { sideBook, levelSide, priceKey } of targetLevels.values()) {
     const level = sideBook.get(priceKey);
     if (!level) continue;
 
@@ -194,10 +204,10 @@ export function purgeUserOrderFromBook(
 
     for (const o of level.orders) {
       if (o.userId === userId) {
-        collectedCollateral += parseFloat(o.lockedMargin || "0");
+        dCollectedCollateral = dCollectedCollateral.plus(toDecimalOrZero(o.lockedMargin));
         ordersToDelete.push(o.originalOrderId);
         dRemovedQty = dRemovedQty.plus(
-          Decimal.max(0, new Decimal(o.qty).minus(o.filledQty || "0")),
+          clampZero(toDecimalOrZero(o.qty).minus(toDecimalOrZero(o.filledQty))),
         );
       } else {
         remainingOrders.push(o);
@@ -205,12 +215,11 @@ export function purgeUserOrderFromBook(
     }
 
     if (remainingOrders.length === 0) {
-      sideBook.delete(priceKey);
+      deleteBookPriceLevel(book, levelSide, priceKey);
     } else {
       level.orders = remainingOrders;
-      level.totalQty = Decimal.max(
-        0,
-        new Decimal(level.totalQty || "0").minus(dRemovedQty),
+      level.totalQty = clampZero(
+        toDecimalOrZero(level.totalQty).minus(dRemovedQty),
       ).toString();
     }
   }
@@ -222,5 +231,5 @@ export function purgeUserOrderFromBook(
     mirrorOrderBookDepth(marketId);
   }
 
-  return collectedCollateral;
+  return dCollectedCollateral;
 }

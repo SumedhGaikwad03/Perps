@@ -1,5 +1,6 @@
 import type { toEngine } from "common";
-import type { OrderBook, PriceLevel } from "../types";
+import type { EngineAckClient, OrderBook, PriceLevel } from "../types";
+import { safeDecimal } from "../utils/decimal";
 import { STREAM_KEY, ENGINE_GROUP } from "../config";
 import {
   hasOrderBook,
@@ -15,7 +16,7 @@ export async function handleCreateMarket(
   command: Extract<toEngine, { messageType: "CREATE_MARKET" }>,
   loopbackId: string,
   streamEntryId: string,
-  clientRead: { xAck: (key: string, group: string, id: string) => Promise<any> },
+  clientRead: EngineAckClient,
 ): Promise<void> {
       // to calauate the markprice the mark prices should only be created on top of existince market places
       // then the mark price calaultion becomes easy and secure
@@ -54,14 +55,14 @@ export async function handleCreateMarket(
         return;
       }
 
-      const numTickSize = Number(tickSize);
-      const numStepSize = Number(stepSize);
+      const dTickSize = safeDecimal(tickSize);
+      const dStepSize = safeDecimal(stepSize);
 
       if (
-        !Number.isFinite(numStepSize) ||
-        !Number.isFinite(numTickSize) ||
-        numTickSize <= 0 ||
-        numStepSize <= 0
+        !dStepSize ||
+        !dTickSize ||
+        dTickSize.lte(0) ||
+        dStepSize.lte(0)
       ) {
         await publisher.xAdd("to-backend", "*", {
           loopbackId,

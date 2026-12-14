@@ -10,7 +10,14 @@ import {
   mirrorOrderBookDepth,
   MirrorOpenOrder,
 } from "../state";
-import type { OrderBook, PriceLevel, Position, UserBalance } from "../types";
+import type {
+  EngineSnapshotClient,
+  OrderBook,
+  PriceLevel,
+  Position,
+  UserBalance,
+} from "../types";
+import { flushDirtyBalances } from "../streams/publisher";
 
 export const SNAPSHOT_KEY = "engine:snapshot:latest" ;
 
@@ -35,7 +42,10 @@ export interface EngineSnapShot{
   }[];
 }
 
-export async function takeEngineSnapShot( redisClient : any , lastStreamId : string) : Promise<void> {
+export async function takeEngineSnapShot(
+  redisClient: EngineSnapshotClient,
+  lastStreamId: string,
+): Promise<void> {
 
     // the performance now has millsion presion here 
     const startTime = performance.now();
@@ -76,9 +86,8 @@ export async function takeEngineSnapShot( redisClient : any , lastStreamId : str
         await redisClient.xTrim("engine","MINID",lastStreamId);
 
       }
-   }catch(err){
-
-    // non blocking code 
+   } catch (err) {
+    console.warn("[Snapshot] Failed to trim processed engine stream entries:", err);
    }
 
    const elapsed = (performance.now() - startTime).toFixed(2);
@@ -87,7 +96,9 @@ export async function takeEngineSnapShot( redisClient : any , lastStreamId : str
 
 // this here restores in memory state from the redis snapshot now 
 
-export async function loadEngineSnapshot(redisClient : any) : Promise<string | null> {
+export async function loadEngineSnapshot(
+  redisClient: EngineSnapshotClient,
+): Promise<string | null> {
    // tries to fetch the last snapshot form the key 
     const raw = await redisClient.get(SNAPSHOT_KEY);
     if(!raw) return null  ;
@@ -166,7 +177,7 @@ export async function loadEngineSnapshot(redisClient : any) : Promise<string | n
              leverage: order.leverage,
              reduceOnly: Boolean(order.reduceOnly),
              lockedMargin: order.lockedMargin,
-           } as any);
+           });
          }
        }
      }
@@ -174,7 +185,10 @@ export async function loadEngineSnapshot(redisClient : any) : Promise<string | n
     mirrorOrderBookDepth(ob.marketId);
   } 
 
-   const elapsed = (performance.now() - startTime).toFixed(2);
+    // flush all restored user balance hashes to Redis in one batch
+    await flushDirtyBalances();
+
+    const elapsed = (performance.now() - startTime).toFixed(2);
    
    console.log(`[Engine Bootstrap] Snapshot restored in ${elapsed}ms.`);
     // here we return the last procedd id back to the stream 

@@ -2,7 +2,9 @@ import Decimal from "decimal.js";
 import { prisma } from "db";
 import { INSURANCE_FUND_USER_ID } from "../config";
 import { getOrCreateBalance, hasBalance, setBalance } from "../state";
+import { flushDirtyBalances } from "../streams/publisher";
 import type { DbEventEntry } from "../types";
+import { safeDecimal } from "../utils/decimal";
 
 /**
  * Ensures the exchange insurance fund account exists in Postgres, RAM, and Redis on startup,
@@ -42,17 +44,19 @@ export async function ensureInsuranceFundAccount(): Promise<void> {
     const bal = getOrCreateBalance(INSURANCE_FUND_USER_ID);
     setBalance(INSURANCE_FUND_USER_ID, bal);
   }
+  await flushDirtyBalances();
 }
 
 /**
  * Credits trading fees or liquidation surplus to the insurance fund and returns DB events to flush.
  */
-export function creditInsuranceFund(amount: number): DbEventEntry[] {
-  if (!Number.isFinite(amount) || amount <= 0) return [];
+export function creditInsuranceFund(amount: Decimal.Value): DbEventEntry[] {
+  const dAmount = safeDecimal(amount);
+  if (!dAmount || dAmount.lte(0)) return [];
 
   const bal = getOrCreateBalance(INSURANCE_FUND_USER_ID);
   const newAvail = new Decimal(bal.available_bal || "0")
-    .plus(amount)
+    .plus(dAmount)
     .toString();
 
   setBalance(INSURANCE_FUND_USER_ID, {
@@ -77,16 +81,17 @@ export function creditInsuranceFund(amount: number): DbEventEntry[] {
  * Returns the actual amount covered synchronously.
  */
 export function drawFromInsuranceFund(
-  neededAmount: number,
+  neededAmount: Decimal.Value,
   dbEvents: DbEventEntry[],
-): number {
-  if (!Number.isFinite(neededAmount) || neededAmount <= 0) return 0;
+): Decimal {
+  const dNeeded = safeDecimal(neededAmount);
+  if (!dNeeded || dNeeded.lte(0)) return new Decimal(0);
 
   const bal = getOrCreateBalance(INSURANCE_FUND_USER_ID);
   const dAvail = new Decimal(bal.available_bal || "0");
-  if (dAvail.lte(0)) return 0;
+  if (dAvail.lte(0)) return new Decimal(0);
 
-  const dCovered = Decimal.min(dAvail, new Decimal(neededAmount));
+  const dCovered = Decimal.min(dAvail, dNeeded);
   const newAvail = dAvail.minus(dCovered).toString();
 
   setBalance(INSURANCE_FUND_USER_ID, {
@@ -103,5 +108,5 @@ export function drawFromInsuranceFund(
     },
   });
 
-  return dCovered.toNumber();
+  return dCovered;
 }

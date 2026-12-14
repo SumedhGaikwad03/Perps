@@ -1,11 +1,15 @@
-import type { OrderBook } from "../types";
+import type {
+  MirroredOpenOrder,
+  MirroredOpenOrderInput,
+  OrderBook,
+  PriceLevel,
+} from "../types";
 import { DEFAULT_BASE_TOKEN_MAP } from "../config";
 import {
   REDIS_HASH_DATA_FIELD,
   redisHashKeys,
   redisPubChannels,
   type DepthSnapshotPayload,
-  type OrderAcceptedPayload,
 } from "common";
 import { publisher } from "../streams/publisher";
 import { getMarkPrice, getPredictedFundingRate } from "./prices";
@@ -14,7 +18,7 @@ import { getMarkPrice, getPredictedFundingRate } from "./prices";
 const orderBooks = new Map<string, OrderBook>();
 
 // in-memory index of resting open orders per userId so USER_SNAPSHOT builds in O(1) from RAM bro
-const userOpenOrders = new Map<string, Map<string, any>>();
+const userOpenOrders = new Map<string, Map<string, MirroredOpenOrder>>();
 
 // Base token market map: Maps base token ("BTC", "ETH", "SOL") to marketIds
 const baseTokenToMarkets = new Map<string, string[]>(
@@ -45,6 +49,130 @@ export function mirrorOrderBookDepth(marketId: string, depth = 50): void {
 
 } 
 
+function lowerBoundPrice(
+  sorted: string[],
+  target: number,
+  descending: boolean,
+): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const midNum = parseFloat(sorted[mid]!);
+    if (descending ? midNum > target : midNum < target) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+function insertSortedPrice(
+  sorted: string[],
+  priceKey: string,
+  descending: boolean,
+): void {
+  const target = parseFloat(priceKey);
+  const idx = lowerBoundPrice(sorted, target, descending);
+  for (
+    let i = idx;
+    i < sorted.length && parseFloat(sorted[i]!) === target;
+    i++
+  ) {
+    if (sorted[i] === priceKey) return;
+  }
+  sorted.splice(idx, 0, priceKey);
+}
+
+function removeSortedPrice(
+  sorted: string[],
+  priceKey: string,
+  descending: boolean,
+): void {
+  const target = parseFloat(priceKey);
+  const idx = lowerBoundPrice(sorted, target, descending);
+  for (
+    let i = idx;
+    i < sorted.length && parseFloat(sorted[i]!) === target;
+    i++
+  ) {
+    if (sorted[i] === priceKey) {
+      sorted.splice(i, 1);
+      return;
+    }
+  }
+  const fallbackIdx = sorted.indexOf(priceKey);
+  if (fallbackIdx !== -1) {
+    sorted.splice(fallbackIdx, 1);
+  }
+}
+
+function sortBookKeys(
+  sideMap: Map<string, PriceLevel>,
+  descending: boolean,
+): string[] {
+  return Array.from(sideMap.keys()).sort((a, b) =>
+    descending ? parseFloat(b) - parseFloat(a) : parseFloat(a) - parseFloat(b),
+  );
+}
+
+// returns cached sorted price keys (bids desc, asks asc), building lazily on first access bro
+export function getSortedBookPrices(
+  book: OrderBook,
+  side: "BID" | "ASK",
+): string[] {
+  if (side === "BID") {
+    if (!book.sortedBids) {
+      book.sortedBids = sortBookKeys(book.bids, true);
+    }
+    return book.sortedBids;
+  }
+  if (!book.sortedAsks) {
+    book.sortedAsks = sortBookKeys(book.asks, false);
+  }
+  return book.sortedAsks;
+}
+
+export function getOrCreateBookPriceLevel(
+  book: OrderBook,
+  side: "BID" | "ASK",
+  priceKey: string,
+): PriceLevel {
+  const isBid = side === "BID";
+  const sideMap = isBid ? book.bids : book.asks;
+  const existing = sideMap.get(priceKey);
+  if (existing) return existing;
+
+  const level: PriceLevel = { orders: [], totalQty: "0" };
+  sideMap.set(priceKey, level);
+
+  // keep the cached price ladder sorted when a new level opens bro
+  const sorted = isBid ? book.sortedBids : book.sortedAsks;
+  if (sorted) {
+    insertSortedPrice(sorted, priceKey, isBid);
+  }
+  return level;
+}
+
+export function deleteBookPriceLevel(
+  book: OrderBook,
+  side: "BID" | "ASK",
+  priceKey: string,
+): boolean {
+  const isBid = side === "BID";
+  const sideMap = isBid ? book.bids : book.asks;
+  const deleted = sideMap.delete(priceKey);
+  if (!deleted) return false;
+
+  // remove the empty level from the cached ladder so matching never inspects dead levels bro
+  const sorted = isBid ? book.sortedBids : book.sortedAsks;
+  if (sorted) {
+    removeSortedPrice(sorted, priceKey, isBid);
+  }
+  return true;
+}
+
 function publishDepthSnapshot(marketId: string, depth = 50): void {
   if (!publisher.isOpen) return;
   const book = orderBooks.get(marketId);
@@ -53,31 +181,32 @@ function publishDepthSnapshot(marketId: string, depth = 50): void {
   // prune any empty or sub-dust levels so stale 0.000 rows never leak into the UI depth ladder bro
   for (const [price, level] of book.bids.entries()) {
     if (level.orders.length === 0 || parseFloat(level.totalQty) <= 1e-12) {
-      book.bids.delete(price);
+      deleteBookPriceLevel(book, "BID", price);
     }
   }
 
   for (const [price, level] of book.asks.entries()) {
     if (level.orders.length === 0 || parseFloat(level.totalQty) <= 1e-12) {
-      book.asks.delete(price);
+      deleteBookPriceLevel(book, "ASK", price);
     }
   }
 
-  const bids: [string, string][] = Array.from(book.bids.entries())
-  // drop the orders arrays as we are only concered with the order qty for the same 
-    .map(([price, level]) => [price, level.totalQty] as [string, string])
-    // no need for the order qty for the level as 
-    .filter(([_, qty]) => parseFloat(qty) > 1e-12)
-    // this just arranges the number from low to high 
-    .sort((a, b) => parseFloat(b[0]) - parseFloat(a[0]))
-    // take the first 50 here 
-    .slice(0, depth); 
-    
-  const asks: [string, string][] = Array.from(book.asks.entries()) 
-    .map(([price, level]) => [price, level.totalQty] as [string, string])
-    .filter(([_, qty]) => parseFloat(qty) > 1e-12)
-    .sort((a, b) => parseFloat(a[0]) - parseFloat(b[0]))
-    .slice(0, depth);
+  // walk only the top `depth` levels from the cached sorted price list instead of re-sorting the whole book bro
+  const bids: [string, string][] = [];
+  for (const price of getSortedBookPrices(book, "BID")) {
+    const level = book.bids.get(price);
+    if (!level || parseFloat(level.totalQty) <= 1e-12) continue;
+    bids.push([price, level.totalQty]);
+    if (bids.length >= depth) break;
+  }
+
+  const asks: [string, string][] = [];
+  for (const price of getSortedBookPrices(book, "ASK")) {
+    const level = book.asks.get(price);
+    if (!level || parseFloat(level.totalQty) <= 1e-12) continue;
+    asks.push([price, level.totalQty]);
+    if (asks.length >= depth) break;
+  }
 
   // stringify once instead of 4 times so we dont burn cpu duplicating the same json string bro
   // this is the order book snapshot now that we publish 
@@ -169,42 +298,46 @@ export function clearOrderBooks(): void {
 }
 
 // returns all resting open orders for a user straight from engine RAM bro
-export function getUserOpenOrdersSnapshot(userId: string): any[] {
+export function getUserOpenOrdersSnapshot(userId: string): MirroredOpenOrder[] {
   const userOrders = userOpenOrders.get(userId);
   return userOrders ? Array.from(userOrders.values()) : [];
 }
 
 // O(1) lookup of a single resting open order by (userId, orderId)
-export function getUserOpenOrder(userId: string, orderId: string): any | undefined {
+export function getUserOpenOrder(
+  userId: string,
+  orderId: string,
+): MirroredOpenOrder | undefined {
   return userOpenOrders.get(userId)?.get(orderId);
 }
 
 // O(1) access to a user's resting open-order map for fast market purges
-export function getUserOpenOrdersMap(userId: string): ReadonlyMap<string, any> | undefined {
+export function getUserOpenOrdersMap(
+  userId: string,
+): ReadonlyMap<string, MirroredOpenOrder> | undefined {
   return userOpenOrders.get(userId);
 }
 
-// this is the function that would mirror open order back to the 
-export function MirrorOpenOrder(order: any): void {
+// this is the function that would mirror open order back to the
+export function MirrorOpenOrder(order: MirroredOpenOrderInput): void {
   const book = orderBooks.get(order.marketId);
   // Normalize orderSide (partial maker updates pass `side`, new orders pass `orderSide`)
   const resolvedSide = order.orderSide || order.side;
-  const payloadToStore = {
+  const filledQty = order.filledQty || "0";
+  const payloadToStore: MirroredOpenOrder = {
     ...order,
     ...(resolvedSide ? { orderSide: resolvedSide } : {}),
     symbol: order.symbol || book?.symbol || "",
-    filledQty: (order as any).filledQty || "0",
+    filledQty,
     status:
-      (order as any).status ||
-      ((order as any).filledQty && parseFloat((order as any).filledQty) > 0
-        ? "PARTIALLY_FILLED"
-        : "OPEN"),
+      order.status ||
+      (parseFloat(filledQty) > 0 ? "PARTIALLY_FILLED" : "OPEN"),
   };
 
   // keep RAM open_orders index in sync even before async redis hSet finishes bro
   let ordersMap = userOpenOrders.get(order.userId);
   if (!ordersMap) {
-    ordersMap = new Map<string, any>();
+    ordersMap = new Map<string, MirroredOpenOrder>();
     userOpenOrders.set(order.userId, ordersMap);
   }
   ordersMap.set(order.orderId, payloadToStore);

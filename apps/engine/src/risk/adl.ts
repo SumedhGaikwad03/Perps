@@ -11,6 +11,7 @@ import {
   calculateUnrealizedPnl,
   computeLiquidationPrice,
 } from "../positions";
+import { safeDecimal, toDecimalOrZero } from "../utils/decimal";
 
 /**
  * Auto-deleveraging (ADL) fallback when the orderbook cannot absorb a liquidated or bankrupt position.
@@ -18,18 +19,19 @@ import {
  */
 export function adlPosition(
   bankruptPos: Position,
-  settlementPrice: number,
+  settlementPrice: Decimal.Value,
   dbEvents: DbEventEntry[],
 ): void {
-  if (!Number.isFinite(settlementPrice) || settlementPrice <= 0) return;
+  const dSettlementPrice = safeDecimal(settlementPrice);
+  if (!dSettlementPrice || dSettlementPrice.lte(0)) return;
 
-  let dLeftQty = new Decimal(bankruptPos.qty);
+  let dLeftQty = toDecimalOrZero(bankruptPos.qty);
   if (dLeftQty.lte(0)) return;
 
   const { userId: bankruptUserId, marketId, baseToken, side: bankruptSide } = bankruptPos;
   const opposingSide: "LONG" | "SHORT" = bankruptSide === "LONG" ? "SHORT" : "LONG";
 
-  const candidates: Array<{ pos: Position; score: number }> = [];
+  const candidates: Array<{ pos: Position; score: Decimal }> = [];
 
   for (const [, other] of getAllPositions()) {
     if (
@@ -40,28 +42,28 @@ export function adlPosition(
       continue;
     }
 
-    const otherQty = parseFloat(other.qty);
-    if (!Number.isFinite(otherQty) || otherQty <= 0) continue;
+    const dOtherQty = safeDecimal(other.qty);
+    if (!dOtherQty || dOtherQty.lte(0)) continue;
 
-    const pnl = calculateUnrealizedPnl(
+    const dPnl = calculateUnrealizedPnl(
       other.side,
-      parseFloat(other.entryPrice),
-      settlementPrice,
-      otherQty,
+      other.entryPrice,
+      dSettlementPrice,
+      dOtherQty,
     );
 
     // Floor margin at 1e-8 to prevent division by zero.
-    const margin = Math.max(parseFloat(other.margin || "0"), 1e-8);
-    const lev = parseFloat(other.leverage || "1");
-    const score = (pnl / margin) * lev;
+    const dMargin = Decimal.max("1e-8", toDecimalOrZero(other.margin));
+    const dLev = safeDecimal(other.leverage) ?? new Decimal(1);
+    const dScore = dPnl.dividedBy(dMargin).times(dLev);
 
-    candidates.push({ pos: other, score });
+    candidates.push({ pos: other, score: dScore });
   }
 
   // Deleverage highest profit and leverage traders first.
-  candidates.sort((a, b) => b.score - a.score);
+  candidates.sort((a, b) => b.score.comparedTo(a.score));
 
-  const settlePriceStr = settlementPrice.toString();
+  const settlePriceStr = dSettlementPrice.toString();
 
   for (const { pos: target } of candidates) {
     if (dLeftQty.lte(0)) break;

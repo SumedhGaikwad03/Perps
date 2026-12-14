@@ -9,41 +9,45 @@ import { DefaultMrr } from "../config";
 import { calculateRealizedPnl } from "./pnl";
 import Decimal from "decimal.js";
 import type { DbEventEntry, Position } from "../types";
+import { clampZero, safeDecimal, toDecimalOrZero } from "../utils/decimal";
 
 // use the same DefaultMrr as liquidation sweep so entry liq price matches actual liquidation trigger bro
 export function computeLiquidationPrice(
   side: "LONG" | "SHORT",
-  entryPrice: number | string,
-  leverage: number | string
+  entryPrice: Decimal.Value,
+  leverage: Decimal.Value,
 ): string | null {
-  const entry = Number(entryPrice);
-  const lev = Number(leverage);
-  const mmr = DefaultMrr;
-  if (entry <= 0 || lev <= 0) return null;
-  const liq = side === "LONG"
-    ? Math.max(0, entry * (1 - 1 / lev + mmr))
-    : entry * (1 + 1 / lev - mmr);
-  return liq.toFixed(2);
+  const dEntry = safeDecimal(entryPrice);
+  const dLev = safeDecimal(leverage);
+  if (!dEntry || !dLev || dEntry.lte(0) || dLev.lte(0)) return null;
+  const dInvLev = new Decimal(1).dividedBy(dLev);
+  const dFactor =
+    side === "LONG"
+      ? new Decimal(1).minus(dInvLev).plus(DefaultMrr)
+      : new Decimal(1).plus(dInvLev).minus(DefaultMrr);
+  const dLiq = Decimal.max(0, dEntry.times(dFactor));
+  return dLiq.toFixed(2);
 }
 // whenever pos.margin changes we have to recalc leverage, liq price, ram state, and queue db event synchronously
 export function applyPositionMarginChange(
   posKey: string,
   pos: Position,
-  newMargin: number,
-  markPrice: number | undefined,
+  newMargin: Decimal.Value,
+  markPrice: Decimal.Value | undefined,
   dbEvents: DbEventEntry[],
 ): Position {
-  const safeMargin = Math.max(newMargin, 0);
-  const qty = parseFloat(pos.qty);
+  const dSafeMargin = clampZero(toDecimalOrZero(newMargin));
+  const dQty = toDecimalOrZero(pos.qty);
   // use markPrice if passed (like during funding), otherwise fallback to entryPrice
-  const refPrice = markPrice && markPrice > 0 ? markPrice : parseFloat(pos.entryPrice);
-  const notional = qty * refPrice;
+  const dMark = safeDecimal(markPrice);
+  const dRefPrice = dMark && dMark.gt(0) ? dMark : toDecimalOrZero(pos.entryPrice);
+  const dNotional = dQty.times(dRefPrice);
 
-  pos.margin = safeMargin.toString();
+  pos.margin = dSafeMargin.toString();
 
   // if margin drops then effective leverage goes up and liq price moves closer bro
-  if (safeMargin > 0 && notional > 0) {
-    const newLeverage = (notional / safeMargin).toFixed(2);
+  if (dSafeMargin.gt(0) && dNotional.gt(0)) {
+    const newLeverage = dNotional.dividedBy(dSafeMargin).toFixed(2);
     pos.leverage = newLeverage;
     pos.liquidationPrice = computeLiquidationPrice(pos.side, pos.entryPrice, newLeverage);
   }
@@ -81,16 +85,16 @@ export function updatePositionFills(
 
   const existingPosition = getPosition(posKey);
 
-  let incomingQty = parseFloat(fillQty);
-  let incomingPrice = parseFloat(fillPrice);
-  let incomingLeverage = parseFloat(leverage);
+  const dIncomingQty = safeDecimal(fillQty);
+  const dIncomingPrice = safeDecimal(fillPrice);
+  const dIncomingLeverage = safeDecimal(leverage);
 
   if (
-    incomingQty <= 0 ||
-    !Number.isFinite(incomingQty) ||
-    !Number.isFinite(incomingPrice) ||
-    !Number.isFinite(incomingLeverage) ||
-    incomingLeverage <= 0
+    !dIncomingQty ||
+    !dIncomingPrice ||
+    !dIncomingLeverage ||
+    dIncomingQty.lte(0) ||
+    dIncomingLeverage.lte(0)
   ) {
     throw new Error("QTY_IS_INAVILD_BRO");
   }
@@ -98,11 +102,12 @@ export function updatePositionFills(
   // if that user does not have an position open in that market then
 
   // this is a brand new posotion that we have opened for the user
-  if (!existingPosition || parseFloat(existingPosition.qty) === 0) {
-    const margin = (
-      (incomingQty * incomingPrice) /
-      incomingLeverage
-    ).toString();
+  const dExistingQtyCheck = existingPosition ? safeDecimal(existingPosition.qty) : null;
+  if (!existingPosition || !dExistingQtyCheck || dExistingQtyCheck.isZero()) {
+    const margin = dIncomingQty
+      .times(dIncomingPrice)
+      .dividedBy(dIncomingLeverage)
+      .toString();
 
     setPosition(posKey, {
       userId,
@@ -120,16 +125,9 @@ export function updatePositionFills(
   }
 
   // the postion that exists in the market
-  const existingQty = parseFloat(existingPosition.qty);
-  const existingPrice = parseFloat(existingPosition.entryPrice);
-  const existingMargin = parseFloat(existingPosition.margin);
-
   const dExistingQty = new Decimal(existingPosition.qty);
-  const dIncomingQty = new Decimal(fillQty);
   const dExistingPrice = new Decimal(existingPosition.entryPrice);
-  const dIncomingPrice = new Decimal(fillPrice);
   const dExistingMargin = new Decimal(existingPosition.margin);
-  const dIncomingLeverage = new Decimal(leverage);
 
   // now we either add into the postion or deleverage the postion
 
@@ -160,25 +158,24 @@ export function updatePositionFills(
 
   // now the pipeline for handing the opposing side of orders
 
-  const closedQty = Decimal.min(dExistingQty, dIncomingQty);
-  const marginReduction = closedQty.dividedBy(dExistingQty).times(dExistingMargin).toNumber();
+  const dClosedQty = Decimal.min(dExistingQty, dIncomingQty);
+  const dMarginReduction = dClosedQty.dividedBy(dExistingQty).times(dExistingMargin);
 
-  const realisedPnl = calculateRealizedPnl(
+  const dRealisedPnl = calculateRealizedPnl(
     existingPosition.side,
-    existingPrice,
-    incomingPrice,
-    closedQty.toNumber(),
+    dExistingPrice,
+    dIncomingPrice,
+    dClosedQty,
   );
 
   const userBal = getOrCreateBalance(userId);
 
-  const newBalance = Math.max(
-    0,
-    parseFloat(userBal.available_bal) + marginReduction + realisedPnl,
-  );
+  const newBalanceStr = clampZero(
+    toDecimalOrZero(userBal.available_bal).plus(dMarginReduction).plus(dRealisedPnl),
+  ).toString();
 
   setBalance(userId, {
-    available_bal: newBalance.toString(),
+    available_bal: newBalanceStr,
     locked_bal: userBal.locked_bal,
   });
 
@@ -186,7 +183,7 @@ export function updatePositionFills(
     eventType: "WALLET_UPDATE",
     payload: {
       userId,
-      amountAvail: newBalance.toString(),
+      amountAvail: newBalanceStr,
       amountLocked: userBal.locked_bal.toString(),
     },
   });
@@ -215,7 +212,7 @@ export function updatePositionFills(
   } else {
     // opposing side partial fill
     const remainingQty = dExistingQty.minus(dIncomingQty);
-    const remaingMargin = Decimal.max(0, dExistingMargin.minus(marginReduction));
+    const remaingMargin = Decimal.max(0, dExistingMargin.minus(dMarginReduction));
     const remainigNotionalValue = remainingQty.times(dExistingPrice);
 
     const currentLeverage = 

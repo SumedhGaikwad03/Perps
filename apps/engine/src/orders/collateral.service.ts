@@ -1,4 +1,6 @@
 import type { toEngine } from "common";
+import type { EngineAckClient } from "../types";
+import { safeDecimal, toDecimalOrZero } from "../utils/decimal";
 import { STREAM_KEY, ENGINE_GROUP } from "../config";
 import {
   getOrCreateBalance,
@@ -6,7 +8,7 @@ import {
   setBalance,
   publishUserSnapshot,
 } from "../state";
-import { publisher } from "../streams/publisher";
+import { flushDbEvents, publisher } from "../streams/publisher";
 
 // we pass four things to the redis client namely the 
 //1. command "narrowerd down" 2. loopbackid 3. streamEntry cliend read 
@@ -14,18 +16,18 @@ export async function handleOnRamp(
   command: Extract<toEngine, { messageType: "ON_RAMP" }>,
   loopbackId: string,
   streamEntryId: string,
-  clientRead: { xAck: (key: string, group: string, id: string) => Promise<any> },
+  clientRead: EngineAckClient,
 ): Promise<void> {
       // extarct the info from the command
 
       const { userId, amount } = command;
 
-      // we have to de-stringyfy the amount that was injested in the engine
-      const numAmount = parseFloat(amount);
+      // parse deposit amount in Decimal so floating point rounding never corrupts collateral bro
+      const dAmount = safeDecimal(amount);
 
       // now we have to move ahead the as we nw have to amount
 
-      if (numAmount <= 0 || !isFinite(numAmount)) {
+      if (!dAmount || dAmount.lte(0)) {
         console.log("The amount is too low ");
 
         await publisher.xAdd("to-backend", "*", {
@@ -42,9 +44,9 @@ export async function handleOnRamp(
 
       const currentBalances = getOrCreateBalance(userId);
 
-      const newBalance = (
-        parseFloat(currentBalances.available_bal) + numAmount
-      ).toString();
+      const newBalance = toDecimalOrZero(currentBalances.available_bal)
+        .plus(dAmount)
+        .toString();
 
       setBalance(userId, {
         available_bal: newBalance,
@@ -52,7 +54,7 @@ export async function handleOnRamp(
       });
 
       console.log(
-        `Engine has onrampeed the balances for this userid : ${userId} by  this amount ${numAmount}`,
+        `Engine has onrampeed the balances for this userid : ${userId} by  this amount ${dAmount.toString()}`,
       );
 
       await publisher.xAdd("to-backend", "*", {
@@ -66,15 +68,17 @@ export async function handleOnRamp(
         error: "",
       });
 
-      // this is the db poller that updates the postgress
-      await publisher.xAdd("db-events", "*", {
-        eventType: "WALLET_UPDATE",
-        payload: JSON.stringify({
-          userId,
-          amountAvail: newBalance,
-          amountLocked: currentBalances.locked_bal,
-        }),
-      });
+      // flush WALLET_UPDATE and final user balance hash together in one Redis multi() batch
+      await flushDbEvents([
+        {
+          eventType: "WALLET_UPDATE",
+          payload: {
+            userId,
+            amountAvail: newBalance,
+            amountLocked: currentBalances.locked_bal,
+          },
+        },
+      ]);
 
       // push full user snapshot so frontend updates wallet immediately without extra http poll bro
       publishUserSnapshot(userId);
@@ -87,15 +91,15 @@ export async function handleOffRamp(
   command: Extract<toEngine, {messageType: "OFF_RAMP"}>,
   loopbackId: string,
   streamEntryId: string,
-  clientRead: { xAck: (key: string, group: string, id: string) => Promise<any> },
+  clientRead: EngineAckClient,
 ): Promise<void> {
 
       // this is the way that we destructure the command that we just defined 
       const {userId , amount} = command ;
 
-      const amountToDeduct = parseFloat(amount);
+      const dAmountToDeduct = safeDecimal(amount);
 
-      if (!Number.isFinite(amountToDeduct) || amountToDeduct <= 0) {
+      if (!dAmountToDeduct || dAmountToDeduct.lte(0)) {
         await publisher.xAdd("to-backend", "*", {
           loopbackId,
           status: "REJECTED",
@@ -123,7 +127,8 @@ export async function handleOffRamp(
      return;
       }
 
-      if(parseFloat(currentBalances.available_bal) < amountToDeduct){
+      const dAvailBal = toDecimalOrZero(currentBalances.available_bal);
+      if (dAvailBal.lt(dAmountToDeduct)) {
         await publisher.xAdd("to-backend","*",{
           loopbackId,
           status : "REJECTED",
@@ -135,21 +140,23 @@ export async function handleOffRamp(
 
       }
 
-      const newAvailBal = (parseFloat(currentBalances!.available_bal) - amountToDeduct).toString();
+      const newAvailBal = dAvailBal.minus(dAmountToDeduct).toString();
 
       setBalance(userId, {
         available_bal: newAvailBal,
         locked_bal: currentBalances!.locked_bal,
       });
 
-      await publisher.xAdd("db-events", "*", {
-        eventType: "WALLET_UPDATE",
-        payload: JSON.stringify({
-          userId,
-          amountAvail: newAvailBal,
-          amountLocked: currentBalances!.locked_bal,
-        }),
-      });
+      await flushDbEvents([
+        {
+          eventType: "WALLET_UPDATE",
+          payload: {
+            userId,
+            amountAvail: newAvailBal,
+            amountLocked: currentBalances!.locked_bal,
+          },
+        },
+      ]);
 
       await publisher.xAdd("to-backend", "*", {
         loopbackId,

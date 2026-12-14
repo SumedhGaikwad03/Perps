@@ -1,4 +1,7 @@
 import type { toEngine } from "common";
+import Decimal from "decimal.js";
+import type { EngineAckClient } from "../types";
+import { safeDecimal, toDecimalOrZero } from "../utils/decimal";
 import { STREAM_KEY, ENGINE_GROUP } from "../config";
 import {
   getOrderBook,
@@ -24,7 +27,7 @@ export async function handleCreateOrder(
   command: Extract<toEngine, { messageType: "CREATE_ORDER" }>,
   loopbackId: string,
   streamEntryId: string,
-  clientRead: { xAck: (key: string, group: string, id: string) => Promise<any> },
+  clientRead: EngineAckClient,
 ): Promise<void> {
   // this end point could be an sell order or an buy order anything can happen here
   // destructuring the requied payload here
@@ -58,20 +61,20 @@ export async function handleCreateOrder(
 
   // we here extract the user balnce and all other things that are required to destructured
   const userBalance = getOrCreateBalance(userId);
-  const numQty = parseFloat(qty);
+  const dQty = safeDecimal(qty);
   // here we infer what type of price does the user wants as its a limit price or market price
   // in market price we dont pass the price , that falls back to the last trader price 
-  const numPrice = price ? parseFloat(price) : book.lastTradedPrice;
+  const dPrice = price ? safeDecimal(price) : safeDecimal(book.lastTradedPrice);
 
-  const userLeverage = command.leverage ? parseFloat(leverage) : 1;
+  const dLeverage = command.leverage ? safeDecimal(leverage) : new Decimal(1);
 
   // checks if the user has given a vaild price and quantity
   const paramValidation = validateOrderParams(
     command,
     book,
-    numQty,
-    numPrice,
-    userLeverage,
+    dQty,
+    dPrice,
+    dLeverage,
   );
 
   if (!paramValidation.isValid) {
@@ -86,6 +89,11 @@ export async function handleCreateOrder(
     return;
   }
 
+  // dQty, dLeverage, and dEffectivePrice are valid after paramValidation passes
+  const dValidatedQty = dQty!;
+  const dValidatedPrice = dPrice ?? new Decimal(0);
+  const dValidatedLeverage = dLeverage!;
+
   // check if the user needs extra margin to open an trade as is he squaring down on the current postion or opening a new posistion
 
   // lets now check the posotion before calculating reduce onlu for the user as if the user actually has an open posotion to that would
@@ -95,7 +103,7 @@ export async function handleCreateOrder(
   // this is used to check for the case of the reduce only variable
   const position = getPositionByUserMarket(userId, marketId);
 
-  const currentQty = position ? parseFloat(position.qty) : 0;
+  const dCurrentQty = toDecimalOrZero(position?.qty);
 
   // this check if the user has passes the reduce only command that means that the user
   // has a position that he could leverage it against
@@ -103,8 +111,8 @@ export async function handleCreateOrder(
   const reduceOnlyValidation = validateReduceOnlyOrder(
     command,
     position,
-    currentQty,
-    numQty,
+    dCurrentQty,
+    dValidatedQty,
     side,
   );
 
@@ -122,16 +130,16 @@ export async function handleCreateOrder(
 
   // as the user only requires margin when the is expanind the current position
   // or creating a new position not closing the old one
-  const reqMargin = calculateRequiredMargin(
+  const dReqMargin = calculateRequiredMargin(
     command.reduceOnly,
-    numQty,
-    numPrice,
-    userLeverage,
+    dValidatedQty,
+    dValidatedPrice,
+    dValidatedLeverage,
   );
 
-  const currentAvailBalance = parseFloat(userBalance.available_bal);
+  const dAvailBalance = toDecimalOrZero(userBalance.available_bal);
 
-  if (currentAvailBalance < reqMargin) {
+  if (dAvailBalance.lt(dReqMargin)) {
     await publisher.xAdd("to-backend", "*", {
       loopbackId,
       status: "REJECTED",
@@ -149,20 +157,20 @@ export async function handleCreateOrder(
       userId,
       orderId,
       marketId,
-      qty: numQty,
-      price: numPrice,
+      qty: dValidatedQty.toString(),
+      price: dValidatedPrice.toString(),
       orderType,
       side,
-      leverage: userLeverage,
-      availableBalance: currentAvailBalance,
-      requiredMargin: reqMargin,
+      leverage: dValidatedLeverage.toString(),
+      availableBalance: dAvailBalance.toString(),
+      requiredMargin: dReqMargin.toString(),
       reduceOnly: command.reduceOnly,
     });
   }
   // we reduce the margin here form the available balances
   setBalance(userId, {
-    available_bal: (currentAvailBalance - reqMargin).toString(),
-    locked_bal: (parseFloat(userBalance.locked_bal) + reqMargin).toString(),
+    available_bal: dAvailBalance.minus(dReqMargin).toString(),
+    locked_bal: toDecimalOrZero(userBalance.locked_bal).plus(dReqMargin).toString(),
   });
 
   await executeMatchingFunction(command, loopbackId);

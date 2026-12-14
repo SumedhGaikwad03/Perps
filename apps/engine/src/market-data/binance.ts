@@ -50,52 +50,63 @@ export function startBinanceWebSocket() {
         return;
       }
 
-      console.log(
-        `${CYAN}[TICK]${RESET} ${tick.s.padEnd(8)} | Price: ${BRIGHT}${tick.c}${RESET}`,
-      );
       const incomingToken = tick.s.toLowerCase();
-
       const baseToken = getBinanceBaseToken(incomingToken);
+      if (!baseToken) {
+        return;
+      }
 
-      // in the markprices map we set the base token and the correspoinding price for the same
-      if (baseToken) {
-        // update the base token price in the markprices map in binance here 
-        setMarkPrice(baseToken, tick.c);
+      // skip identical price ticks so we dont spam redis or logs when mark price didnt move bro
+      if (getMarkPrice(baseToken) === tick.c) {
+        return;
+      }
 
-        // publish real-time mark price from Binance feed to Redis
-        if (publisher.isOpen) {
-          publisher.hSet(redisHashKeys.marketMarkPrices, baseToken, tick.c).catch(() => {});
+      if (process.env.DEBUG_TICKS) {
+        console.log(
+          `${CYAN}[TICK]${RESET} ${tick.s.padEnd(8)} | Price: ${BRIGHT}${tick.c}${RESET}`,
+        );
+      }
 
-          const markPayloadObj: MarkPricePayload = {
-            baseToken,
-            markPrice: tick.c,
-            timestamp: Date.now(),
-          };
-          const markPayload = JSON.stringify(markPayloadObj);
+      // update the base token price in the markprices map in binance here
+      setMarkPrice(baseToken, tick.c);
 
-          publisher.publish(redisPubChannels.markPrice(baseToken), markPayload).catch(() => {});
+      // publish real-time mark price from Binance feed to Redis
+      if (publisher.isOpen) {
+        publisher.hSet(redisHashKeys.marketMarkPrices, baseToken, tick.c).catch(() => {});
 
-          // broadcast for each matching orderbook
-          try {
-            for (const [mid, book] of getAllOrderBooks()) {
-              if (book.baseToken && book.baseToken.toUpperCase() === baseToken.toUpperCase()) {
-                const symbolPayloadObj: MarkPricePayload = {
-                  marketId: mid,
-                  symbol: book.symbol,
-                  baseToken,
-                  markPrice: tick.c,
-                  timestamp: Date.now(),
-                };
-                const symbolPayload = JSON.stringify(symbolPayloadObj);
-                publisher.publish(redisPubChannels.markPrice(book.symbol), symbolPayload).catch(() => {});
-                publisher.publish(redisPubChannels.markPrice(mid), symbolPayload).catch(() => {});
-                publisher.hSet(redisHashKeys.marketMarkPrice(mid), REDIS_HASH_DATA_FIELD, tick.c).catch(() => {});
-                publisher.hSet(redisHashKeys.marketMarkPrice(book.symbol), REDIS_HASH_DATA_FIELD, tick.c).catch(() => {});
-              }
+        const markPayloadObj: MarkPricePayload = {
+          baseToken,
+          markPrice: tick.c,
+          timestamp: Date.now(),
+        };
+        const markPayload = JSON.stringify(markPayloadObj);
+
+        publisher.publish(redisPubChannels.markPrice(baseToken), markPayload).catch(() => {});
+
+        // broadcast for each matching orderbook
+        try {
+          for (const [mid, book] of getAllOrderBooks()) {
+            if (book.baseToken && book.baseToken.toUpperCase() === baseToken.toUpperCase()) {
+              const symbolPayloadObj: MarkPricePayload = {
+                marketId: mid,
+                symbol: book.symbol,
+                baseToken,
+                markPrice: tick.c,
+                timestamp: Date.now(),
+              };
+              const symbolPayload = JSON.stringify(symbolPayloadObj);
+              publisher.publish(redisPubChannels.markPrice(book.symbol), symbolPayload).catch(() => {});
+              publisher.publish(redisPubChannels.markPrice(mid), symbolPayload).catch(() => {});
+              publisher.hSet(redisHashKeys.marketMarkPrice(mid), REDIS_HASH_DATA_FIELD, tick.c).catch(() => {});
+              publisher.hSet(redisHashKeys.marketMarkPrice(book.symbol), REDIS_HASH_DATA_FIELD, tick.c).catch(() => {});
             }
-          } catch {}
+          }
+        } catch (err) {
+          console.error("[Binance] Error publishing market mark price:", err);
         }
+      }
 
+      if (process.env.DEBUG_TICKS) {
         console.log(
           `  ${GREEN}➔ [STATE UPDATE]${RESET} markPrices ➔ ${MAGENTA}${baseToken}${RESET}: ${GREEN}${tick.c}${RESET}`,
         );

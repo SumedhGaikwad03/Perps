@@ -1,4 +1,5 @@
 import type { toEngine } from "common";
+import type { EngineStreamClient } from "../types";
 import { STREAM_KEY, ENGINE_GROUP, WORKER_NAME } from "../config";
 import {
   handleCreateOrder,
@@ -10,6 +11,10 @@ import {
 } from "../orders";
 import { withEngineLock } from "../utils/engineLock";
 
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 // this variable keeps track of the last processed entry id in the stream so we know where we left off broo
 export let lastProcessedEntryId: string = "0-0";
 
@@ -19,7 +24,7 @@ export async function executeEngineCommand(
   command: toEngine,
   loopbackId: string,
   entryId: string,
-  clientRead: any,
+  clientRead: EngineStreamClient,
 ): Promise<void> {
   if (command.messageType == "CREATE_ORDER") {
     await handleCreateOrder(command, loopbackId, entryId, clientRead);
@@ -52,7 +57,7 @@ export async function executeEngineCommand(
   }
 }
 
-export async function startEngineConsumer(clientRead: any): Promise<void> {
+export async function startEngineConsumer(clientRead: EngineStreamClient): Promise<void> {
   while (true) {
     try {
       // this is the snippert that read the engine queue here
@@ -82,10 +87,16 @@ export async function startEngineConsumer(clientRead: any): Promise<void> {
         for (const entry of messages) {
           if (!entry) continue;
 
-          const loopbackId = entry.message.loopbackId;
+          const loopbackId = entry.message.loopbackId ?? "";
+          const payload = entry.message.payload;
+          if (!payload) {
+            await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, entry.id).catch(() => {});
+            lastProcessedEntryId = entry.id;
+            continue;
+          }
 
           try {
-            const command: toEngine = JSON.parse(entry.message.payload!);
+            const command: toEngine = JSON.parse(payload);
             await executeEngineCommand(command, loopbackId, entry.id, clientRead);
             // advance bookmark only after the command finishes mutating RAM and flushing events
             lastProcessedEntryId = entry.id;
@@ -97,16 +108,16 @@ export async function startEngineConsumer(clientRead: any): Promise<void> {
           }
         }
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("[Engine Consumer Error]:", err);
-      if (err?.message?.includes("NOGROUP")) {
+      if (getErrorMessage(err).includes("NOGROUP")) {
         try {
           await clientRead.xGroupCreate(STREAM_KEY, ENGINE_GROUP, "0", {
             MKSTREAM: true,
           });
           console.log("Successfully recreated engine-consumer-group");
-        } catch (groupErr: any) {
-          if (!groupErr?.message?.includes("BUSYGROUP")) {
+        } catch (groupErr: unknown) {
+          if (!getErrorMessage(groupErr).includes("BUSYGROUP")) {
             console.error("Failed to re-create engine group:", groupErr);
           }
         }
@@ -116,7 +127,7 @@ export async function startEngineConsumer(clientRead: any): Promise<void> {
 }
 
 export async function replayStreamCatchUp(
-  clientRead: any,
+  clientRead: EngineStreamClient,
   fromStreamId: string,
 ): Promise<void> {
   if (!fromStreamId || fromStreamId === "0-0") return;
@@ -132,9 +143,14 @@ export async function replayStreamCatchUp(
       await withEngineLock(async () => {
         for (const entry of missedEntries) {
           if (!entry) continue;
-          const loopbackId = entry.message.loopbackId;
+          const loopbackId = entry.message.loopbackId ?? "";
+          const payload = entry.message.payload;
+          if (!payload) {
+            lastProcessedEntryId = entry.id;
+            continue;
+          }
           try {
-            const command: toEngine = JSON.parse(entry.message.payload!);
+            const command: toEngine = JSON.parse(payload);
             await executeEngineCommand(command, loopbackId, entry.id, clientRead);
             lastProcessedEntryId = entry.id;
           } catch (entryErr) {

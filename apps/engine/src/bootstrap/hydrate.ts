@@ -1,14 +1,23 @@
+import Decimal from "decimal.js";
 import {prisma} from "db";
+import { clampZero, safeDecimal, toDecimalOrZero } from "../utils/decimal";
 import {
   setOrderBook,
   addMarketToBaseToken,
   getOrderBook,
+  getOrCreateBookPriceLevel,
   mirrorOrderBookDepth,
   MirrorOpenOrder,
 } from "../state/orderbooks";
 import { setBalance } from "../state/balances";
+import { flushDirtyBalances } from "../streams/publisher";
 import { setPosition, getPositionKey } from "../state/positions";
-import type { OrderBook, Position, PriceLevel } from "../types";
+import type {
+  MirroredOpenOrderInput,
+  OrderBook,
+  Position,
+  PriceLevel,
+} from "../types";
 import type { OrderAcceptedPayload } from "common";
 
 export async function bootstrapEngine(): Promise<void> {
@@ -77,22 +86,21 @@ const postions = await prisma.position.findMany({
 });
 
 for( const p of postions ){
-  const numSize = parseFloat(p.size);
-  if(!numSize || numSize === 0 ) continue ;
+  const dSize = safeDecimal(p.size);
+  if (!dSize || dSize.isZero()) continue;
 
-
-  const side = numSize>0 ? "LONG" : "SHORT";
-  const absQty = Math.abs(numSize).toString();
-  const lev = p.leverage > 0 ? p.leverage : 1 ;
-  const notional = Math.abs(numSize)*parseFloat(p.entryPrice);
-  const margin = (notional/lev).toString();
+  const side = dSize.gt(0) ? "LONG" : "SHORT";
+  const dAbsQty = dSize.abs();
+  const lev = p.leverage > 0 ? p.leverage : 1;
+  const dNotional = dAbsQty.times(toDecimalOrZero(p.entryPrice));
+  const margin = dNotional.dividedBy(lev).toString();
   
   const positionObj : Position ={
 
     userId : p.userId,
     marketId : p.marketId,
     side ,
-    qty : absQty,
+    qty : dAbsQty.toString(),
     baseToken : p.market.baseToken,
     entryPrice :p.entryPrice,
     margin ,
@@ -133,29 +141,24 @@ for(const o of restingOrders){
         continue;
     }
 
-    const targetSide = o.orderSide === "BID" ? book.bids : book.asks ;
-    const priceKey = o.price; 
+    const targetSide = o.orderSide === "BID" ? "BID" : "ASK";
+    const priceKey = o.price;
 
-    let level = targetSide.get(priceKey);
-    if(!level){
-     level={   // we create  the level if it does not exist
-        totalQty : "0",
-        orders : []  ,
-    };
+    // use shared level helper so hydrated levels match the cached sorted ladder helper bro
+    const level = getOrCreateBookPriceLevel(book, targetSide, priceKey);
 
-    
-    targetSide.set(priceKey,level);
+const dUnexecutedQty = clampZero(
+  toDecimalOrZero(o.qty).minus(toDecimalOrZero(o.filledQty)),
+);
 
-}
+if (dUnexecutedQty.lte(0)) continue;
 
-const unexecutedQty = parseFloat(o.qty) - parseFloat(o.filledQty);
-
-if(unexecutedQty <= 0 ) continue ;
-
-const notional = parseFloat(o.qty) * parseFloat(o.price);
-const calculatedLeverage = parseFloat(o.initialMargin) > 0 
-  ? Math.round(notional / parseFloat(o.initialMargin)).toString() 
-  : "1";
+const dNotional = toDecimalOrZero(o.qty).times(toDecimalOrZero(o.price));
+const dInitialMargin = safeDecimal(o.initialMargin);
+const calculatedLeverage =
+  dInitialMargin && dInitialMargin.gt(0)
+    ? Decimal.round(dNotional.dividedBy(dInitialMargin)).toString()
+    : "1";
 
 // this was just for one order here 
 level.orders.push({
@@ -168,9 +171,9 @@ level.orders.push({
     reduceOnly : o.reduceOnly,
 });
 
-level.totalQty = (parseFloat(level.totalQty) + unexecutedQty).toString();
+level.totalQty = toDecimalOrZero(level.totalQty).plus(dUnexecutedQty).toString();
 
-const payload : any = {
+const payload: MirroredOpenOrderInput = {
       orderId: o.id,
       userId: o.userId,
       marketId: o.marketId,
@@ -197,6 +200,9 @@ for(const m of markets){
     mirrorOrderBookDepth(m.id);
 }
 
-console.log(`engine is also mirred to the backend now lets move ahead now`);
+    // flush all hydrated wallet hashes in one batch before engine startup finishes
+    await flushDirtyBalances();
+
+    console.log(`engine is also mirred to the backend now lets move ahead now`);
 
 }

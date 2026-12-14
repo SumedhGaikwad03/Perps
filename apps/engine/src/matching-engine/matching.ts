@@ -10,6 +10,10 @@ import type { DbEventEntry, OpenOrder, PriceLevel } from "../types";
 import Decimal from "decimal.js";
 import {
   getOrderBook,
+  getSortedBookPrices,
+  getOrCreateBookPriceLevel,
+  deleteBookPriceLevel,
+  getUserOpenOrdersMap,
   getOrCreateBalance,
   setBalance,
   getBalance,
@@ -23,37 +27,43 @@ import { flushDbEvents, publisher } from "../streams/publisher";
 import { updatePositionFills, computeLiquidationPrice } from "../positions";
 import { DEFAULT_TRADE_FEE_RATE, INSURANCE_FUND_USER_ID } from "../config";
 import { creditInsuranceFund } from "../risk";
+import { clampZero, safeDecimal, toDecimalOrZero } from "../utils/decimal";
 
 // small helper so both maker and taker fees run through one clean path bro
 // clamps to available_bal so all-in 100% margin orders never go negative or mint fake cash
 function collectTradeFee(
   traderUserId: string,
-  notionalUsd: number,
-): { fee: number; events: DbEventEntry[] }  {
-  // if the bal of the trader is gone to 0 after making a trade then we will not chagre the trader as that would result in 
-  // in the minting of fake money in the system 
-  if (traderUserId === INSURANCE_FUND_USER_ID || notionalUsd <= 0) {
-    return { fee: 0, events: [] };
+  notionalUsd: Decimal.Value,
+): { fee: Decimal; events: DbEventEntry[] } {
+  // if the bal of the trader is gone to 0 after making a trade then we will not chagre the trader as that would result in
+  // in the minting of fake money in the system
+  const dNotional = safeDecimal(notionalUsd);
+  if (
+    traderUserId === INSURANCE_FUND_USER_ID ||
+    !dNotional ||
+    dNotional.lte(0)
+  ) {
+    return { fee: new Decimal(0), events: [] };
   }
 
   const bal = getBalance(traderUserId);
-  if (!bal) return {fee : 0 , events : []};
+  if (!bal) return { fee: new Decimal(0), events: [] };
 
-  const avail = parseFloat(bal.available_bal);
-  const rawFee = notionalUsd * DEFAULT_TRADE_FEE_RATE;
-  // we make sure that the user never has negative fees in the system 
-  const actualFee = Math.min(avail, rawFee);
+  const dAvail = toDecimalOrZero(bal.available_bal);
+  const dRawFee = dNotional.times(DEFAULT_TRADE_FEE_RATE);
+  // we make sure that the user never has negative fees in the system
+  const dActualFee = Decimal.min(dAvail, dRawFee);
 
-  if (actualFee <= 0) return { fee : 0 , events : []};
+  if (dActualFee.lte(0)) return { fee: new Decimal(0), events: [] };
 
-  const updatedAvail = (avail - actualFee).toString();
+  const updatedAvail = dAvail.minus(dActualFee).toString();
   setBalance(traderUserId, {
     available_bal: updatedAvail,
     locked_bal: bal.locked_bal,
   });
 
-   return {
-    fee: actualFee,
+  return {
+    fee: dActualFee,
     events: [
       {
         eventType: "WALLET_UPDATE",
@@ -63,8 +73,8 @@ function collectTradeFee(
           amountLocked: bal.locked_bal,
         },
       },
-       // flattenthe array here 
-      ...creditInsuranceFund(actualFee),
+      // flattenthe array here
+      ...creditInsuranceFund(dActualFee),
     ],
   };
 }
@@ -82,29 +92,30 @@ export async function executeMatchingFunction(
   const { userId, marketId, side, qty, price, orderType, leverage, orderId } =
     command;
 
-    const dbEvents: DbEventEntry[] = externalDbEvents ?? [];
-    const snapshotUsers = new Set<string>([userId]);
+  const dbEvents: DbEventEntry[] = externalDbEvents ?? [];
+  const snapshotUsers = new Set<string>([userId]);
 
   // time to destruture the counts here
 
   const dQty = new Decimal(qty);
-  const numQty = dQty.toNumber();
 
   const book = getOrderBook(marketId);
 
-  const userLeverage = parseFloat(leverage);
+  const dLeverage = safeDecimal(leverage) ?? new Decimal(1);
 
   if (!book) {
     // we here are essentially returing a string that resolves to a promise
     return "book not found broo";
   }
 
-  const numPrice = price ? parseFloat(price) : book.lastTradedPrice;
+  const dPrice = price
+    ? (safeDecimal(price) ?? new Decimal(0))
+    : new Decimal(book.lastTradedPrice);
+  const numPrice = dPrice.toNumber();
 
   // the logic for matching order is as follows
 
   let dRemaningQty = dQty;
-  let remaningQty = numQty;
 
   // this is an fills array that will execute once in the lifecycle as how many orders can it eat in the orderbook
   // we define this array as for the the current fills that are happeining
@@ -129,68 +140,92 @@ export async function executeMatchingFunction(
   // we extract the type of order and then also find the matching sode that we would swap our order with
   // bid is an buy order here tbh 
   const isBid = side === "BID";
-
+  const opposingSide: "BID" | "ASK" = isBid ? "ASK" : "BID";
   const opposingBook = isBid ? book.asks : book.bids;
 
-  const sortedPrices = Array.from(opposingBook.keys()).sort((a, b) => {
-    // if our bid is true we sort the prices in ascending as ask are sorted ascending and bids are sorts decending
+  // pull cached sorted price keys instead of copying & sorting opposingBook.keys() on every order bro
+  const sortedPrices = getSortedBookPrices(book, opposingSide);
 
-    return isBid
-      ? parseFloat(a) - parseFloat(b)
-      : parseFloat(b) - parseFloat(a);
-  });
+  // check top-of-book in O(1) so non-crossing passive limit orders skip FOK checks & loop cloning bro
+  const bestOpposingPrice = sortedPrices.length > 0 ? parseFloat(sortedPrices[0]!) : NaN;
+  const canCrossBook =
+    sortedPrices.length > 0 &&
+    (orderType === "MARKET" ||
+      (isBid ? bestOpposingPrice <= numPrice : bestOpposingPrice >= numPrice));
 
   // we check the orderType as fok is possible or not here
 
   if (command.timeInForce === "FOK") {
-    let available_qty = 0;
+    let dAvailableQty = new Decimal(0);
 
-    for (const priceKey of sortedPrices) {
-      // current level price
-      const levelprice = Number(priceKey);
-
-      if (orderType === "LIMIT") {
-        if (isBid && levelprice > numPrice) break;
-        if (!isBid && levelprice < numPrice) break;
-      }
-      // lets start with extracting the first level as
-
-      const level = opposingBook.get(priceKey);
-
-      if (!level) {
-        continue;
-      }
-
-      // skip our own resting orders in FOK check since STP will cancel them instead of filling bro
-      for (const o of level.orders) {
-        if (o.userId === userId) continue;
-        const rem = parseFloat(o.qty) - parseFloat(o.filledQty || "0");
-        if (rem > 0) available_qty += rem;
+    if (canCrossBook) {
+      // find any levels containing our own resting orders so clean levels read level.totalQty in O(1) bro
+      const takerOpenOrders = getUserOpenOrdersMap(userId);
+      let takerSelfPrices: Set<string> | null = null;
+      if (takerOpenOrders && takerOpenOrders.size > 0) {
+        for (const openOrder of takerOpenOrders.values()) {
+          if (openOrder.marketId !== marketId || openOrder.price == null) continue;
+          const openSide = openOrder.orderSide || openOrder.side;
+          if (openSide === opposingSide) {
+            if (!takerSelfPrices) takerSelfPrices = new Set<string>();
+            takerSelfPrices.add(String(openOrder.price));
+          }
+        }
       }
 
-      if (available_qty >= numQty) {
-        break;
-      }
+      for (const priceKey of sortedPrices) {
+        // current level price
+        const levelprice = Number(priceKey);
 
+        if (orderType === "LIMIT") {
+          if (isBid && levelprice > numPrice) break;
+          if (!isBid && levelprice < numPrice) break;
+        }
+        // lets start with extracting the first level as
+
+        const level = opposingBook.get(priceKey);
+
+        if (!level) {
+          continue;
+        }
+
+        if (takerSelfPrices?.has(priceKey)) {
+          // skip our own resting orders in FOK check since STP will cancel them instead of filling bro
+          for (const o of level.orders) {
+            if (o.userId === userId) continue;
+            const dRem = clampZero(
+              toDecimalOrZero(o.qty).minus(toDecimalOrZero(o.filledQty)),
+            );
+            if (dRem.gt(0)) dAvailableQty = dAvailableQty.plus(dRem);
+          }
+        } else {
+          const dLvlQty = toDecimalOrZero(level.totalQty);
+          if (dLvlQty.gt(0)) dAvailableQty = dAvailableQty.plus(dLvlQty);
+        }
+
+        if (dAvailableQty.gte(dQty)) {
+          break;
+        }
+      }
     }
 
     // even at this point the availble qty is not enough to make the order
     // worth it to take this order now
-    if (available_qty < numQty) {
+    if (dAvailableQty.lt(dQty)) {
 
       // TO MAKE THE TAKER GET BACK HIS COLLATERAL AS
 
       const bal = getOrCreateBalance(userId);
 
-      const marginToUnlock = command.reduceOnly
-        ? 0
-        : (numQty * numPrice) / userLeverage;
+      const dMarginToUnlock = command.reduceOnly
+        ? new Decimal(0)
+        : dQty.times(dPrice).dividedBy(dLeverage);
 
-      const newAvail = (
-        parseFloat(bal.available_bal) + marginToUnlock
-      ).toString();
-      const newLocked = (
-        parseFloat(bal.locked_bal) - marginToUnlock
+      const newAvail = toDecimalOrZero(bal.available_bal)
+        .plus(dMarginToUnlock)
+        .toString();
+      const newLocked = clampZero(
+        toDecimalOrZero(bal.locked_bal).minus(dMarginToUnlock),
       ).toString();
 
       setBalance(userId, {
@@ -228,11 +263,13 @@ export async function executeMatchingFunction(
 
   // now we have to check for ioc
 
-  for (const priceKey of sortedPrices) {
+  // walk a shallow snapshot of the cached ladder so level deletions dont shift indexes mid-loop bro
+  if (canCrossBook) {
+  for (const priceKey of [...sortedPrices]) {
     // THIS LOOP WILL KEEP ON FILLING ORDER UNITL THE REMANING QTY IS ZERO OR THREE ARE NO SUTABLE ORDERS TO SWAP AGAINST
 
     // this remaing qty is for the current order that the user has
-    if (remaningQty <= 0) {
+    if (dRemaningQty.lte(0)) {
       break;
     } 
     const levelPrice = parseFloat(priceKey); // WE HAVE THE CURRENT BEST PRICE
@@ -277,16 +314,17 @@ export async function executeMatchingFunction(
 
         const makerBal = getBalance(userId);
         if (makerBal && !restingOrder.reduceOnly) {
-          const proratedLocked =
-            (dRestingRemaining.toNumber() * levelPrice) /
-            parseFloat(restingOrder.leverage || "1");
-          const unlock = Math.min(
-            proratedLocked,
-            parseFloat(makerBal.locked_bal || "0"),
-          );
-          if (unlock > 0) {
-            const newAvail = (parseFloat(makerBal.available_bal) + unlock).toString();
-            const newLocked = Math.max(0, parseFloat(makerBal.locked_bal) - unlock).toString();
+          const dMakerLev = toDecimalOrZero(restingOrder.leverage || "1");
+          const dProratedLocked = dRestingRemaining
+            .times(priceKey)
+            .dividedBy(dMakerLev.gt(0) ? dMakerLev : 1);
+          const dMakerLocked = toDecimalOrZero(makerBal.locked_bal);
+          const dUnlock = Decimal.min(dProratedLocked, dMakerLocked);
+          if (dUnlock.gt(0)) {
+            const newAvail = toDecimalOrZero(makerBal.available_bal)
+              .plus(dUnlock)
+              .toString();
+            const newLocked = clampZero(dMakerLocked.minus(dUnlock)).toString();
             setBalance(userId, { available_bal: newAvail, locked_bal: newLocked });
             dbEvents.push({
               eventType: "WALLET_UPDATE",
@@ -320,7 +358,7 @@ export async function executeMatchingFunction(
 
         // delete empty price level before continue so zombie 0.000 levels never linger in book bro
         if (priceLevel.orders.length === 0) {
-          opposingBook.delete(priceKey);
+          deleteBookPriceLevel(book, opposingSide, priceKey);
         }
 
         continue;
@@ -332,7 +370,6 @@ export async function executeMatchingFunction(
         break;
       }
 
-      const matchQty = dMatchQty.toNumber();
       const dMakerRemainingMargin = new Decimal(
         restingOrder.lockedMargin || "0",
       );
@@ -367,7 +404,6 @@ export async function executeMatchingFunction(
 
       // this is the updation in the user remaing qty of the original order
       dRemaningQty = dRemaningQty.minus(dMatchQty);
-      remaningQty = dRemaningQty.toNumber();
 
       // now the reduce the volume at the sitting order here
       const newTotalQty = Decimal.max(
@@ -427,9 +463,10 @@ export async function executeMatchingFunction(
       // if all the oders at the order book are eaten then we delete that price level
       // a price level is how much order sit at the price level is (price : (total Qty & orders[])) ;
       if (priceLevel?.orders.length == 0) {
-        opposingBook.delete(priceKey);
+        deleteBookPriceLevel(book, opposingSide, priceKey);
       }
     }
+  }
   }
   // update the last traded price with the most recent fills (temp array for this cycle ) in the table
 
@@ -451,37 +488,34 @@ export async function executeMatchingFunction(
     for (const fill of fills) {
       // as we have to proccess each fill and update the postion for each of the party (maker/taker)
 
-      const fillQty = parseFloat(fill.qty);
-      const fillPrice = parseFloat(fill.price);
-      const makerLeverage = parseFloat(fill.makerUserLeverage);
+      const dFillQty = new Decimal(fill.qty);
+      const dFillPrice = new Decimal(fill.price);
       // now we have extracted the makerLeverage form the fills
 
       // tem to release the makerLocked balance
       const makerBal = getBalance(fill.makerUserId);
 
-      const makerMarginToRealase = parseFloat(fill.makerMarginToRealase);
+      const dMakerMarginToRelease = toDecimalOrZero(fill.makerMarginToRealase);
 
-      if (makerBal && makerMarginToRealase > 0) {
+      if (makerBal && dMakerMarginToRelease.gt(0)) {
         // clamp to 0 so maker locked balance never drops negative on partial/edge fills
-        const updatedLockedBalance = Math.max(
-          0,
-          parseFloat(makerBal.locked_bal) - makerMarginToRealase,
-        );
+        const updatedLockedBalance = clampZero(
+          toDecimalOrZero(makerBal.locked_bal).minus(dMakerMarginToRelease),
+        ).toString();
 
         // we also have to set the makers balances now in the memory now that is done now
         setBalance(fill.makerUserId, {
           available_bal: makerBal.available_bal,
-          locked_bal: updatedLockedBalance.toString(),
+          locked_bal: updatedLockedBalance,
         });
 
         // queue maker locked-balance unlock into dbEvents batch
         dbEvents.push({
-          eventType : "WALLET_UPDATE",
-          payload : {
-            userId: 
-            fill.makerUserId,
-          amountAvail: makerBal.available_bal,
-          amountLocked : updatedLockedBalance.toString(),
+          eventType: "WALLET_UPDATE",
+          payload: {
+            userId: fill.makerUserId,
+            amountAvail: makerBal.available_bal,
+            amountLocked: updatedLockedBalance,
           },
         });
       }
@@ -496,7 +530,7 @@ export async function executeMatchingFunction(
         takerSide,
         fill.qty,
         fill.price,
-        userLeverage.toString(),
+        dLeverage.toString(),
         dbEvents,
       );
 
@@ -507,14 +541,14 @@ export async function executeMatchingFunction(
         makerSide,
         fill.qty,
         fill.price,
-        makerLeverage.toString(),
+        fill.makerUserLeverage,
         dbEvents,
       );
 
       // take a tiny 0.02% cut from the maker after position fills finish so closing trades can pay out of released pnl
       const makerFeeResult = collectTradeFee(
         fill.makerUserId,
-        fillQty * fillPrice,
+        dFillQty.times(dFillPrice),
       );
       fill.makerFee = makerFeeResult.fee.toString();
 
@@ -581,7 +615,6 @@ export async function executeMatchingFunction(
   finalStatus = "OPEN";
 
   const dExecutedQty = dQty.minus(dRemaningQty);
-  const exuctedQty = dExecutedQty.toNumber();
   const executedQtyStr = dExecutedQty.toString();
   const remaningQtyStr = dRemaningQty.toString();
 
@@ -595,30 +628,19 @@ export async function executeMatchingFunction(
       finalStatus = dExecutedQty.gt(0) ? "PARTIALLY_FILLED" : "OPEN";
 
       // all the unfinished limit order must sit on the same side of the order book for all
-      const targetSide = isBid ? book.bids : book.asks;
+      const targetSideName: "BID" | "ASK" = isBid ? "BID" : "ASK";
 
       // this is the price that the order was places upon
       const restingPrice = price!;
 
-      // get all the orders at the that level & we add volume to that level
-      let level = targetSide.get(restingPrice);
-
-      if (!level) {
-        // if current price level does not exist then we create our own price
-        // this is the
-        level = {
-          totalQty: "0",
-          orders: [],
-        };
-
-        targetSide.set(restingPrice, level);
-      }
+      // create/fetch level through helper so the cached sorted price ladder updates incrementally bro
+      const level = getOrCreateBookPriceLevel(book, targetSideName, restingPrice);
       // if the that
 
       //pushing our order to the level that was needed
       const restingMarginLocked = command.reduceOnly
         ? "0"
-        : ((remaningQty * numPrice) / userLeverage).toString();
+        : dRemaningQty.times(dPrice).dividedBy(dLeverage).toString();
       // currently the order sits on the orderbook so we have to push that order to the in memory array of open positions
       //
       level.orders.push({
@@ -626,7 +648,7 @@ export async function executeMatchingFunction(
         originalOrderId: orderId,
         qty: dQty.toString(),
         filledQty: executedQtyStr,
-        leverage: userLeverage.toString(),
+        leverage: dLeverage.toString(),
         lockedMargin: restingMarginLocked,
         reduceOnly: Boolean(command.reduceOnly),
       });
@@ -638,27 +660,27 @@ export async function executeMatchingFunction(
         .toString();
     } else {
       // THIS IS WHEN THE  limit ioc is here
-      finalStatus = exuctedQty > 0 ? "PARTIALLY_FILLED" : "CANCELLED";
+      finalStatus = dExecutedQty.gt(0) ? "PARTIALLY_FILLED" : "CANCELLED";
 
       // calculate collateral locked for unfullfiled portain
       // there is no point in holding the unused margin in this
 
-      const unusedMargin = command.reduceOnly
-        ? 0
-        : (remaningQty * numPrice) / userLeverage;
+      const dUnusedMargin = command.reduceOnly
+        ? new Decimal(0)
+        : dRemaningQty.times(dPrice).dividedBy(dLeverage);
 
-      if (unusedMargin > 0) {
+      if (dUnusedMargin.gt(0)) {
         const latestBalance = getBalance(userId);
-
-        setBalance(userId, {
-          available_bal: (
-            parseFloat(latestBalance!.available_bal) + unusedMargin
-          ).toString(),
-          locked_bal: Math.max(
-            0,
-            parseFloat(latestBalance!.locked_bal) - unusedMargin,
-          ).toString(),
-        });
+        if (latestBalance) {
+          setBalance(userId, {
+            available_bal: toDecimalOrZero(latestBalance.available_bal)
+              .plus(dUnusedMargin)
+              .toString(),
+            locked_bal: clampZero(
+              toDecimalOrZero(latestBalance.locked_bal).minus(dUnusedMargin),
+            ).toString(),
+          });
+        }
       }
     }
   }
@@ -666,35 +688,33 @@ export async function executeMatchingFunction(
   // now we unlock the collateral for the taker as well because the filled amount is now part of the postion
   // and if there was price improvment refund we send that back to available bal
   if (fills.length > 0 && !command.reduceOnly) {
-    const totalActualSpend = fills.reduce(
+    const dTotalActualSpend = fills.reduce(
       (sum, f) =>
-        sum + (parseFloat(f.qty) * parseFloat(f.price)) / userLeverage,
-      0,
+        sum.plus(new Decimal(f.qty).times(f.price).dividedBy(dLeverage)),
+      new Decimal(0),
     );
 
     // the num price is not nessaryly the corret methos its a rough estimation of the spends this num price is
     // the last traded price in the system
-    const expectedSpent = (exuctedQty * numPrice) / userLeverage;
+    const dExpectedSpent = dExecutedQty.times(dPrice).dividedBy(dLeverage);
 
-    const priceImprovementRefund = Math.max(
-      0,
-      expectedSpent - totalActualSpend,
+    const dPriceImprovementRefund = clampZero(
+      dExpectedSpent.minus(dTotalActualSpend),
     );
 
     const latestBalance = getOrCreateBalance(userId);
 
     // release the executed margin from locked bal since it now lives in postions
     // and add the price improvment refund back to avail balance
-    const newLockedBal = Math.max(
-      0,
-      parseFloat(latestBalance.locked_bal) -
-        totalActualSpend -
-        priceImprovementRefund,
+    const newLockedBal = clampZero(
+      toDecimalOrZero(latestBalance.locked_bal)
+        .minus(dTotalActualSpend)
+        .minus(dPriceImprovementRefund),
     ).toString();
 
-    const newAvailBal = (
-      parseFloat(latestBalance.available_bal) + priceImprovementRefund
-    ).toString();
+    const newAvailBal = toDecimalOrZero(latestBalance.available_bal)
+      .plus(dPriceImprovementRefund)
+      .toString();
 
     setBalance(userId, {
       available_bal: newAvailBal,
@@ -727,9 +747,9 @@ export async function executeMatchingFunction(
   const isInternalRiskClose = loopbackId === "";
   if (fills.length > 0 && !isInternalRiskClose) {
     for (const fill of fills) {
-      const fillNotional = parseFloat(fill.qty) * parseFloat(fill.price);
-      const takerFeePaid = await collectTradeFee(userId, fillNotional);
-      fill.takerFee = takerFeePaid.toString();
+      const dFillNotional = new Decimal(fill.qty).times(fill.price);
+      const takerFeePaid = collectTradeFee(userId, dFillNotional);
+      fill.takerFee = takerFeePaid.fee.toString();
 
       dbEvents.push(...takerFeePaid.events);
     }
@@ -737,13 +757,13 @@ export async function executeMatchingFunction(
   // the full order is now completed its order
 
   const remainingOrderMargin =
-    orderType === "LIMIT" && remaningQty > 0 && !command.reduceOnly
-      ? (numQty * numPrice) / userLeverage
-      : 0;
+    orderType === "LIMIT" && dRemaningQty.gt(0) && !command.reduceOnly
+      ? dQty.times(dPrice).dividedBy(dLeverage).toString()
+      : "0";
 
   const initialMargin = command.reduceOnly
-    ? 0
-    : (numQty * numPrice) / userLeverage;
+    ? "0"
+    : dQty.times(dPrice).dividedBy(dLeverage).toString();
 
   const OrderAcceptedPayload: OrderAcceptedPayload = {
     orderId,
@@ -755,8 +775,8 @@ export async function executeMatchingFunction(
     qty,
     timeInForce: command.timeInForce,
     reduceOnly: Boolean(command.reduceOnly),
-    initialMargin: initialMargin.toString(),
-    lockedMargin: remainingOrderMargin.toString(),
+    initialMargin,
+    lockedMargin: remainingOrderMargin,
     status: finalStatus === "CANCELLED" ? "CANCELLED" : "OPEN",
   };
   // this is we havt to tell the user that the order is done and is ready a that info should go to the
@@ -789,7 +809,7 @@ export async function executeMatchingFunction(
       ...OrderAcceptedPayload,
       filledQty: executedQtyStr,
       status: dExecutedQty.gt(0) ? "PARTIALLY_FILLED" : "OPEN",
-    } as any);
+    });
   } else {
     // If order was IOC, FOK, MARKET, or 100% FILLED, ensure it does not sit in open_orders mirror
     DeleteMirrordOpenOrder(userId, orderId);

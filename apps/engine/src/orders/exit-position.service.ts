@@ -1,5 +1,7 @@
+import Decimal from "decimal.js";
 import type { toEngine } from "common";
-import type { DbEventEntry } from "../types";
+import type { DbEventEntry, EngineAckClient } from "../types";
+import { safeDecimal } from "../utils/decimal";
 import { STREAM_KEY, ENGINE_GROUP } from "../config";
 import { getOrderBook, getPosition } from "../state";
 import { publisher } from "../streams/publisher";
@@ -34,22 +36,23 @@ export async function executeReverseCloseOrder(params: {
   const posKey = `${userId}:${marketId}`;
   const Position = getPosition(posKey);
 
-  if (!Position || parseFloat(Position.qty) <= 0) {
+  const dCurrentPosQty = safeDecimal(Position?.qty);
+
+  if (!Position || !dCurrentPosQty || dCurrentPosQty.lte(0)) {
     return { executed: false, error: "YOUR_POSITION_IN_MARKET_NOT_FOUND_BRO" };
   }
 
   // now we have the postion with us lets now start to make the order that will work on the create order
   // endpoint here lets start
-  const currentPositionQty = parseFloat(Position.qty);
-  const currentRequestedQty = qty ? parseFloat(qty) : currentPositionQty;
+  const dRequestedQty = qty ? safeDecimal(qty) : dCurrentPosQty;
 
-  if (!Number.isFinite(currentRequestedQty) || currentRequestedQty <= 0) {
+  if (!dRequestedQty || dRequestedQty.lte(0)) {
     return { executed: false, error: "INVALID_EXIT_QTY_BRO" };
   }
 
   const exitSide = Position.side === "LONG" ? "ASK" : "BID";
 
-  const exitQty = Math.min(currentRequestedQty, currentPositionQty);
+  const dExitQty = Decimal.min(dRequestedQty, dCurrentPosQty);
 
   // now we have all the things to create an syntetic order
   // The terms as ioc and fok is not implemented in the engine yet we have to do that
@@ -59,7 +62,7 @@ export async function executeReverseCloseOrder(params: {
     marketId,
     userId,
     side: exitSide,
-    qty: exitQty.toString(),
+    qty: dExitQty.toString(),
     price: limitPrice,
     leverage: Position.leverage || "1",
     reduceOnly: true,
@@ -78,8 +81,7 @@ export async function handleExitPosition(
   command: Extract<toEngine, { messageType: "EXIT_POSITION" }>,
   loopbackId: string,
   streamEntryId: string,
-  // we import the entire redis client instance altogether
-  clientRead: { xAck: (key: string, group: string, id: string) => Promise<any> },
+  clientRead: EngineAckClient,
 ): Promise<void> {
   // this mesage type is basiclly an call back to the the create order type as that this is essentially
   // an aggresive order that is for the market side and with the reduce only set to true
