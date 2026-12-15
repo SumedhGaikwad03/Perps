@@ -17,7 +17,7 @@ import {
   isLoopbackRejected,
   loopback,
   loopbackClient,
-} from "../src/loopback";
+} from "../src/services/loopback";
 import {
   adminMiddleware,
   authMiddleware,

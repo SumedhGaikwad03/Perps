@@ -9,7 +9,7 @@ For broader architectural context, see [apps/backend Documentation](file:///c:/U
 ## Key Features
 
 * **User Authentication**: Bun native password hashing (`Bun.password.hash`) and 8-hour JWT issuance.
-* **Per-Instance Engine RPC (`src/loopback.ts`)**: Publishes commands to the durable Redis Stream (`engine`) and receives correlated replies over per-instance Redis Pub/Sub (`pub:backend:<instanceId>`) with a 10-second timeout and graceful shutdown drain.
+* **Per-Instance Engine RPC (`src/services/loopback.ts`)**: Publishes commands to the durable Redis Stream (`engine`) and receives correlated replies over per-instance Redis Pub/Sub (`pub:backend:<instanceId>`) with a 10-second timeout and graceful shutdown drain.
 * **Low-Latency Snapshot Reads**: Serves L2 orderbook depth, mark prices, and `/user/live` snapshots directly from Redis Hashes without hitting the matching engine.
 * **CORS & Error Handling**: Configured CORS origins and Express 5 global error handling.
 

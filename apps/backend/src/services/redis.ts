@@ -1,5 +1,5 @@
 import { createClient } from "redis";
-import { getRedisUrl } from "./config";
+import { getRedisUrl } from "../config";
 
 // shared non-blocking redis client for HTTP route reads (kept separate from loopback pub/sub)
 export const redisClient = createClient({

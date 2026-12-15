@@ -8,7 +8,7 @@ import {
   type orderSide,
   type toEngine,
 } from "common";
-import { isLoopbackRejected, loopback } from "./loopback";
+import { isLoopbackRejected, loopback } from "./services/loopback";
 import type { EngineLoopbackSuccess } from "./types";
 
 export interface ValidatedCreateOrder {

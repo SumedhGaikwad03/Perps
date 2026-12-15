@@ -10,13 +10,17 @@ import {
   getCorsOrigins,
   getJwtSecret,
 } from "./src/config";
-import { closeLoopback, drainLoopback, initLoopback } from "./src/loopback";
-import { closeRedis, connectRedis } from "./src/redis";
-import { authRouter } from "./src/routes/auth.routes";
-import { collateralRouter } from "./src/routes/collateral.routes";
-import { marketRouter } from "./src/routes/market.routes";
-import { orderRouter } from "./src/routes/order.routes";
-import { userRouter } from "./src/routes/user.routes";
+import {
+  closeLoopback,
+  drainLoopback,
+  initLoopback,
+} from "./src/services/loopback";
+import { closeRedis, connectRedis } from "./src/services/redis";
+import { authRouter } from "./src/routes/auth";
+import { collateralRouter } from "./src/routes/collateral";
+import { marketRouter } from "./src/routes/markets";
+import { orderRouter } from "./src/routes/orders";
+import { userRouter } from "./src/routes/user";
 import { sendError } from "./src/validation";
 
 const app = express();

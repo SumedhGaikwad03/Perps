@@ -6,9 +6,9 @@ import {
   redisHashKeys,
   type DepthSnapshotPayload,
 } from "common";
-import { isLoopbackRejected, loopback } from "../loopback";
+import { isLoopbackRejected, loopback } from "../services/loopback";
 import { adminMiddleware } from "../middleware/auth";
-import { redisClient, safeJsonParse } from "../redis";
+import { redisClient, safeJsonParse } from "../services/redis";
 import {
   DEFAULT_MARKET_SNAPSHOT,
   computeMarket24hStats,

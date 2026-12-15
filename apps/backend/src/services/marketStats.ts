@@ -7,7 +7,7 @@ import {
   safeDecimal,
   type DepthSnapshotPayload,
 } from "common";
-import { redisClient, safeJsonParse } from "../redis";
+import { redisClient, safeJsonParse } from "./redis";
 import type { MarketLiveSnapshot } from "../types";
 
 export const DEFAULT_MARKET_SNAPSHOT: MarketLiveSnapshot = {

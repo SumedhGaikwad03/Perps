@@ -10,13 +10,13 @@ import {
   LOOPBACK_TIMEOUT_MS,
   SHUTDOWN_DRAIN_TIMEOUT_MS,
   getRedisUrl,
-} from "./config";
+} from "../config";
 import { closeRedisClient } from "./redis";
 import type {
   EngineLoopbackRejected,
   EngineLoopbackReply,
   EngineLoopbackSuccess,
-} from "./types";
+} from "../types";
 
 // unique id per backend process so engine pub/sub replies always return to the caller holding the promise
 const INSTANCE_ID = randomUUIDv7();

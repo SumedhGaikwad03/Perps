@@ -3,7 +3,7 @@ import { Router } from "express";
 import { REDIS_HASH_DATA_FIELD, redisHashKeys, safeDecimal } from "common";
 import { TRADE_HISTORY_LIMIT } from "../config";
 import { authMiddleware, requireUserId } from "../middleware/auth";
-import { redisClient, safeJsonParse } from "../redis";
+import { redisClient, safeJsonParse } from "../services/redis";
 import type { LiveOpenOrderRecord } from "../types";
 
 export const userRouter = Router();
