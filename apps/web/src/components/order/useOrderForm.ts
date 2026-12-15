@@ -1,10 +1,16 @@
+import { Decimal, safeDecimal, toDecimalOrZero } from "common";
+import type React from "react";
 import { useEffect, useRef, useState } from "react";
-import Decimal from "decimal.js";
 import { getApiErrorMessage, orderService } from "../../services/api";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useMarketStore } from "../../stores/useMarketStore";
 import { useUserStore } from "../../stores/useUserStore";
-import { normalizeDecimal, snapToTick } from "../../utils/format";
+import {
+  formatQty,
+  normalizeDecimal,
+  snapToStep,
+  snapToTick,
+} from "../../utils/format";
 import { estimateLiquidationPrice } from "../../utils/marginMath";
 import {
   calculatePercentageOrderQty,
@@ -31,8 +37,17 @@ export function useOrderForm(selectedPrice?: string | null) {
 
   const activeMarketPosition = findActiveMarketPosition(positions, activeMarket);
   const initializedMarketId = useRef<string | null>(null);
+  const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // If user clicks a row in the orderbook, prefill snapped price.
+  useEffect(() => {
+    return () => {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+    };
+  }, []);
+
+  // prefill snapped price when user clicks a row in the orderbook
   useEffect(() => {
     if (selectedPrice && activeMarket?.tickSize) {
       setPrice(snapToTick(selectedPrice, activeMarket.tickSize));
@@ -41,14 +56,14 @@ export function useOrderForm(selectedPrice?: string | null) {
     }
   }, [selectedPrice, activeMarket?.tickSize]);
 
-  // Default price to snapped markPrice once per market so typing a custom limit price isn't overwritten.
+  // default price to snapped markPrice once per market without clobbering user input
   useEffect(() => {
     if (!activeMarket?.id) return;
     if (initializedMarketId.current === activeMarket.id) return;
 
     const basePrice =
       markPrice || activeMarket.markPrice || activeMarket.lastTradedPrice;
-    if (basePrice && parseFloat(basePrice) > 0) {
+    if (safeDecimal(basePrice)?.gt(0) && basePrice) {
       initializedMarketId.current = activeMarket.id;
       const tick = activeMarket.tickSize || "1";
       setPrice(snapToTick(basePrice, tick));
@@ -64,50 +79,52 @@ export function useOrderForm(selectedPrice?: string | null) {
   const handleMidClick = () => {
     const ob = useMarketStore.getState().orderbook;
     let midVal =
-      markPrice || activeMarket?.markPrice || activeMarket?.lastTradedPrice || "89000";
+      markPrice ||
+      activeMarket?.markPrice ||
+      activeMarket?.lastTradedPrice ||
+      "0";
     const bestBid = ob.bids?.[0]?.[0];
     const bestAsk = ob.asks?.[0]?.[0];
-    if (bestBid && bestAsk) {
-      try {
-        const dMid = new Decimal(bestBid).plus(bestAsk).dividedBy(2);
-        midVal = dMid.toString();
-      } catch (err) {
-        console.warn("[OrderEntry] Invalid orderbook mid price:", {
-          bestBid,
-          bestAsk,
-          err,
-        });
-      }
+    const dBestBid = safeDecimal(bestBid);
+    const dBestAsk = safeDecimal(bestAsk);
+    if (dBestBid && dBestAsk) {
+      midVal = dBestBid.plus(dBestAsk).dividedBy(2).toString();
     }
     const tick = activeMarket?.tickSize || "1";
-    setPrice(snapToTick(midVal, tick));
+    if (safeDecimal(midVal)?.gt(0)) {
+      setPrice(snapToTick(midVal, tick));
+    }
   };
 
-  const currentMarkNum = parseFloat(markPrice || "0");
-  const marketLastPrice = parseFloat(
-    activeMarket?.lastTradedPrice || activeMarket?.markPrice || "0",
+  const dLiveMark = safeDecimal(markPrice);
+  const dMarketLast = safeDecimal(
+    activeMarket?.lastTradedPrice || activeMarket?.markPrice,
   );
-  const fallbackMarketPrice =
-    currentMarkNum > 0
-      ? currentMarkNum
-      : marketLastPrice > 0
-      ? marketLastPrice
-      : 89000;
-  const effectivePrice =
-    orderType === "LIMIT"
-      ? parseFloat(price || "0") > 0
-        ? parseFloat(price)
-        : fallbackMarketPrice
-      : fallbackMarketPrice;
+  const dFallbackPrice = dLiveMark?.gt(0)
+    ? dLiveMark
+    : dMarketLast?.gt(0)
+      ? dMarketLast
+      : new Decimal(0);
 
-  const numericQty = parseFloat(qty || "0");
-  const numericLev = parseFloat(leverage || "1");
-  const notional = effectivePrice * numericQty;
-  const initialMargin = reduceOnly
-    ? 0
-    : numericLev > 0
-    ? notional / numericLev
-    : 0;
+  const dInputPrice = safeDecimal(price);
+  const dEffectivePrice =
+    orderType === "LIMIT" && dInputPrice?.gt(0) ? dInputPrice : dFallbackPrice;
+
+  const dQty = safeDecimal(qty) ?? new Decimal(0);
+  const dRawLev = safeDecimal(leverage);
+  const dLev = dRawLev?.gt(0) ? dRawLev : new Decimal(1);
+
+  const dNotional = dEffectivePrice.times(dQty);
+  const dInitialMargin = reduceOnly
+    ? new Decimal(0)
+    : dNotional.dividedBy(dLev);
+
+  const effectivePrice = dEffectivePrice.toNumber();
+  const numericQty = dQty.toNumber();
+  const numericLev = dLev.toNumber();
+  const notional = dNotional.toNumber();
+  const initialMargin = dInitialMargin.toNumber();
+
   const estLiqPrice = estimateLiquidationPrice(
     side === "BID" ? "LONG" : "SHORT",
     effectivePrice,
@@ -133,16 +150,13 @@ export function useOrderForm(selectedPrice?: string | null) {
     setReduceOnly(checked);
     if (checked && activeMarketPosition) {
       setSide(activeMarketPosition.side === "SHORT" ? "BID" : "ASK");
-      const step = parseFloat(activeMarket?.stepSize || "0.001");
-      const decimals =
-        step < 1 ? (step.toString().split(".")[1] || "").length : 0;
-      setQty(parseFloat(activeMarketPosition.qty).toFixed(decimals));
+      setQty(formatQty(activeMarketPosition.qty, activeMarket?.stepSize));
     }
   };
 
   const handleSelectOrderType = (nextType: "LIMIT" | "MARKET") => {
     setOrderType(nextType);
-    // Market orders cannot rest on the book as GTC, so switch to IOC automatically.
+    // market orders cannot rest on the book as GTC, so switch to IOC automatically
     if (nextType === "MARKET" && timeInForce === "GTC") {
       setTimeInForce("IOC");
     }
@@ -157,8 +171,9 @@ export function useOrderForm(selectedPrice?: string | null) {
       activeMarketPosition,
       marketSymbol: activeMarket?.symbol,
     });
-  const isMarginExceeded =
-    !reduceOnly && initialMargin > parseFloat(wallet.amountAvail || "0");
+
+  const dAvail = toDecimalOrZero(wallet.amountAvail);
+  const isMarginExceeded = !reduceOnly && dInitialMargin.gt(dAvail);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -170,11 +185,11 @@ export function useOrderForm(selectedPrice?: string | null) {
       setError("No active market selected.");
       return;
     }
-    if (numericQty <= 0) {
+    if (!dQty.gt(0)) {
       setError("Quantity must be greater than 0.");
       return;
     }
-    if (orderType === "LIMIT" && parseFloat(price || "0") <= 0) {
+    if (orderType === "LIMIT" && !dInputPrice?.gt(0)) {
       setError("Price must be greater than 0 for Limit orders.");
       return;
     }
@@ -186,8 +201,8 @@ export function useOrderForm(selectedPrice?: string | null) {
       return;
     }
 
-    const availBal = parseFloat(wallet.amountAvail || "0");
-    if (!reduceOnly && initialMargin > availBal) {
+    if (isMarginExceeded) {
+      const availBal = dAvail.toNumber();
       setError(
         `Insufficient available margin ($${availBal.toLocaleString(undefined, { maximumFractionDigits: 2 })} available, $${initialMargin.toLocaleString(undefined, { maximumFractionDigits: 2 })} required). Deposit funds or reduce order size.`,
       );
@@ -197,14 +212,18 @@ export function useOrderForm(selectedPrice?: string | null) {
     setLoading(true);
     setError(null);
     setSuccess(null);
+    if (successTimerRef.current) {
+      clearTimeout(successTimerRef.current);
+      successTimerRef.current = null;
+    }
 
     const finalPrice =
       orderType === "LIMIT"
-        ? snapToTick(normalizeDecimal(price.trim()), activeMarket?.tickSize || "1")
+        ? snapToTick(normalizeDecimal(price.trim()), activeMarket.tickSize || "1")
         : undefined;
-    const finalQty = snapToTick(
+    const finalQty = snapToStep(
       normalizeDecimal(qty.trim()),
-      activeMarket?.stepSize || "0.001",
+      activeMarket.stepSize || "0.001",
     );
 
     try {
@@ -230,7 +249,10 @@ export function useOrderForm(selectedPrice?: string | null) {
         setSuccess(
           `Order submitted: ${res.orderId?.slice(0, 8)}... (${res.result?.status})`,
         );
-        setTimeout(() => setSuccess(null), 3000);
+        successTimerRef.current = setTimeout(() => {
+          successTimerRef.current = null;
+          setSuccess(null);
+        }, 3000);
       }
 
       await fetchLiveUser();

@@ -1,5 +1,5 @@
-import React from "react";
 import { ArrowUpRight, Layers } from "lucide-react";
+import type React from "react";
 import type { Market, Position } from "../../types";
 import { formatQty } from "../../utils/format";
 import {
@@ -17,7 +17,9 @@ interface PortfolioPositionsTableProps {
   onClosePosition: (pos: Position) => void;
 }
 
-export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = ({
+export const PortfolioPositionsTable: React.FC<
+  PortfolioPositionsTableProps
+> = ({
   positions,
   markets,
   activeMarketId,
@@ -36,6 +38,7 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
           </h2>
         </div>
         <button
+          type="button"
           onClick={() => onNavigateToLive()}
           className="text-xs text-accent hover:underline font-bold"
         >
@@ -64,10 +67,10 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
               </tr>
             </thead>
             <tbody className="divide-y divide-borderDark/40">
-              {positions.map((pos, idx) => {
+              {positions.map((pos) => {
                 const marketIdStr = String(pos.marketId || "");
                 const marketObj = markets.find((m) => m.id === marketIdStr);
-                const symbol = marketObj?.symbol || pos.symbol || "BTC_USDC";
+                const symbol = marketObj?.symbol || pos.symbol || "—";
                 const isLong = pos.side === "LONG";
 
                 const markToUse = resolvePositionMarkPrice(
@@ -82,9 +85,13 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
                 const isClosing = closingMarketId === pos.marketId;
 
                 return (
-                  <tr key={pos.marketId || idx} className="hover:bg-surface/50">
+                  <tr
+                    key={marketIdStr || symbol}
+                    className="hover:bg-surface/50"
+                  >
                     <td className="py-3 px-4 font-bold text-white">
                       <button
+                        type="button"
                         onClick={() => onNavigateToLive(symbol)}
                         className="hover:text-accent hover:underline flex items-center gap-1"
                       >
@@ -95,7 +102,9 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
                     <td className="py-3 px-4">
                       <span
                         className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                          isLong ? "bg-bid/10 text-bid" : "bg-ask/10 text-ask"
+                          isLong
+                            ? "bg-bid/10 text-bid"
+                            : "bg-ask/10 text-ask"
                         }`}
                       >
                         {pos.side} {pos.leverage}x
@@ -105,22 +114,41 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
                       {formatQty(pos.qty, marketObj?.stepSize)}
                     </td>
                     <td className="py-3 px-4 text-slate-300">
-                      ${entryNum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      $
+                      {entryNum.toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                      })}
                     </td>
                     <td className="py-3 px-4 text-slate-300">
-                      ${markToUse.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      $
+                      {markToUse.toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                      })}
                     </td>
                     <td className="py-3 px-4 text-ask font-semibold">
-                      ${finalLiq.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      $
+                      {finalLiq.toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                      })}
                     </td>
                     <td className="py-3 px-4 text-slate-300">
-                      ${marginNum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      $
+                      {marginNum.toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                      })}
                     </td>
-                    <td className={`py-3 px-4 font-bold ${isPosProfitable ? "text-bid" : "text-ask"}`}>
-                      {isPosProfitable ? "+" : ""}${pnl.toFixed(2)} ({isPosProfitable ? "+" : ""}{roe.toFixed(2)}%)
+                    <td
+                      className={`py-3 px-4 font-bold ${
+                        isPosProfitable ? "text-bid" : "text-ask"
+                      }`}
+                    >
+                      {isPosProfitable ? "+" : ""}${pnl.toFixed(2)} (
+                      {isPosProfitable ? "+" : ""}
+                      {roe.toFixed(2)}%)
                     </td>
                     <td className="py-3 px-4 text-right">
                       <button
+                        type="button"
                         disabled={isClosing}
                         onClick={() => onClosePosition(pos)}
                         className="rounded border border-ask/40 bg-ask/10 px-2.5 py-1 text-[11px] font-semibold text-ask hover:bg-ask hover:text-white transition disabled:opacity-50"

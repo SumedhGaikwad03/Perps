@@ -1,106 +1,69 @@
-import React, { useEffect, useRef, useState, useMemo } from "react";
-import {
-  createChart,
-  ColorType,
+import type {
   IChartApi,
   ISeriesApi,
-  type UTCTimestamp,
+  UTCTimestamp,
 } from "lightweight-charts";
+import { ColorType, createChart } from "lightweight-charts";
+import { safeDecimal } from "common";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
+import { marketService } from "../../services/api";
 import { useMarketStore } from "../../stores/useMarketStore";
+import type { CandleBar, CandleInterval } from "../../types";
+import {
+  formatCandleResponse,
+  mergeTradeIntoCandles,
+  TIMEFRAME_SECONDS,
+} from "../../utils/candles";
 
-interface CandleBar {
-  time: UTCTimestamp;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-}
-
-const TIMEFRAME_SECONDS: Record<string, number> = {
-  "1m": 60,
-  "5m": 300,
-  "15m": 900,
-  "1h": 3600,
-  "4h": 14400,
-  "1D": 86400,
-};
-
-function aggregateCandles(candles: CandleBar[], intervalSec: number): CandleBar[] {
-  if (intervalSec <= 60 || !candles || candles.length === 0) return candles;
-
-  const buckets = new Map<number, CandleBar>();
-  for (const c of candles) {
-    if (!c || typeof c.time !== "number") continue;
-    const bucketTime = (Math.floor(c.time / intervalSec) * intervalSec) as UTCTimestamp;
-    const existing = buckets.get(bucketTime);
-    if (!existing) {
-      buckets.set(bucketTime, {
-        time: bucketTime,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-      });
-    } else {
-      existing.high = Math.max(existing.high, c.high);
-      existing.low = Math.min(existing.low, c.low);
-      existing.close = c.close;
-    }
-  }
-
-  return Array.from(buckets.values()).sort((a, b) => a.time - b.time);
-}
+const TIMEFRAMES: CandleInterval[] = ["1m", "5m", "15m", "1h", "4h", "1D"];
 
 export const TradingChart: React.FC = () => {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const candlesRef = useRef<CandleBar[]>([]);
-  const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fetchSeqRef = useRef(0);
 
-  const [activeTimeframe, setActiveTimeframe] = useState("1m");
+  const [activeTimeframe, setActiveTimeframe] = useState<CandleInterval>("1m");
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [hasCandles, setHasCandles] = useState(false);
 
-  // we extract specific values so depth book shifts dont re-render this whole chart 
   const activeMarket = useMarketStore((s) => s.activeMarket);
   const markPrice = useMarketStore((s) => s.markPrice);
   const orderbookLastPrice = useMarketStore((s) => s.orderbook.lastTradedPrice);
-  const rawTradePrice = useMarketStore((s) => s.trades[0]?.price);
+  const latestTrade = useMarketStore((s) => s.trades[0]);
 
-  // find the current perp price form trades or orderbook or fallback to markprice 
-  const latestTradePrice = rawTradePrice ? parseFloat(rawTradePrice) : null;
-  const orderbookPrice = orderbookLastPrice ? parseFloat(orderbookLastPrice) : null;
-  const marketPerpPrice = activeMarket?.lastTradedPrice ? parseFloat(activeMarket.lastTradedPrice) : null;
-  const currentMark = parseFloat(markPrice || "0");
+  const activeMarketId = activeMarket?.id;
 
-  // check if a given price is actually sane compared to the oracle mark price bro
-  // if some rogue trade or test order at 150 happened on btc, we dont want it blowing up the chart
-  const isSane = (p: number | null): p is number => {
-    if (!p || p <= 0) return false;
-    if (currentMark > 0) {
-      const diffRatio = Math.abs(p - currentMark) / currentMark;
-      return diffRatio <= 0.25; // price must be within 25% of mark price bro
-    }
-    return true;
-  };
+  const dLiveTrade = safeDecimal(latestTrade?.price);
+  const dBookLast = safeDecimal(orderbookLastPrice);
+  const dMarketLast = safeDecimal(activeMarket?.lastTradedPrice);
+  const dMark = safeDecimal(markPrice);
 
-  const currentPerpPrice = isSane(latestTradePrice)
-    ? latestTradePrice
-    : isSane(orderbookPrice)
-    ? orderbookPrice
-    : isSane(marketPerpPrice)
-    ? marketPerpPrice
-    : (currentMark > 0 ? currentMark : 89000);
+  const currentMark = dMark?.gt(0) ? dMark.toNumber() : 0;
+  const currentPerpPrice = dLiveTrade?.gt(0)
+    ? dLiveTrade.toNumber()
+    : dBookLast?.gt(0)
+      ? dBookLast.toNumber()
+      : dMarketLast?.gt(0)
+        ? dMarketLast.toNumber()
+        : currentMark;
 
-  const spread = currentMark > 0 && currentPerpPrice > 0 ? currentPerpPrice - currentMark : null;
+  const spread =
+    currentMark > 0 && currentPerpPrice > 0
+      ? currentPerpPrice - currentMark
+      : null;
 
+  // initialize chart canvas and ResizeObserver once on mount
   useEffect(() => {
-    if (!chartContainerRef.current) return;
+    const container = chartContainerRef.current;
+    if (!container) return;
 
-    // Initialize Lightweight Chart
-    const chart = createChart(chartContainerRef.current, {
+    const chart = createChart(container, {
       autoSize: false,
-      width: chartContainerRef.current.clientWidth,
-      height: chartContainerRef.current.clientHeight,
+      width: container.clientWidth,
+      height: container.clientHeight,
       layout: {
         background: { type: ColorType.Solid, color: "#0b0e14" },
         textColor: "#94a3b8",
@@ -110,12 +73,8 @@ export const TradingChart: React.FC = () => {
         vertLines: { color: "#141a24" },
         horzLines: { color: "#141a24" },
       },
-      crosshair: {
-        mode: 1,
-      },
-      rightPriceScale: {
-        borderColor: "#1e2638",
-      },
+      crosshair: { mode: 1 },
+      rightPriceScale: { borderColor: "#1e2638" },
       timeScale: {
         borderColor: "#1e2638",
         timeVisible: true,
@@ -131,71 +90,9 @@ export const TradingChart: React.FC = () => {
       wickDownColor: "#ff3355",
     });
 
-    // Persistent Candlestick Data Retrieval for Perpetual Contract Trades
-    const marketSymbol = activeMarket?.symbol || "BTC_USDC";
-    const storageKey = `perps_chart_perp_candles_${marketSymbol}`;
-    let candleData: CandleBar[] = [];
-
-    // anchor price should always prioritize mark price if perp price is weird bro
-    const anchorPrice = currentMark > 0 ? currentMark : (currentPerpPrice > 0 ? currentPerpPrice : 89000);
-    const minAllowed = anchorPrice * 0.8;
-    const maxAllowed = anchorPrice * 1.2;
-
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          // strictly filter out historical price outliers within ±20% of anchor price bro
-          // this purges any stale 150 candles saved from previous test runs
-          candleData = parsed.filter(
-            (c) =>
-              c &&
-              typeof c.time === "number" &&
-              typeof c.close === "number" &&
-              c.low >= minAllowed &&
-              c.high <= maxAllowed
-          );
-        }
-      }
-    } catch (err) {
-      console.warn("[TradingChart] Failed to load saved candles:", err);
-    }
-
-    // If no saved history exists or if outliers wiped out history, generate clean baseline bars around anchor price bro
-    if (!candleData || !Array.isArray(candleData) || candleData.length < 20) {
-      const now = Math.floor(Date.now() / 60000) * 60;
-      candleData = [];
-      let current = anchorPrice;
-
-      for (let i = 60; i >= 0; i--) {
-        const time = (now - i * 60) as UTCTimestamp;
-        const change = (Math.random() - 0.49) * (current * 0.002);
-        const open = current;
-        const close = Math.max(0.01, open + change);
-        const high = Math.max(open, close) + Math.random() * (current * 0.001);
-        const low = Math.min(open, close) - Math.random() * (current * 0.001);
-        current = close;
-
-        candleData.push({ time, open, high, low, close });
-      }
-
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(candleData));
-      } catch (err) {
-        console.warn("[TradingChart] Failed to persist initial candles:", err);
-      }
-    }
-
-    candlesRef.current = candleData;
-    const intervalSec = TIMEFRAME_SECONDS[activeTimeframe] || 60;
-    const initialDisplay = aggregateCandles(candleData, intervalSec);
-    candleSeries.setData(initialDisplay);
-
     chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
 
-    // Handle responsive container resize via ResizeObserver and window events
     const handleResize = () => {
       if (chartContainerRef.current && chartRef.current) {
         chartRef.current.applyOptions({
@@ -206,10 +103,9 @@ export const TradingChart: React.FC = () => {
     };
 
     window.addEventListener("resize", handleResize);
-
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        if (entry.contentRect && chartRef.current && chartContainerRef.current) {
+        if (entry.contentRect && chartRef.current) {
           const { width, height } = entry.contentRect;
           if (width > 0 && height > 0) {
             chartRef.current.applyOptions({ width, height });
@@ -217,112 +113,114 @@ export const TradingChart: React.FC = () => {
         }
       }
     });
-
-    if (chartContainerRef.current) {
-      resizeObserver.observe(chartContainerRef.current);
-    }
+    resizeObserver.observe(container);
 
     return () => {
       window.removeEventListener("resize", handleResize);
       resizeObserver.disconnect();
       chart.remove();
+      chartRef.current = null;
+      candleSeriesRef.current = null;
     };
-  }, [activeMarket?.id, activeMarket?.symbol]);
+  }, []);
 
-  // Handle Timeframe switching
+  // fetch public Postgres OHLCV history whenever active market or timeframe changes
   useEffect(() => {
-    if (!candleSeriesRef.current || candlesRef.current.length === 0) return;
-    const intervalSec = TIMEFRAME_SECONDS[activeTimeframe] || 60;
-    const aggregated = aggregateCandles(candlesRef.current, intervalSec);
-    try {
-      candleSeriesRef.current.setData(aggregated);
-    } catch (err) {
-      console.warn("[TradingChart] Failed to set timeframe candle data:", err);
-    }
-  }, [activeTimeframe]);
-
-  // Real-time Bar Aggregation & Persistence when executed Perp Price or trades update
-  useEffect(() => {
-    if (!candleSeriesRef.current || currentPerpPrice <= 0) return;
-
-    const price = currentPerpPrice;
-    const nowSec = (Math.floor(Date.now() / 60000) * 60) as UTCTimestamp; // 1-minute bucket timestamp
-
-    const lastIndex = candlesRef.current.length - 1;
-    const lastCandle = lastIndex >= 0 ? candlesRef.current[lastIndex] : null;
-
-    // Outlier guard: discard anomalous price spikes beyond ±20%
-    if (lastCandle && (price < lastCandle.close * 0.8 || price > lastCandle.close * 1.2)) {
-      // check if the old lastCandle was from a corrupted or stale state (like the 150 btc bug bro)
-      const anchor = currentMark > 0 ? currentMark : price;
-      const lastCandleDislocated = Math.abs(lastCandle.close - anchor) / anchor > 0.25;
-      const priceIsHealthy = Math.abs(price - anchor) / anchor <= 0.25;
-
-      if (lastCandleDislocated && priceIsHealthy) {
-        // time to self-heal and reset candles around the real live price bro
-        candlesRef.current = [];
-      } else {
-        return;
-      }
+    const series = candleSeriesRef.current;
+    if (!series || !activeMarketId) {
+      candlesRef.current = [];
+      setHasCandles(false);
+      return;
     }
 
-    if (lastCandle && lastCandle.time === nowSec) {
-      // Update existing 1-minute candle with executed perp price
-      const updatedBar = {
-        time: nowSec,
-        open: lastCandle.open,
-        high: Math.max(lastCandle.high, price),
-        low: Math.min(lastCandle.low, price),
-        close: price,
-      };
-      candlesRef.current[lastIndex] = updatedBar;
-    } else {
-      // Open a new 1-minute candle bar
-      const newBar = {
-        time: nowSec,
-        open: lastCandle ? lastCandle.close : price,
-        high: price,
-        low: price,
-        close: price,
-      };
-      candlesRef.current.push(newBar);
-    }
+    let cancelled = false;
+    const reqSeq = ++fetchSeqRef.current;
+    candlesRef.current = [];
+    setHasCandles(false);
+    series.setData([]);
+    setIsLoadingHistory(true);
 
-    // Update active chart view based on selected timeframe
-    const intervalSec = TIMEFRAME_SECONDS[activeTimeframe] || 60;
-    const aggregated = aggregateCandles(candlesRef.current, intervalSec);
-    const currentAggregatedBar = aggregated[aggregated.length - 1];
-    if (currentAggregatedBar) {
-      try {
-        candleSeriesRef.current.update(currentAggregatedBar);
-      } catch (err) {
-        console.warn("[TradingChart] Failed to update live candle bar:", err);
-      }
-    }
-
-    // we debounce saving candles to localstorage so disk write does not stutter the main thread bro 
-    if (activeMarket?.symbol && !persistTimerRef.current) {
-      persistTimerRef.current = setTimeout(() => {
-        persistTimerRef.current = null;
-        try {
-          localStorage.setItem(
-            `perps_chart_perp_candles_${activeMarket.symbol}`,
-            JSON.stringify(candlesRef.current.slice(-300))
-          );
-        } catch (err) {
-          console.warn("[TradingChart] Failed to persist live candles:", err);
+    void marketService
+      .getCandles(activeMarketId, activeTimeframe, 300)
+      .then((raw) => {
+        if (cancelled || reqSeq !== fetchSeqRef.current) return;
+        const bars = formatCandleResponse(raw);
+        candlesRef.current = bars;
+        setHasCandles(bars.length > 0);
+        series.setData(
+          bars.map((b) => ({
+            time: b.time as UTCTimestamp,
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+          })),
+        );
+      })
+      .catch((err) => {
+        if (!cancelled && reqSeq === fetchSeqRef.current) {
+          console.warn("[TradingChart] Failed to load historical candles:", err);
         }
-      }, 4000);
+      })
+      .finally(() => {
+        if (!cancelled && reqSeq === fetchSeqRef.current) {
+          setIsLoadingHistory(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMarketId, activeTimeframe]);
+
+  // fold live trade fills and orderbook lastTradedPrice updates into the active timeframe candle
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series || !activeMarketId) return;
+
+    const livePrice = dLiveTrade?.gt(0)
+      ? dLiveTrade.toNumber()
+      : dBookLast?.gt(0)
+        ? dBookLast.toNumber()
+        : 0;
+    if (livePrice <= 0) return;
+
+    const intervalSec = TIMEFRAME_SECONDS[activeTimeframe];
+    const tsMs = latestTrade?.timestamp ?? Date.now();
+    const qtyNum = safeDecimal(latestTrade?.qty)?.toNumber() ?? 0;
+
+    const { nextCandles, updatedBar } = mergeTradeIntoCandles(
+      candlesRef.current,
+      livePrice,
+      tsMs,
+      intervalSec,
+      qtyNum,
+    );
+    if (!updatedBar) return;
+
+    candlesRef.current = nextCandles;
+    setHasCandles(true);
+    try {
+      series.update({
+        time: updatedBar.time as UTCTimestamp,
+        open: updatedBar.open,
+        high: updatedBar.high,
+        low: updatedBar.low,
+        close: updatedBar.close,
+      });
+    } catch (err) {
+      console.warn("[TradingChart] Failed to update live candle bar:", err);
     }
-  }, [rawTradePrice, orderbookLastPrice, activeMarket?.symbol, activeTimeframe]);
+  }, [activeMarketId, activeTimeframe, latestTrade, dLiveTrade, dBookLast]);
 
   return (
     <div className="relative flex h-full w-full flex-col bg-canvas">
       {/* Timeframe & Chart Controls Header */}
       <div className="shrink-0 flex h-9 items-center justify-between border-b border-borderDark px-3">
         <div className="flex items-center gap-1 shrink-0">
-          {["1m", "5m", "15m", "1h", "4h", "1D"].map((tf) => (
+          {TIMEFRAMES.map((tf) => (
             <button
+              type="button"
               key={tf}
               onClick={() => setActiveTimeframe(tf)}
               className={`rounded px-2 py-0.5 text-xs font-semibold transition ${
@@ -341,20 +239,30 @@ export const TradingChart: React.FC = () => {
           <div className="flex items-center gap-1.5">
             <span className="text-slate-400">Perp:</span>
             <span className="font-bold text-white">
-              ${currentPerpPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {currentPerpPrice > 0
+                ? `$${currentPerpPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : "—"}
             </span>
           </div>
 
           <div className="hidden md:flex items-center gap-1.5">
             <span className="text-slate-400">Mark:</span>
             <span className="text-slate-300">
-              ${currentMark > 0 ? currentMark.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—"}
+              {currentMark > 0
+                ? `$${currentMark.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : "—"}
             </span>
           </div>
 
           {spread !== null && Math.abs(spread) > 0.01 && (
-            <div className={`hidden lg:flex items-center gap-1 font-semibold ${spread >= 0 ? "text-bid" : "text-ask"}`}>
-              <span>Spread: {spread >= 0 ? "+" : ""}${spread.toFixed(2)}</span>
+            <div
+              className={`hidden lg:flex items-center gap-1 font-semibold ${
+                spread >= 0 ? "text-bid" : "text-ask"
+              }`}
+            >
+              <span>
+                Spread: {spread >= 0 ? "+" : ""}${spread.toFixed(2)}
+              </span>
             </div>
           )}
 
@@ -366,7 +274,14 @@ export const TradingChart: React.FC = () => {
       </div>
 
       {/* Chart Canvas */}
-      <div ref={chartContainerRef} className="relative min-h-0 min-w-0 flex-1 w-full h-full overflow-hidden" />
+      <div className="relative min-h-0 min-w-0 flex-1 w-full h-full overflow-hidden">
+        <div ref={chartContainerRef} className="w-full h-full" />
+        {!hasCandles && !isLoadingHistory && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-slate-500">
+            No historical trades yet — awaiting first fill
+          </div>
+        )}
+      </div>
     </div>
   );
 };

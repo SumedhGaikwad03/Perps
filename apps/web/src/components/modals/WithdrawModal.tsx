@@ -1,5 +1,7 @@
-import React, { useState } from "react";
-import { X, ArrowUpCircle, CheckCircle2 } from "lucide-react";
+import { safeDecimal, toDecimalOrZero } from "common";
+import { ArrowUpCircle, CheckCircle2, X } from "lucide-react";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
 import { getApiErrorMessage, walletService } from "../../services/api";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useUserStore } from "../../stores/useUserStore";
@@ -11,53 +13,75 @@ interface WithdrawModalProps {
 
 const PRESET_AMOUNTS = ["500", "1000", "5000", "10000"];
 
-export const WithdrawModal: React.FC<WithdrawModalProps> = ({ isOpen, onClose }) => {
+export const WithdrawModal: React.FC<WithdrawModalProps> = ({
+  isOpen,
+  onClose,
+}) => {
   const [amount, setAmount] = useState("1000");
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { wallet, fetchWallet } = useAuthStore();
-  const { fetchLiveUser } = useUserStore();
+  const wallet = useAuthStore((s) => s.wallet);
+  const fetchLiveUser = useUserStore((s) => s.fetchLiveUser);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   if (!isOpen) return null;
 
-  const availBal = parseFloat(wallet.amountAvail || "0");
+  const dAvail = toDecimalOrZero(wallet.amountAvail);
+  const availBal = dAvail.toNumber();
+  const dWithdraw = safeDecimal(amount);
 
   const handleWithdraw = async (e: React.FormEvent) => {
     e.preventDefault();
-    const withdrawNum = parseFloat(amount);
-    if (!amount || isNaN(withdrawNum) || withdrawNum <= 0) {
+    if (!dWithdraw || dWithdraw.lte(0)) {
       setError("Please specify a valid withdrawal amount.");
       return;
     }
 
-    if (withdrawNum > availBal) {
-      setError(`Cannot withdraw more than available balance ($${availBal.toLocaleString()}).`);
+    if (dWithdraw.gt(dAvail)) {
+      setError(
+        `Cannot withdraw more than available balance ($${availBal.toLocaleString()}).`,
+      );
       return;
     }
 
     setLoading(true);
     setError(null);
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
 
     try {
       await walletService.withdraw(amount);
-      await Promise.all([fetchWallet(), fetchLiveUser()]);
+      await fetchLiveUser();
       setSuccess(true);
-      setTimeout(() => {
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null;
         setSuccess(false);
         onClose();
       }, 1200);
     } catch (err: unknown) {
-      setError(getApiErrorMessage(err, "Failed to process collateral off-ramp."));
+      setError(
+        getApiErrorMessage(err, "Failed to process collateral off-ramp."),
+      );
     } finally {
       setLoading(false);
     }
   };
 
   const handleMaxClick = () => {
-    if (availBal > 0) {
-      setAmount(availBal.toString());
+    if (dAvail.gt(0)) {
+      setAmount(dAvail.toString());
     }
   };
 
@@ -65,6 +89,7 @@ export const WithdrawModal: React.FC<WithdrawModalProps> = ({ isOpen, onClose })
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm">
       <div className="relative w-full max-w-md rounded-xl border border-borderDark bg-panel p-6 shadow-2xl">
         <button
+          type="button"
           onClick={onClose}
           className="absolute right-4 top-4 text-slate-400 hover:text-white"
         >
@@ -76,8 +101,12 @@ export const WithdrawModal: React.FC<WithdrawModalProps> = ({ isOpen, onClose })
             <ArrowUpCircle className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-white">Off-Ramp Collateral (USDC)</h2>
-            <p className="text-xs text-slate-400">Withdraw available margin funds from your wallet</p>
+            <h2 className="text-lg font-bold text-white">
+              Off-Ramp Collateral (USDC)
+            </h2>
+            <p className="text-xs text-slate-400">
+              Withdraw available margin funds from your wallet
+            </p>
           </div>
         </div>
 
@@ -90,14 +119,19 @@ export const WithdrawModal: React.FC<WithdrawModalProps> = ({ isOpen, onClose })
         {success ? (
           <div className="my-8 flex flex-col items-center justify-center text-center">
             <CheckCircle2 className="h-12 w-12 text-bid animate-bounce" />
-            <p className="mt-3 text-sm font-semibold text-white">Withdrawal Successful!</p>
-            <p className="text-xs text-slate-400">-${parseFloat(amount).toLocaleString()} USDC deducted from balance</p>
+            <p className="mt-3 text-sm font-semibold text-white">
+              Withdrawal Successful!
+            </p>
+            <p className="text-xs text-slate-400">
+              -${(dWithdraw?.toNumber() ?? 0).toLocaleString()} USDC deducted from
+              balance
+            </p>
           </div>
         ) : (
           <form onSubmit={handleWithdraw} className="mt-6 space-y-4">
             <div>
               <div className="flex items-center justify-between text-xs font-medium text-slate-300">
-                <span>Amount (USDC)</span>
+                <label htmlFor="withdraw-amount-input">Amount (USDC)</label>
                 <span className="text-slate-400">
                   Available:{" "}
                   <button
@@ -105,12 +139,17 @@ export const WithdrawModal: React.FC<WithdrawModalProps> = ({ isOpen, onClose })
                     onClick={handleMaxClick}
                     className="font-mono text-accent hover:underline"
                   >
-                    ${availBal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    $
+                    {availBal.toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
                   </button>
                 </span>
               </div>
               <div className="relative mt-1">
                 <input
+                  id="withdraw-amount-input"
                   type="number"
                   step="any"
                   value={amount}
@@ -135,7 +174,7 @@ export const WithdrawModal: React.FC<WithdrawModalProps> = ({ isOpen, onClose })
                       : "border-borderDark bg-surface text-slate-300 hover:border-slate-500"
                   }`}
                 >
-                  ${parseInt(preset).toLocaleString()}
+                  ${Number.parseInt(preset, 10).toLocaleString()}
                 </button>
               ))}
             </div>

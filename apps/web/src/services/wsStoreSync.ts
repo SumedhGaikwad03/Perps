@@ -4,23 +4,21 @@ import {
   isMarkPriceMessage,
   isTradesMessage,
   isUserMessage,
-  wsChannels,
+  safeDecimal,
   type TradeTapeFill,
   type WsServerMessage,
+  wsChannels,
 } from "common";
+import { useAuthStore } from "../stores/useAuthStore";
 import { useMarketStore } from "../stores/useMarketStore";
 import { useUserStore } from "../stores/useUserStore";
-import { useAuthStore } from "../stores/useAuthStore";
 import type { OrderbookData, TradeFill } from "../types";
 import { WsClient } from "./wsClient";
 
 const WS_URL = import.meta.env.VITE_WS_URL || "ws://localhost:3001";
 
-/**
- * Bridges WebSocket gateway events to Zustand stores with requestAnimationFrame
- * batching and one-way auth subscription (no direct Binance feed or circular store imports).
- */
-class WsStoreSync {
+// bridges WebSocket gateway events to Zustand stores with requestAnimationFrame batching
+export class WsStoreSync {
   private readonly client: WsClient;
   private currentSymbol: string | null = null;
   private hasOpenedOnce = false;
@@ -45,14 +43,15 @@ class WsStoreSync {
         this.subscribeToMarket(this.currentSymbol);
       }
 
-      // Reconcile missed snapshots via REST whenever the socket recovers after a disconnect.
+      // reconcile missed snapshots via REST whenever the socket recovers after a disconnect
       if (isReconnect) {
         const activeMarket = useMarketStore.getState().activeMarket;
         if (activeMarket) {
           void useMarketStore.getState().fetchDepth(activeMarket.id);
+          void useMarketStore.getState().fetchRecentTrades(activeMarket.id);
         }
         if (token) {
-          void this.syncUserFromRest();
+          void useUserStore.getState().fetchLiveUser();
         }
       }
     });
@@ -65,7 +64,7 @@ class WsStoreSync {
       this.clearPendingBuffers();
     });
 
-    // React one-way to auth changes so stores never import WS transport directly.
+    // react one-way to auth changes so stores never import WS transport directly
     useAuthStore.subscribe((state, prevState) => {
       const nextToken = state.user?.token;
       const prevToken = prevState.user?.token;
@@ -77,9 +76,9 @@ class WsStoreSync {
         } else {
           this.client.connect();
         }
-        void this.syncUserFromRest();
+        void useUserStore.getState().fetchLiveUser();
       } else {
-        // Logout: drop server-side userSockets binding cleanly by reconnecting anonymously.
+        // logout: drop server-side userSockets binding cleanly by reconnecting anonymously
         this.clearPendingBuffers();
         this.hasOpenedOnce = false;
         if (this.client.isConnected()) {
@@ -87,14 +86,6 @@ class WsStoreSync {
         }
       }
     });
-  }
-
-  private async syncUserFromRest(): Promise<void> {
-    if (!useAuthStore.getState().isAuthenticated) return;
-    const latestWallet = await useUserStore.getState().fetchLiveUser();
-    if (latestWallet) {
-      useAuthStore.getState().setWallet(latestWallet);
-    }
   }
 
   public connect(symbol?: string): void {
@@ -109,6 +100,9 @@ class WsStoreSync {
   }
 
   public switchSymbol(newSymbol: string): void {
+    if (this.currentSymbol === newSymbol && this.client.isConnected()) {
+      return;
+    }
     if (!this.client.isConnected()) {
       this.currentSymbol = newSymbol;
       this.clearPendingBuffers();
@@ -132,7 +126,7 @@ class WsStoreSync {
       });
     }
 
-    // Discard buffered ticks from the previous market before subscribing to the new one.
+    // discard buffered ticks from the previous market before subscribing to the new one
     this.clearPendingBuffers();
     this.currentSymbol = newSymbol;
     this.subscribeToMarket(newSymbol);
@@ -196,14 +190,15 @@ class WsStoreSync {
     this.pendingTrades = [];
   }
 
-  private handleMessage(payload: WsServerMessage): void {
+  public handleMessage(payload: WsServerMessage): void {
     if (isControlMessage(payload)) {
       return;
     }
 
     if (isMarkPriceMessage(payload)) {
       const { data } = payload;
-      if (data.markPrice && parseFloat(data.markPrice) > 0) {
+      const dMark = safeDecimal(data.markPrice);
+      if (dMark?.gt(0)) {
         this.pendingMarkPrice = String(data.markPrice);
         this.scheduleFlush();
       }
@@ -219,7 +214,8 @@ class WsStoreSync {
         fundingRate: data.fundingRate,
         timestamp: data.timestamp,
       };
-      if (data.markPrice && parseFloat(data.markPrice) > 0) {
+      const dMark = safeDecimal(data.markPrice);
+      if (dMark?.gt(0)) {
         this.pendingMarkPrice = String(data.markPrice);
       }
       this.scheduleFlush();
@@ -247,10 +243,7 @@ class WsStoreSync {
       const { data } = payload;
       switch (data.eventType) {
         case "USER_SNAPSHOT": {
-          const wallet = useUserStore.getState().hydrateSnapshot(data);
-          if (wallet) {
-            useAuthStore.getState().setWallet(wallet);
-          }
+          useUserStore.getState().hydrateSnapshot(data);
           return;
         }
         case "WALLET_UPDATE": {

@@ -1,5 +1,5 @@
-import React from "react";
 import { Wallet } from "lucide-react";
+import type React from "react";
 
 interface CollateralTableProps {
   availableCollateral: number;
@@ -23,10 +23,13 @@ export const CollateralTable: React.FC<CollateralTableProps> = ({
       <div className="flex items-center justify-between px-4 py-3 border-b border-borderDark bg-surface/40">
         <div className="flex items-center gap-2">
           <Wallet className="h-4 w-4 text-accent" />
-          <h2 className="text-xs font-bold text-white uppercase tracking-wider">Collateral Assets</h2>
+          <h2 className="text-xs font-bold text-white uppercase tracking-wider">
+            Collateral Assets
+          </h2>
         </div>
         <div className="flex items-center gap-3">
           <button
+            type="button"
             onClick={onOpenDeposit}
             className="text-xs text-accent hover:underline font-bold"
           >
@@ -34,6 +37,7 @@ export const CollateralTable: React.FC<CollateralTableProps> = ({
           </button>
           {onOpenWithdraw && (
             <button
+              type="button"
               onClick={onOpenWithdraw}
               className="text-xs text-ask hover:underline font-bold"
             >
@@ -64,25 +68,41 @@ export const CollateralTable: React.FC<CollateralTableProps> = ({
                   </div>
                   <div>
                     <div className="font-bold text-white">USDC</div>
-                    <div className="text-[10px] text-slate-400 font-sans">USD Coin (Settlement Asset)</div>
+                    <div className="text-[10px] text-slate-400 font-sans">
+                      USD Coin (Settlement Asset)
+                    </div>
                   </div>
                 </div>
               </td>
               <td className="py-3 px-4 font-bold text-white">
-                ${(availableCollateral + totalLockedMargin).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                $
+                {(availableCollateral + totalLockedMargin).toLocaleString(
+                  undefined,
+                  { minimumFractionDigits: 2 },
+                )}
               </td>
               <td className="py-3 px-4 text-emerald-400 font-bold">
-                ${availableCollateral.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                $
+                {availableCollateral.toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                })}
               </td>
               <td className="py-3 px-4 text-slate-300">
-                ${positionMargin.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                $
+                {positionMargin.toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                })}
               </td>
               <td className="py-3 px-4 text-slate-300">
-                ${orderMargin.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                $
+                {orderMargin.toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                })}
               </td>
               <td className="py-3 px-4 text-right">
                 <div className="flex items-center justify-end gap-2">
                   <button
+                    type="button"
                     onClick={onOpenDeposit}
                     className="rounded bg-accent/20 border border-accent/40 px-2.5 py-1 text-xs font-bold text-accent hover:bg-accent hover:text-white transition"
                   >
@@ -90,6 +110,7 @@ export const CollateralTable: React.FC<CollateralTableProps> = ({
                   </button>
                   {onOpenWithdraw && (
                     <button
+                      type="button"
                       onClick={onOpenWithdraw}
                       className="rounded bg-ask/20 border border-ask/40 px-2.5 py-1 text-xs font-bold text-ask hover:bg-ask hover:text-white transition"
                     >

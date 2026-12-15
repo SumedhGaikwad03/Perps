@@ -1,26 +1,29 @@
+import { Decimal, safeDecimal } from "common";
 import type { Market, Position } from "../types";
+
+// shared market filter matching strictly by marketId, falling back to exact symbol only when marketId is missing
+export function matchesMarket(
+  item: { marketId?: string; symbol?: string },
+  activeMarket?: Pick<Market, "id" | "symbol"> | null,
+): boolean {
+  if (!activeMarket) return true;
+  const itemMarketId = String(item.marketId || "");
+  if (itemMarketId) {
+    return itemMarketId === activeMarket.id;
+  }
+  const itemSymbol = (item.symbol || "").toUpperCase();
+  const activeSymbol = (activeMarket.symbol || "").toUpperCase();
+  return Boolean(itemSymbol && activeSymbol && itemSymbol === activeSymbol);
+}
 
 export function findActiveMarketPosition(
   positions: Position[],
   activeMarket?: Market | null,
 ): Position | undefined {
-  return positions.find((p) => {
-    const marketIdStr = String(p.marketId || "");
-    const posSymbol = (p.symbol || "").toUpperCase();
-    const activeSymbol = (activeMarket?.symbol || "").toUpperCase();
-    const posBase = (p.baseToken || "").toUpperCase();
-    const activeBase = (activeMarket?.baseToken || "").toUpperCase();
-
-    return (
-      marketIdStr === activeMarket?.id ||
-      posSymbol === activeSymbol ||
-      (posBase && activeBase && posBase === activeBase) ||
-      (posSymbol.includes("BTC") && activeSymbol.includes("BTC"))
-    );
-  });
+  return positions.find((p) => matchesMarket(p, activeMarket));
 }
 
-// Floor quick-sizing percentages to stepSize so Max never rounds above available collateral.
+// floor quick-sizing percentages to stepSize using Decimal so Max never exceeds available balance
 export function calculatePercentageOrderQty(params: {
   pct: number;
   stepSize?: string;
@@ -40,28 +43,37 @@ export function calculatePercentageOrderQty(params: {
     effectivePrice,
   } = params;
 
-  const step = parseFloat(stepSize) || 0.001;
-  const decimals = stepSize.includes(".")
-    ? (stepSize.split(".")[1] || "").length
-    : 0;
+  const dPct = safeDecimal(pct);
+  if (!dPct || dPct.lte(0)) return null;
+
+  const dStepRaw = safeDecimal(stepSize);
+  const dStep = dStepRaw?.gt(0) ? dStepRaw : new Decimal("0.001");
+  const decimals = dStep.decimalPlaces();
+
+  const floorToStep = (dRaw: Decimal): string => {
+    const floored = dRaw
+      .dividedBy(dStep)
+      .plus("1e-12")
+      .floor()
+      .times(dStep);
+    return (floored.isZero() ? new Decimal(0) : floored).toFixed(decimals);
+  };
 
   if (reduceOnly && activeMarketPosition) {
-    const posQty = parseFloat(activeMarketPosition.qty || "0");
-    if (posQty > 0) {
-      const floored = Math.floor((posQty * pct) / step + 1e-12) * step;
-      return floored.toFixed(decimals);
+    const dPosQty = safeDecimal(activeMarketPosition.qty);
+    if (dPosQty?.gt(0)) {
+      return floorToStep(dPosQty.times(dPct));
     }
   }
 
-  const availBal = parseFloat(availableBalance || "0");
-  if (availBal <= 0 || effectivePrice <= 0) return null;
+  const dAvail = safeDecimal(availableBalance);
+  const dPrice = safeDecimal(effectivePrice);
+  if (!dAvail || dAvail.lte(0) || !dPrice || dPrice.lte(0)) return null;
 
-  const lev = Math.max(1, parseFloat(leverage || "1"));
-  const targetMargin = availBal * pct;
-  const targetNotional = targetMargin * lev;
-  const calcQty = targetNotional / effectivePrice;
-  const floored = Math.floor(calcQty / step + 1e-12) * step;
-  return floored.toFixed(decimals);
+  const dLevRaw = safeDecimal(leverage);
+  const dLev = dLevRaw?.gt(1) ? dLevRaw : new Decimal(1);
+  const dCalcQty = dAvail.times(dPct).times(dLev).dividedBy(dPrice);
+  return floorToStep(dCalcQty);
 }
 
 export function getReduceOnlyValidationState(params: {
@@ -84,7 +96,8 @@ export function getReduceOnlyValidationState(params: {
   } = params;
 
   const isLong = side === "BID";
-  const activePosQty = parseFloat(activeMarketPosition?.qty || "0");
+  const dQty = safeDecimal(numericQty);
+  const dActivePosQty = safeDecimal(activeMarketPosition?.qty) ?? new Decimal(0);
 
   const isReduceDirectionInvalid =
     reduceOnly &&
@@ -94,19 +107,19 @@ export function getReduceOnlyValidationState(params: {
 
   const isReduceQtyExceeded =
     reduceOnly &&
-    !!activeMarketPosition &&
+    Boolean(activeMarketPosition) &&
     !isReduceDirectionInvalid &&
-    numericQty > activePosQty;
+    Boolean(dQty?.gt(dActivePosQty));
 
   const reduceDirectionError = !activeMarketPosition
     ? `No active ${marketSymbol} position found to reduce.`
     : activeMarketPosition.side === "SHORT" && !isLong
-    ? "You hold a SHORT position. Switch to Long / Buy to reduce it."
-    : activeMarketPosition.side === "LONG" && isLong
-    ? "You hold a LONG position. Switch to Short / Sell to reduce it."
-    : isReduceQtyExceeded
-    ? `Reduce quantity (${numericQty}) cannot exceed your open position (${activeMarketPosition.qty}).`
-    : null;
+      ? "You hold a SHORT position. Switch to Long / Buy to reduce it."
+      : activeMarketPosition.side === "LONG" && isLong
+        ? "You hold a LONG position. Switch to Short / Sell to reduce it."
+        : isReduceQtyExceeded
+          ? `Reduce quantity (${numericQty}) cannot exceed your open position (${activeMarketPosition.qty}).`
+          : null;
 
   return {
     isReduceDirectionInvalid,

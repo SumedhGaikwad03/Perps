@@ -1,7 +1,9 @@
-import React, { useState } from "react";
-import { X, ArrowDownCircle, CheckCircle2 } from "lucide-react";
+import { safeDecimal } from "common";
+import { ArrowDownCircle, CheckCircle2, X } from "lucide-react";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
 import { getApiErrorMessage, walletService } from "../../services/api";
-import { useAuthStore } from "../../stores/useAuthStore";
+import { useUserStore } from "../../stores/useUserStore";
 
 interface DepositModalProps {
   isOpen: boolean;
@@ -10,36 +12,57 @@ interface DepositModalProps {
 
 const PRESET_AMOUNTS = ["1000", "5000", "25000", "100000"];
 
-export const DepositModal: React.FC<DepositModalProps> = ({ isOpen, onClose }) => {
+export const DepositModal: React.FC<DepositModalProps> = ({
+  isOpen,
+  onClose,
+}) => {
   const [amount, setAmount] = useState("10000");
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchWallet = useAuthStore((s) => s.fetchWallet);
+  const fetchLiveUser = useUserStore((s) => s.fetchLiveUser);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   if (!isOpen) return null;
 
+  const dAmount = safeDecimal(amount);
+
   const handleDeposit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!amount || parseFloat(amount) <= 0) {
+    if (!dAmount || dAmount.lte(0)) {
       setError("Please specify a valid deposit amount.");
       return;
     }
 
     setLoading(true);
     setError(null);
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
 
     try {
       await walletService.deposit(amount);
-      await fetchWallet();
+      await fetchLiveUser();
       setSuccess(true);
-      setTimeout(() => {
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null;
         setSuccess(false);
         onClose();
       }, 1200);
     } catch (err: unknown) {
-      setError(getApiErrorMessage(err, "Failed to process collateral deposit."));
+      setError(
+        getApiErrorMessage(err, "Failed to process collateral deposit."),
+      );
     } finally {
       setLoading(false);
     }
@@ -49,6 +72,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({ isOpen, onClose }) =
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm">
       <div className="relative w-full max-w-md rounded-xl border border-borderDark bg-panel p-6 shadow-2xl">
         <button
+          type="button"
           onClick={onClose}
           className="absolute right-4 top-4 text-slate-400 hover:text-white"
         >
@@ -60,8 +84,12 @@ export const DepositModal: React.FC<DepositModalProps> = ({ isOpen, onClose }) =
             <ArrowDownCircle className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-white">Deposit Collateral (USDC)</h2>
-            <p className="text-xs text-slate-400">On-ramp test margin funds directly into your account</p>
+            <h2 className="text-lg font-bold text-white">
+              Deposit Collateral (USDC)
+            </h2>
+            <p className="text-xs text-slate-400">
+              On-ramp test margin funds directly into your account
+            </p>
           </div>
         </div>
 
@@ -74,15 +102,25 @@ export const DepositModal: React.FC<DepositModalProps> = ({ isOpen, onClose }) =
         {success ? (
           <div className="my-8 flex flex-col items-center justify-center text-center">
             <CheckCircle2 className="h-12 w-12 text-bid animate-bounce" />
-            <p className="mt-3 text-sm font-semibold text-white">Deposit Successful!</p>
-            <p className="text-xs text-slate-400">+${parseFloat(amount).toLocaleString()} USDC added to margin</p>
+            <p className="mt-3 text-sm font-semibold text-white">
+              Deposit Successful!
+            </p>
+            <p className="text-xs text-slate-400">
+              +${(dAmount?.toNumber() ?? 0).toLocaleString()} USDC added to margin
+            </p>
           </div>
         ) : (
           <form onSubmit={handleDeposit} className="mt-6 space-y-4">
             <div>
-              <label className="block text-xs font-medium text-slate-300">Amount (USDC)</label>
+              <label
+                htmlFor="deposit-amount-input"
+                className="block text-xs font-medium text-slate-300"
+              >
+                Amount (USDC)
+              </label>
               <div className="relative mt-1">
                 <input
+                  id="deposit-amount-input"
                   type="number"
                   step="any"
                   value={amount}
@@ -107,7 +145,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({ isOpen, onClose }) =
                       : "border-borderDark bg-surface text-slate-300 hover:border-slate-500"
                   }`}
                 >
-                  +${parseInt(preset).toLocaleString()}
+                  +${Number.parseInt(preset, 10).toLocaleString()}
                 </button>
               ))}
             </div>

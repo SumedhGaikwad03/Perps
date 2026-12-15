@@ -1,4 +1,3 @@
-import React, { useState } from "react";
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -6,6 +5,8 @@ import {
   RefreshCw,
   Wallet,
 } from "lucide-react";
+import type React from "react";
+import { useState } from "react";
 import { getApiErrorMessage, orderService } from "../../services/api";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useMarketStore } from "../../stores/useMarketStore";
@@ -28,21 +29,23 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
   onOpenWithdraw,
   onNavigateToLive,
 }) => {
-  const { wallet, user, isAuthenticated, fetchWallet, openAuthModal } = useAuthStore();
+  const { wallet, user, isAuthenticated, openAuthModal } = useAuthStore();
   const { positions, openOrders, fetchLiveUser } = useUserStore();
   const markets = useMarketStore((s) => s.markets);
   const markPrice = useMarketStore((s) => s.markPrice);
   const activeMarket = useMarketStore((s) => s.activeMarket);
 
   const [closingMarketId, setClosingMarketId] = useState<string | null>(null);
-  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(
+    null,
+  );
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
     try {
-      await Promise.allSettled([fetchWallet(), fetchLiveUser()]);
+      await fetchLiveUser();
     } finally {
       setIsRefreshing(false);
     }
@@ -57,10 +60,11 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
         res?.result?.status === "CANCELLED" &&
         (!res.result?.fills || res.result.fills.length === 0)
       ) {
-        setActionError("Close failed: No counterparty resting orders. Place a Limit order.");
+        setActionError(
+          "Close failed: No counterparty resting orders. Place a Limit order.",
+        );
       }
       await fetchLiveUser();
-      await fetchWallet();
     } catch (err: unknown) {
       setActionError(getApiErrorMessage(err, "Failed to close position."));
     } finally {
@@ -73,7 +77,6 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
     try {
       await orderService.cancelOrder(order.orderId, order.marketId, order.side);
       await fetchLiveUser();
-      await fetchWallet();
     } catch (e) {
       console.error("Failed to cancel order:", e);
     } finally {
@@ -96,11 +99,15 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
         <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-panel border border-borderDark text-accent shadow-xl">
           <Wallet className="h-8 w-8" />
         </div>
-        <h2 className="mt-4 text-xl font-bold text-white">Sign In to View Portfolio</h2>
+        <h2 className="mt-4 text-xl font-bold text-white">
+          Sign In to View Portfolio
+        </h2>
         <p className="mt-1.5 max-w-md text-xs sm:text-sm text-slate-400">
-          Connect your account to access real-time collateral balances, margin utilization, and active position metrics.
+          Connect your account to access real-time collateral balances, margin
+          utilization, and active position metrics.
         </p>
         <button
+          type="button"
           onClick={openAuthModal}
           className="mt-5 rounded-lg bg-accent px-6 py-2.5 text-xs font-bold text-white shadow-lg shadow-accent/20 hover:bg-blue-600 transition"
         >
@@ -113,34 +120,40 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
   return (
     <div className="flex flex-1 flex-col overflow-y-auto bg-canvas p-4 sm:p-6 lg:p-8 font-sans">
       <div className="mx-auto w-full max-w-7xl space-y-6">
-        {/* Top Header & Fast Actions */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
               <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
               <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-                Portfolio & Margin Account
+                Portfolio &amp; Margin Account
               </h1>
               <span className="rounded-md bg-surface px-2 py-0.5 text-xs font-mono text-slate-300">
                 {user?.username}
               </span>
             </div>
             <p className="mt-1 text-xs sm:text-sm text-slate-400">
-              Cross-margin collateral allocation, risk utilization, and real-time position health.
+              Cross-margin collateral allocation, risk utilization, and
+              real-time position health.
             </p>
           </div>
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={handleRefresh}
               disabled={isRefreshing}
               className="flex items-center gap-1.5 rounded-lg border border-borderDark bg-panel px-3 py-2 text-xs font-bold text-slate-300 hover:border-slate-500 hover:text-white transition disabled:opacity-50"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin text-accent" : ""}`} />
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${
+                  isRefreshing ? "animate-spin text-accent" : ""
+                }`}
+              />
               <span>Refresh</span>
             </button>
 
             <button
+              type="button"
               onClick={onOpenDeposit}
               className="flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-bold text-white shadow-lg shadow-accent/20 hover:bg-blue-600 transition"
             >
@@ -150,6 +163,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
 
             {onOpenWithdraw && (
               <button
+                type="button"
                 onClick={onOpenWithdraw}
                 className="flex items-center gap-1.5 rounded-lg border border-ask/30 bg-ask/10 px-4 py-2 text-xs font-bold text-ask hover:bg-ask hover:text-white transition"
               >
@@ -166,7 +180,13 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>{actionError}</span>
             </div>
-            <button onClick={() => setActionError(null)} className="font-bold hover:text-white ml-2">✕</button>
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              className="font-bold hover:text-white ml-2"
+            >
+              ✕
+            </button>
           </div>
         )}
 

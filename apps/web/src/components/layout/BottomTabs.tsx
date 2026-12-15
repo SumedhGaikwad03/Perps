@@ -1,114 +1,74 @@
-import React, { useState } from "react";
-import { useUserStore } from "../../stores/useUserStore";
+import type React from "react";
+import { useState } from "react";
+import { wsStoreSync } from "../../services/wsStoreSync";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useMarketStore } from "../../stores/useMarketStore";
-import { wsStoreSync } from "../../services/wsStoreSync";
-import { PositionsTable } from "../positions/PositionsTable";
+import { useUserStore } from "../../stores/useUserStore";
+import { computePortfolioSummary } from "../../utils/marginMath";
+import { matchesMarket } from "../../utils/orderSizing";
 import { OpenOrdersTable } from "../positions/OpenOrdersTable";
+import { PositionsTable } from "../positions/PositionsTable";
 import { TradeHistoryTable } from "../positions/TradeHistoryTable";
 
 interface BottomTabsProps {
   onNavigateToPortfolio?: () => void;
 }
 
-export const BottomTabs: React.FC<BottomTabsProps> = ({ onNavigateToPortfolio }) => {
-  const [activeTab, setActiveTab] = useState<"positions" | "orders" | "trades">("positions");
-  const { positions, openOrders, tradeHistory, fetchLiveUser, fetchTradeHistory } = useUserStore();
-  const { wallet, isAuthenticated, setWallet } = useAuthStore();
+export const BottomTabs: React.FC<BottomTabsProps> = ({
+  onNavigateToPortfolio,
+}) => {
+  const [activeTab, setActiveTab] = useState<"positions" | "orders" | "trades">(
+    "positions",
+  );
+  const {
+    positions,
+    openOrders,
+    tradeHistory,
+    fetchLiveUser,
+    fetchTradeHistory,
+  } = useUserStore();
+  const { wallet, isAuthenticated } = useAuthStore();
+  const markets = useMarketStore((s) => s.markets);
   const markPrice = useMarketStore((s) => s.markPrice);
   const activeMarket = useMarketStore((s) => s.activeMarket);
 
-  // no 3s polling loop anymore since ws pushes USER_SNAPSHOT live from the engine bro
+  // no polling loop needed since WS pushes USER_SNAPSHOT live from the engine
   const handleTabChange = async (tab: "positions" | "orders" | "trades") => {
     setActiveTab(tab);
     if (!isAuthenticated) return;
 
     if (tab === "trades") {
-      // fetch past fills from postgres only on demand
-      fetchTradeHistory();
+      await fetchTradeHistory();
     } else if (!wsStoreSync.isConnected()) {
-      // http fallback only when ws is temporarily disconnected
-      const latestWallet = await fetchLiveUser();
-      if (latestWallet) setWallet(latestWallet);
+      await fetchLiveUser();
     }
   };
 
-  // Compute accurate financial breakdown across positions and orders
-  const liveMarkNum = parseFloat(markPrice || "0");
-  const positionMargin = positions.reduce((acc, pos) => acc + parseFloat(pos.margin || "0"), 0);
-
-  const activeOpenOrders = openOrders.filter((o) => {
-    if (o.status === "FILLED" || o.status === "CANCELLED") return false;
-    const q = parseFloat(o.qty || "0");
-    const f = parseFloat(o.filledQty || "0");
-    if (q > 0 && f >= q) return false;
-    return true;
+  const summary = computePortfolioSummary({
+    wallet,
+    positions,
+    openOrders,
+    markets,
+    activeMarket,
+    markPrice,
   });
 
-  const restingOrderMargin = activeOpenOrders.reduce((acc, o) => {
-    if (o.reduceOnly) return acc;
-    const remainingQty = Math.max(0, parseFloat(o.qty || "0") - parseFloat(o.filledQty || "0"));
-    const price = parseFloat(o.price || "0");
-    // Default 5x leverage if not specified
-    const lev = 5;
-    return acc + (remainingQty * price) / lev;
-  }, 0);
+  const activeMarketPositionsCount = positions.filter((pos) =>
+    matchesMarket(pos, activeMarket),
+  ).length;
 
-  const walletLockedNum = parseFloat(wallet.amountLocked || "0");
-  const orderMargin = Math.max(walletLockedNum, restingOrderMargin);
+  const activeMarketOrdersCount = summary.activeOpenOrders.filter((order) =>
+    matchesMarket(order, activeMarket),
+  ).length;
 
-  // Total Locked Margin = Initial Margin committed to active positions + Margin held for resting limit orders
-  const totalLockedMargin = positionMargin + orderMargin;
-
-  // Total Unrealized PnL across active positions
-  const totalUnrealizedPnl = positions.reduce((acc, pos) => {
-    const entry = parseFloat(pos.entryPrice || "0");
-    const size = parseFloat(pos.qty || "0");
-    const mark = liveMarkNum > 0 ? liveMarkNum : entry;
-    const pnl = pos.side === "LONG" ? (mark - entry) * size : (entry - mark) * size;
-    return acc + pnl;
-  }, 0);
-
-  // Total Account Value = Available Collateral + Total Locked Initial Margin + Unrealized PnL
-  const availableCollateral = parseFloat(wallet.amountAvail || "0");
-  const totalAccountValue = availableCollateral + totalLockedMargin + totalUnrealizedPnl;
-  const isPnlPositive = totalUnrealizedPnl >= 0;
-
-  const activeMarketPositionsCount = positions.filter((pos) => {
-    if (!activeMarket) return true;
-    const marketIdStr = String(pos.marketId || "");
-    const posSymbol = (pos.symbol || "").toUpperCase();
-    const activeSymbol = (activeMarket.symbol || "").toUpperCase();
-    const posBase = (pos.baseToken || "").toUpperCase();
-    const activeBase = (activeMarket.baseToken || "").toUpperCase();
-    return (
-      marketIdStr === activeMarket.id ||
-      posSymbol === activeSymbol ||
-      (posBase && activeBase && posBase === activeBase) ||
-      (posSymbol.includes("BTC") && activeSymbol.includes("BTC"))
-    );
-  }).length;
-
-  const activeMarketOrdersCount = activeOpenOrders.filter((order) => {
-    if (!activeMarket) return true;
-    const marketIdStr = String(order.marketId || "");
-    const orderSymbol = (order.symbol || "").toUpperCase();
-    const activeSymbol = (activeMarket.symbol || "").toUpperCase();
-    return (
-      marketIdStr === activeMarket.id ||
-      orderSymbol === activeSymbol ||
-      (orderSymbol.includes("BTC") && activeSymbol.includes("BTC"))
-    );
-  }).length;
-
-  const activeOpenOrdersCount = activeOpenOrders.length;
+  const activeOpenOrdersCount = summary.activeOpenOrders.length;
 
   return (
     <div className="flex h-full flex-col bg-panel">
-      {/* Tab Switcher Header */}
       <div className="shrink-0 flex h-9 items-center justify-between border-b border-borderDark px-3">
         <div className="flex items-center gap-4 text-xs font-semibold">
           <button
+            type="button"
             onClick={() => handleTabChange("positions")}
             className={`flex items-center gap-1.5 pb-2 pt-2 border-b-2 transition ${
               activeTab === "positions"
@@ -129,6 +89,7 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({ onNavigateToPortfolio })
           </button>
 
           <button
+            type="button"
             onClick={() => handleTabChange("orders")}
             className={`flex items-center gap-1.5 pb-2 pt-2 border-b-2 transition ${
               activeTab === "orders"
@@ -149,6 +110,7 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({ onNavigateToPortfolio })
           </button>
 
           <button
+            type="button"
             onClick={() => handleTabChange("trades")}
             className={`flex items-center gap-1.5 pb-2 pt-2 border-b-2 transition ${
               activeTab === "trades"
@@ -165,19 +127,29 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({ onNavigateToPortfolio })
           </button>
         </div>
 
-        {/* Right Status Summary & Link to Portfolio */}
         <div className="flex items-center gap-3 font-mono text-[11px] text-slate-400">
           <div>
             <span>Equity: </span>
-            <b className="text-white">${totalAccountValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}</b>
+            <b className="text-white">
+              $
+              {summary.totalEquity.toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+              })}
+            </b>
           </div>
           <div className="hidden sm:block h-3 w-px bg-borderDark" />
           <div className="hidden sm:block">
             <span>Avail: </span>
-            <b className="text-emerald-400">${availableCollateral.toLocaleString(undefined, { minimumFractionDigits: 2 })}</b>
+            <b className="text-emerald-400">
+              $
+              {summary.availableCollateral.toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+              })}
+            </b>
           </div>
           <div className="h-3 w-px bg-borderDark" />
           <button
+            type="button"
             onClick={onNavigateToPortfolio}
             className="text-accent hover:underline font-bold flex items-center gap-1"
           >
@@ -187,7 +159,6 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({ onNavigateToPortfolio })
         </div>
       </div>
 
-      {/* Content Area */}
       <div className="flex-1 min-h-0 overflow-auto">
         {activeTab === "positions" && <PositionsTable />}
         {activeTab === "orders" && <OpenOrdersTable />}

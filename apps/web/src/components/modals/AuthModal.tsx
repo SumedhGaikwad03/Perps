@@ -1,5 +1,6 @@
-import React, { useState } from "react";
-import { X, Lock, User as UserIcon } from "lucide-react";
+import { Lock, User as UserIcon, X } from "lucide-react";
+import type React from "react";
+import { useState } from "react";
 import { authService, getApiErrorMessage } from "../../services/api";
 import { useAuthStore } from "../../stores/useAuthStore";
 
@@ -26,7 +27,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
 
     try {
       if (isSignUp) {
-        // Register user then sign in automatically
         const signupRes = await authService.signup(username, password);
         const signinRes = await authService.signin(username, password);
         login({
@@ -48,7 +48,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
       onClose();
     } catch (err: unknown) {
       setError(
-        getApiErrorMessage(err, "Authentication failed. Please verify credentials."),
+        getApiErrorMessage(
+          err,
+          "Authentication failed. Please verify credentials.",
+        ),
       );
     } finally {
       setLoading(false);
@@ -59,6 +62,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm">
       <div className="relative w-full max-w-md rounded-xl border border-borderDark bg-panel p-6 shadow-2xl">
         <button
+          type="button"
           onClick={onClose}
           className="absolute right-4 top-4 text-slate-400 hover:text-white"
         >
@@ -69,7 +73,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
           {isSignUp ? "Create Trading Account" : "Sign In to Terminal"}
         </h2>
         <p className="mt-1 text-xs text-slate-400">
-          Connect your account to access real-time order placement & margin trading.
+          Connect your account to access real-time order placement &amp; margin
+          trading.
         </p>
 
         {error && (
@@ -80,12 +85,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-300">
+            <label
+              htmlFor="auth-username"
+              className="block text-xs font-medium text-slate-300"
+            >
               Username
             </label>
             <div className="relative mt-1">
               <UserIcon className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
               <input
+                id="auth-username"
                 type="text"
                 required
                 value={username}
@@ -97,12 +106,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300">
+            <label
+              htmlFor="auth-password"
+              className="block text-xs font-medium text-slate-300"
+            >
               Password
             </label>
             <div className="relative mt-1">
               <Lock className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
               <input
+                id="auth-password"
                 type="password"
                 required
                 value={password}
@@ -118,7 +131,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
             disabled={loading}
             className="w-full rounded-lg bg-accent py-2.5 text-sm font-semibold text-white shadow-lg shadow-accent/20 transition hover:bg-blue-600 disabled:opacity-50"
           >
-            {loading ? "Processing..." : isSignUp ? "Sign Up & Trade" : "Sign In"}
+            {loading
+              ? "Processing..."
+              : isSignUp
+                ? "Sign Up & Trade"
+                : "Sign In"}
           </button>
         </form>
 

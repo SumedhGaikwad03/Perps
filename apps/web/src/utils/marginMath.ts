@@ -1,3 +1,4 @@
+import { Decimal, safeDecimal, toDecimalOrZero } from "common";
 import {
   DEFAULT_MMR,
   type Market,
@@ -12,12 +13,19 @@ export function estimateLiquidationPrice(
   leverage: number,
   mmr: number = DEFAULT_MMR,
 ): number {
-  if (!Number.isFinite(price) || !Number.isFinite(leverage) || price <= 0 || leverage <= 0) {
+  const dPrice = safeDecimal(price);
+  const dLev = safeDecimal(leverage);
+  const dMmr = safeDecimal(mmr) ?? new Decimal(DEFAULT_MMR);
+  if (!dPrice || !dLev || dPrice.lte(0) || dLev.lte(0)) {
     return 0;
   }
-  return side === "LONG"
-    ? Math.max(0, price * (1 - 1 / leverage + mmr))
-    : price * (1 + 1 / leverage - mmr);
+
+  const dInvLev = new Decimal(1).dividedBy(dLev);
+  const dFactor =
+    side === "LONG"
+      ? new Decimal(1).minus(dInvLev).plus(dMmr)
+      : new Decimal(1).plus(dInvLev).minus(dMmr);
+  return Decimal.max(0, dPrice.times(dFactor)).toNumber();
 }
 
 export function resolvePositionMarkPrice(
@@ -28,42 +36,46 @@ export function resolvePositionMarkPrice(
 ): number {
   const marketIdStr = String(pos.marketId || "");
   const marketObj = markets.find((m) => m.id === marketIdStr);
-  const entryNum = parseFloat(pos.entryPrice || "0");
-  const liveMarkNum = parseFloat(liveMarkPrice || "0");
-  const marketMarkNum = parseFloat(
-    marketObj?.markPrice || marketObj?.lastTradedPrice || "0",
+  const dEntry = toDecimalOrZero(pos.entryPrice);
+  const dLiveMark = safeDecimal(liveMarkPrice);
+  const dMarketMark = safeDecimal(
+    marketObj?.markPrice || marketObj?.lastTradedPrice,
   );
 
-  if (activeMarketId === marketIdStr && liveMarkNum > 0) {
-    return liveMarkNum;
+  if (activeMarketId === marketIdStr && dLiveMark?.gt(0)) {
+    return dLiveMark.toNumber();
   }
-  return marketMarkNum > 0 ? marketMarkNum : entryNum;
+  return (dMarketMark?.gt(0) ? dMarketMark : dEntry).toNumber();
 }
 
 export function calculatePositionMetrics(pos: Position, markPrice: number) {
-  const entryNum = parseFloat(pos.entryPrice || "0");
-  const sizeNum = parseFloat(pos.qty || "0");
-  const marginNum = parseFloat(pos.margin || "1");
-  const levNum = parseFloat(pos.leverage || "1");
+  const dEntry = toDecimalOrZero(pos.entryPrice);
+  const dSize = toDecimalOrZero(pos.qty);
+  const dMargin = safeDecimal(pos.margin) ?? new Decimal(1);
+  const dLev = safeDecimal(pos.leverage) ?? new Decimal(1);
+  const dMark = safeDecimal(markPrice) ?? dEntry;
 
-  const pnl =
+  const dPnl =
     pos.side === "LONG"
-      ? (markPrice - entryNum) * sizeNum
-      : (entryNum - markPrice) * sizeNum;
-  const roe = marginNum > 0 ? (pnl / marginNum) * 100 : 0;
+      ? dMark.minus(dEntry).times(dSize)
+      : dEntry.minus(dMark).times(dSize);
+  const dRoe = dMargin.gt(0)
+    ? dPnl.dividedBy(dMargin).times(100)
+    : new Decimal(0);
+
+  const entryNum = dEntry.toNumber();
+  const levNum = dLev.toNumber();
   const estLiqPrice = estimateLiquidationPrice(pos.side, entryNum, levNum);
-  const finalLiq =
-    pos.liquidationPrice && parseFloat(pos.liquidationPrice) > 0
-      ? parseFloat(pos.liquidationPrice)
-      : estLiqPrice;
+  const dProvidedLiq = safeDecimal(pos.liquidationPrice);
+  const finalLiq = dProvidedLiq?.gt(0) ? dProvidedLiq.toNumber() : estLiqPrice;
 
   return {
     entryNum,
-    sizeNum,
-    marginNum,
+    sizeNum: dSize.toNumber(),
+    marginNum: dMargin.toNumber(),
     levNum,
-    pnl,
-    roe,
+    pnl: dPnl.toNumber(),
+    roe: dRoe.toNumber(),
     estLiqPrice,
     finalLiq,
   };
@@ -72,9 +84,9 @@ export function calculatePositionMetrics(pos: Position, markPrice: number) {
 export function filterActiveOpenOrders(openOrders: OpenOrder[]): OpenOrder[] {
   return openOrders.filter((o) => {
     if (o.status === "FILLED" || o.status === "CANCELLED") return false;
-    const q = parseFloat(o.qty || "0");
-    const f = parseFloat(o.filledQty || "0");
-    return !(q > 0 && f >= q);
+    const dQty = toDecimalOrZero(o.qty);
+    const dFilled = toDecimalOrZero(o.filledQty);
+    return !(dQty.gt(0) && dFilled.gte(dQty));
   });
 }
 
@@ -84,19 +96,19 @@ export function getOpenOrderLockedMargin(
 ): number {
   if (order.reduceOnly) return 0;
 
-  if (order.lockedMargin !== undefined && order.lockedMargin !== "") {
-    const explicit = parseFloat(order.lockedMargin);
-    if (Number.isFinite(explicit) && explicit >= 0) return explicit;
+  const dExplicit = safeDecimal(order.lockedMargin);
+  if (dExplicit && !dExplicit.isNeg()) {
+    return dExplicit.toNumber();
   }
 
-  const remainingQty = Math.max(
+  const dRemainingQty = Decimal.max(
     0,
-    parseFloat(order.qty || "0") - parseFloat(order.filledQty || "0"),
+    toDecimalOrZero(order.qty).minus(toDecimalOrZero(order.filledQty)),
   );
-  const price = parseFloat(order.price || "0");
-  const parsedLev = parseFloat(order.leverage || "");
-  const lev = Number.isFinite(parsedLev) && parsedLev > 0 ? parsedLev : fallbackLeverage;
-  return (remainingQty * price) / lev;
+  const dPrice = toDecimalOrZero(order.price);
+  const dParsedLev = safeDecimal(order.leverage);
+  const dLev = dParsedLev?.gt(0) ? dParsedLev : new Decimal(fallbackLeverage);
+  return dRemainingQty.times(dPrice).dividedBy(dLev).toNumber();
 }
 
 export interface PortfolioSummary {
@@ -122,18 +134,16 @@ export function computePortfolioSummary(params: {
   activeMarket?: Market | null;
   markPrice?: string;
 }): PortfolioSummary {
-  const { wallet, positions, openOrders, markets, activeMarket, markPrice } = params;
+  const { wallet, positions, openOrders, markets, activeMarket, markPrice } =
+    params;
 
-  const positionMargin = positions.reduce(
-    (acc, pos) => acc + parseFloat(pos.margin || "0"),
-    0,
-  );
-
-  let totalNotional = 0;
-  let totalUnrealizedPnl = 0;
+  let dPositionMargin = new Decimal(0);
+  let dTotalNotional = new Decimal(0);
+  let dTotalUnrealizedPnl = new Decimal(0);
 
   for (const pos of positions) {
-    const size = parseFloat(pos.qty || "0");
+    dPositionMargin = dPositionMargin.plus(toDecimalOrZero(pos.margin));
+    const dSize = toDecimalOrZero(pos.qty).abs();
     const markToUse = resolvePositionMarkPrice(
       pos,
       markets,
@@ -141,43 +151,50 @@ export function computePortfolioSummary(params: {
       markPrice,
     );
     const { pnl } = calculatePositionMetrics(pos, markToUse);
-    totalUnrealizedPnl += pnl;
-    totalNotional += Math.abs(size * markToUse);
+    dTotalUnrealizedPnl = dTotalUnrealizedPnl.plus(toDecimalOrZero(pnl));
+    dTotalNotional = dTotalNotional.plus(dSize.times(markToUse));
   }
 
   const activeOpenOrders = filterActiveOpenOrders(openOrders);
-  const restingOrderMargin = activeOpenOrders.reduce(
-    (acc, o) => acc + getOpenOrderLockedMargin(o),
+  let dRestingOrderMargin = new Decimal(0);
+  for (const o of activeOpenOrders) {
+    dRestingOrderMargin = dRestingOrderMargin.plus(getOpenOrderLockedMargin(o));
+  }
+
+  const dWalletLocked = toDecimalOrZero(wallet.amountLocked);
+  const dOrderMargin = Decimal.max(dWalletLocked, dRestingOrderMargin);
+  const dTotalLockedMargin = dPositionMargin.plus(dOrderMargin);
+  const dAvailableCollateral = toDecimalOrZero(wallet.amountAvail);
+  const dTotalEquity = dAvailableCollateral
+    .plus(dTotalLockedMargin)
+    .plus(dTotalUnrealizedPnl);
+
+  const marginUsagePct = dTotalEquity.gt(0)
+    ? Decimal.min(
+        100,
+        Decimal.max(0, dTotalLockedMargin.dividedBy(dTotalEquity).times(100)),
+      ).toNumber()
+    : 0;
+  const dMaintenanceMargin = dTotalNotional.times(DEFAULT_MMR);
+  const dLiquidationBuffer = Decimal.max(
     0,
+    dTotalEquity.minus(dMaintenanceMargin),
   );
-
-  const walletLockedNum = parseFloat(wallet.amountLocked || "0");
-  const orderMargin = Math.max(walletLockedNum, restingOrderMargin);
-
-  const totalLockedMargin = positionMargin + orderMargin;
-  const availableCollateral = parseFloat(wallet.amountAvail || "0");
-  const totalEquity = availableCollateral + totalLockedMargin + totalUnrealizedPnl;
-
-  const marginUsagePct =
-    totalEquity > 0
-      ? Math.min(100, Math.max(0, (totalLockedMargin / totalEquity) * 100))
-      : 0;
-  const maintenanceMargin = totalNotional * DEFAULT_MMR;
-  const liquidationBuffer = Math.max(0, totalEquity - maintenanceMargin);
-  const effectiveLeverage =
-    totalEquity > 0 ? (totalNotional / totalEquity).toFixed(2) : "0.00";
+  const effectiveLeverage = dTotalEquity.gt(0)
+    ? dTotalNotional.dividedBy(dTotalEquity).toFixed(2)
+    : "0.00";
 
   return {
-    positionMargin,
-    orderMargin,
-    totalLockedMargin,
-    availableCollateral,
-    totalEquity,
-    totalUnrealizedPnl,
-    totalNotional,
+    positionMargin: dPositionMargin.toNumber(),
+    orderMargin: dOrderMargin.toNumber(),
+    totalLockedMargin: dTotalLockedMargin.toNumber(),
+    availableCollateral: dAvailableCollateral.toNumber(),
+    totalEquity: dTotalEquity.toNumber(),
+    totalUnrealizedPnl: dTotalUnrealizedPnl.toNumber(),
+    totalNotional: dTotalNotional.toNumber(),
     marginUsagePct,
-    maintenanceMargin,
-    liquidationBuffer,
+    maintenanceMargin: dMaintenanceMargin.toNumber(),
+    liquidationBuffer: dLiquidationBuffer.toNumber(),
     effectiveLeverage,
     activeOpenOrders,
   };

@@ -1,6 +1,7 @@
-import React from "react";
+import { safeDecimal } from "common";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
-import { snapToTick } from "../../utils/format";
+import type React from "react";
+import { snapToStep, snapToTick } from "../../utils/format";
 import { OrderMarginSummary } from "./OrderMarginSummary";
 import { useOrderForm } from "./useOrderForm";
 
@@ -83,7 +84,9 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
           type="button"
           onClick={() => handleSelectOrderType("LIMIT")}
           className={`text-xs font-semibold ${
-            orderType === "LIMIT" ? "text-accent border-b-2 border-accent pb-1" : "text-slate-400"
+            orderType === "LIMIT"
+              ? "text-accent border-b-2 border-accent pb-1"
+              : "text-slate-400"
           }`}
         >
           Limit
@@ -92,7 +95,9 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
           type="button"
           onClick={() => handleSelectOrderType("MARKET")}
           className={`text-xs font-semibold ${
-            orderType === "MARKET" ? "text-accent border-b-2 border-accent pb-1" : "text-slate-400"
+            orderType === "MARKET"
+              ? "text-accent border-b-2 border-accent pb-1"
+              : "text-slate-400"
           }`}
         >
           Market
@@ -111,27 +116,30 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="mt-2.5 flex flex-col gap-2.5 min-h-0">
+      <form
+        onSubmit={handleSubmit}
+        className="mt-2.5 flex flex-col gap-2.5 min-h-0"
+      >
         <div className="space-y-2.5">
-          {/* Price Input */}
           {orderType === "LIMIT" && (
             <div>
               <div className="flex justify-between text-[11px] text-slate-400">
-                <span>Order Price</span>
+                <label htmlFor="order-price-input">Order Price</label>
                 <span className="font-mono text-slate-500">USDC</span>
               </div>
               <div className="relative mt-1">
                 <input
+                  id="order-price-input"
                   type="number"
                   step="any"
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
                   onBlur={() => {
-                    if (price && parseFloat(price) > 0) {
+                    if (safeDecimal(price)?.gt(0)) {
                       setPrice(snapToTick(price, activeMarket?.tickSize || "1"));
                     }
                   }}
-                  placeholder="89000.00"
+                  placeholder="0.00"
                   className="w-full rounded-lg border border-borderDark bg-canvas py-2 pl-3 pr-12 font-mono font-medium text-white focus:border-accent focus:outline-none"
                 />
                 <button
@@ -145,21 +153,21 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
             </div>
           )}
 
-          {/* Size / Qty Input */}
           <div>
             <div className="flex justify-between text-[11px] text-slate-400">
-              <span>Order Size</span>
+              <label htmlFor="order-qty-input">Order Size</label>
               <span className="font-mono text-slate-500">{baseToken}</span>
             </div>
             <div className="relative mt-1">
               <input
+                id="order-qty-input"
                 type="number"
                 step="any"
                 value={qty}
                 onChange={(e) => setQty(e.target.value)}
                 onBlur={() => {
-                  if (qty && parseFloat(qty) > 0) {
-                    setQty(snapToTick(qty, activeMarket?.stepSize || "0.001"));
+                  if (safeDecimal(qty)?.gt(0)) {
+                    setQty(snapToStep(qty, activeMarket?.stepSize || "0.001"));
                   }
                 }}
                 placeholder="1.0"
@@ -170,7 +178,6 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
               </span>
             </div>
 
-            {/* Quick Sizing Buttons */}
             <div className="grid grid-cols-4 gap-1 mt-1.5 font-mono text-[10px]">
               {[0.25, 0.5, 0.75, 1.0].map((pct) => (
                 <button
@@ -180,20 +187,33 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                   className="rounded bg-canvas border border-borderDark py-0.5 text-slate-400 hover:border-accent hover:text-white transition"
                 >
                   {reduceOnly && activeMarketPosition
-                    ? pct === 1.0 ? "100%" : `${pct * 100}%`
-                    : pct === 1.0 ? "Max" : `${pct * 100}%`}
+                    ? pct === 1.0
+                      ? "100%"
+                      : `${pct * 100}%`
+                    : pct === 1.0
+                      ? "Max"
+                      : `${pct * 100}%`}
                 </button>
               ))}
             </div>
           </div>
 
-          {/* Leverage Slider */}
           <div className={reduceOnly ? "opacity-45 pointer-events-none" : ""}>
             <div className="flex justify-between text-[11px] text-slate-400">
-              <span>Leverage {reduceOnly && <span className="text-[10px] text-slate-500">(N/A on Reduce Only)</span>}</span>
-              <span className="font-mono font-bold text-accent">{leverage}x</span>
+              <label htmlFor="order-leverage-slider">
+                Leverage{" "}
+                {reduceOnly && (
+                  <span className="text-[10px] text-slate-500">
+                    (N/A on Reduce Only)
+                  </span>
+                )}
+              </label>
+              <span className="font-mono font-bold text-accent">
+                {leverage}x
+              </span>
             </div>
             <input
+              id="order-leverage-slider"
               type="range"
               min="1"
               max="50"
@@ -211,11 +231,12 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
             </div>
           </div>
 
-          {/* Time in Force Selector (GTC, IOC, FOK) */}
           <div>
             <div className="flex justify-between text-[11px] text-slate-400 mb-1">
               <span>Time in Force</span>
-              <span className="font-mono text-[10px] text-accent font-semibold">{timeInForce}</span>
+              <span className="font-mono text-[10px] text-accent font-semibold">
+                {timeInForce}
+              </span>
             </div>
             <div className="grid grid-cols-3 gap-1 rounded-lg bg-canvas p-1 border border-borderDark">
               {(["GTC", "IOC", "FOK"] as const).map((tif) => {
@@ -225,7 +246,9 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                     key={tif}
                     type="button"
                     disabled={isBlocked}
-                    title={isBlocked ? "Market orders cannot use GTC" : undefined}
+                    title={
+                      isBlocked ? "Market orders cannot use GTC" : undefined
+                    }
                     onClick={() => {
                       if (!isBlocked) setTimeInForce(tif);
                     }}
@@ -233,8 +256,8 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                       isBlocked
                         ? "opacity-35 cursor-not-allowed text-slate-600"
                         : timeInForce === tif
-                        ? "bg-accent/20 text-accent font-bold border border-accent/40"
-                        : "text-slate-400 hover:bg-surface hover:text-white"
+                          ? "bg-accent/20 text-accent font-bold border border-accent/40"
+                          : "text-slate-400 hover:bg-surface hover:text-white"
                     }`}
                   >
                     {tif}
@@ -244,11 +267,14 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
             </div>
           </div>
 
-          {/* Reduce Only Control Panel */}
           <div className="rounded-lg bg-canvas border border-borderDark p-2 space-y-1.5">
             <div className="flex items-center justify-between">
-              <label className="flex items-center gap-2 cursor-pointer select-none text-[11px] text-slate-200 hover:text-white transition">
+              <label
+                htmlFor="reduce-only-checkbox"
+                className="flex items-center gap-2 cursor-pointer select-none text-[11px] text-slate-200 hover:text-white transition"
+              >
                 <input
+                  id="reduce-only-checkbox"
                   type="checkbox"
                   checked={reduceOnly}
                   onChange={(e) => handleToggleReduceOnly(e.target.checked)}
@@ -273,7 +299,13 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                 <span>Position to Close:</span>
                 {activeMarketPosition ? (
                   <span className="font-mono font-bold text-white flex items-center gap-1.5">
-                    <span className={activeMarketPosition.side === "LONG" ? "text-bid" : "text-ask"}>
+                    <span
+                      className={
+                        activeMarketPosition.side === "LONG"
+                          ? "text-bid"
+                          : "text-ask"
+                      }
+                    >
                       {activeMarketPosition.side}
                     </span>
                     <span>
@@ -297,14 +329,12 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
           />
         </div>
 
-        {/* Reduce Only Direction / Size Warning */}
         {reduceOnly && (isReduceDirectionInvalid || isReduceQtyExceeded) && (
           <div className="mt-1 rounded bg-amber-500/10 border border-amber-500/20 px-2.5 py-1.5 text-[11px] text-amber-400">
             {reduceDirectionError}
           </div>
         )}
 
-        {/* Submit Order Button */}
         <div className="mt-2 shrink-0 pb-1">
           {!isAuthenticated ? (
             <button
@@ -317,34 +347,39 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
           ) : (
             <button
               type="submit"
-              disabled={loading || (reduceOnly ? (isReduceDirectionInvalid || isReduceQtyExceeded) : isMarginExceeded)}
+              disabled={
+                loading ||
+                (reduceOnly
+                  ? isReduceDirectionInvalid || isReduceQtyExceeded
+                  : isMarginExceeded)
+              }
               className={`w-full rounded-lg py-2.5 text-sm font-bold shadow-lg transition disabled:opacity-50 disabled:cursor-not-allowed ${
                 reduceOnly && (isReduceDirectionInvalid || isReduceQtyExceeded)
                   ? "bg-slate-700 text-amber-300 border border-amber-500/30"
                   : isMarginExceeded
-                  ? "bg-slate-700 text-slate-400 border border-slate-600"
-                  : isLong
-                  ? "bg-bid text-black shadow-bid/20 hover:bg-emerald-400"
-                  : "bg-ask text-white shadow-ask/20 hover:bg-red-600"
+                    ? "bg-slate-700 text-slate-400 border border-slate-600"
+                    : isLong
+                      ? "bg-bid text-black shadow-bid/20 hover:bg-emerald-400"
+                      : "bg-ask text-white shadow-ask/20 hover:bg-red-600"
               }`}
             >
               {loading
                 ? "Submitting to Engine..."
                 : reduceOnly
-                ? !activeMarketPosition
-                  ? "No Position to Reduce"
-                  : isReduceDirectionInvalid
-                  ? activeMarketPosition.side === "SHORT"
-                    ? "Switch to Long / Buy to Reduce Short"
-                    : "Switch to Short / Sell to Reduce Long"
-                  : activeMarketPosition.side === "SHORT"
-                  ? `Reduce Short ${qty} ${baseToken}`
-                  : `Reduce Long ${qty} ${baseToken}`
-                : isMarginExceeded
-                ? "Insufficient Available Margin"
-                : isLong
-                ? `Open Long ${qty} ${baseToken}`
-                : `Open Short ${qty} ${baseToken}`}
+                  ? !activeMarketPosition
+                    ? "No Position to Reduce"
+                    : isReduceDirectionInvalid
+                      ? activeMarketPosition.side === "SHORT"
+                        ? "Switch to Long / Buy to Reduce Short"
+                        : "Switch to Short / Sell to Reduce Long"
+                      : activeMarketPosition.side === "SHORT"
+                        ? `Reduce Short ${qty} ${baseToken}`
+                        : `Reduce Long ${qty} ${baseToken}`
+                  : isMarginExceeded
+                    ? "Insufficient Available Margin"
+                    : isLong
+                      ? `Open Long ${qty} ${baseToken}`
+                      : `Open Short ${qty} ${baseToken}`}
             </button>
           )}
         </div>

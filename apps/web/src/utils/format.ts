@@ -1,76 +1,74 @@
-import Decimal from "decimal.js";
+import { Decimal, safeDecimal } from "common";
 
-// Snaps a price to the nearest tickSize multiple, formatted to tickSize decimal precision.
-export function snapToTick(price: string | number, tickSize: string | number): string {
-  try {
-    const dPrice = new Decimal(price);
-    const dTick = new Decimal(tickSize);
-    if (dTick.isZero()) return dPrice.toFixed();
-    const precision = dTick.decimalPlaces();
-    const steps = dPrice.dividedBy(dTick).round();
-    const snapped = steps.times(dTick);
-    return snapped.toFixed(precision);
-  } catch {
-    return String(price);
-  }
+// snaps a numeric string/number to the nearest tickSize or stepSize increment using Decimal precision
+export function snapToIncrement(
+  value: string | number,
+  increment: string | number,
+): string {
+  const dVal = safeDecimal(value);
+  const dInc = safeDecimal(increment);
+  if (!dVal) return String(value);
+  if (!dInc || dInc.lte(0)) return dVal.toFixed();
+
+  const precision = dInc.decimalPlaces();
+  const snapped = dVal.dividedBy(dInc).round().times(dInc);
+  return (snapped.isZero() ? new Decimal(0) : snapped).toFixed(precision);
 }
 
-// Snaps a quantity to the nearest stepSize multiple, formatted to stepSize decimal precision.
-export function snapToStep(qty: string | number, stepSize: string | number): string {
-  try {
-    const dQty = new Decimal(qty);
-    const dStep = new Decimal(stepSize);
-    if (dStep.isZero()) return dQty.toFixed();
-    const precision = dStep.decimalPlaces();
-    const steps = dQty.dividedBy(dStep).round();
-    const snapped = steps.times(dStep);
-    return snapped.toFixed(precision);
-  } catch {
-    return String(qty);
-  }
+export function snapToTick(
+  price: string | number,
+  tickSize: string | number,
+): string {
+  return snapToIncrement(price, tickSize);
 }
 
-// Formats a quantity with exact decimal precision based on market stepSize,
-// eliminating all IEEE 754 float precision artifacts.
-export function formatQty(qty: string | number | undefined | null, stepSize?: string): string {
-  if (qty === undefined || qty === null || qty === "") return "0";
-  try {
-    const d = new Decimal(qty);
-    if (d.isNaN()) return "0";
-    if (stepSize) {
-      const precision = new Decimal(stepSize).decimalPlaces();
-      return d.toFixed(precision);
-    }
-    // If no stepSize specified, round to 8 decimal places to eliminate floating point noise (e.g. 0.3999999999999999 -> 0.4)
-    return new Decimal(d.toFixed(8)).toString();
-  } catch {
-    return String(qty);
-  }
+export function snapToStep(
+  qty: string | number,
+  stepSize: string | number,
+): string {
+  return snapToIncrement(qty, stepSize);
 }
 
-// Formats a price with exact decimal precision based on market tickSize.
-export function formatPrice(price: string | number | undefined | null, tickSize?: string): string {
-  if (price === undefined || price === null || price === "") return "0";
-  try {
-    const d = new Decimal(price);
-    if (d.isNaN()) return "0";
-    if (tickSize) {
-      const precision = new Decimal(tickSize).decimalPlaces();
-      return d.toFixed(precision);
-    }
-    return d.toFixed();
-  } catch {
-    return String(price);
+// formats quantity with exact decimal precision from stepSize, eliminating float artifacts
+export function formatQty(
+  qty: string | number | undefined | null,
+  stepSize?: string,
+): string {
+  const d = safeDecimal(qty);
+  if (!d) return "0";
+  const dStep = safeDecimal(stepSize);
+  if (dStep?.gt(0)) {
+    return d.toFixed(dStep.decimalPlaces());
   }
+  return new Decimal(d.toFixed(8)).toString();
 }
 
-// Normalizes a number string by trimming and removing extraneous trailing zeros
-// while maintaining exact decimal value.
+// formats price with exact decimal precision based on market tickSize
+export function formatPrice(
+  price: string | number | undefined | null,
+  tickSize?: string,
+): string {
+  const d = safeDecimal(price);
+  if (!d) return "0";
+  const dTick = safeDecimal(tickSize);
+  if (dTick?.gt(0)) {
+    return d.toFixed(dTick.decimalPlaces());
+  }
+  return d.toFixed();
+}
+
+// normalizes decimal strings by trimming whitespace and extraneous trailing zeros
 export function normalizeDecimal(val: string | number): string {
-  try {
-    return new Decimal(val).toString();
-  } catch {
-    return String(val);
-  }
+  const d = safeDecimal(typeof val === "string" ? val.trim() : val);
+  return d ? d.toString() : String(val);
 }
 
+// shared signed funding percentage display across Header and MarketsPage
+export function formatFundingRatePct(
+  rawRate: string | number | undefined | null,
+): string {
+  const dRate = safeDecimal(rawRate);
+  if (!dRate) return "+0.0000%";
+  const pct = dRate.times(100);
+  return `${pct.gte(0) ? "+" : ""}${pct.toFixed(4)}%`;
+}

@@ -1,28 +1,24 @@
-import React from "react";
+import type React from "react";
 import { useMarketStore } from "../../stores/useMarketStore";
-import { formatQty, formatPrice } from "../../utils/format";
+import { formatPrice, formatQty } from "../../utils/format";
 
 export const TradeTape: React.FC = () => {
-  // we only extract trades and activeMarket so tape does not re-render when book changes bro 
   const trades = useMarketStore((s) => s.trades);
   const activeMarket = useMarketStore((s) => s.activeMarket);
 
   return (
     <div className="flex h-full flex-col bg-panel text-xs select-none">
-      {/* Header */}
       <div className="shrink-0 flex h-8 items-center justify-between border-b border-borderDark px-3 font-semibold text-slate-400">
         <span>Recent Trades</span>
         <span className="text-[10px] text-slate-500 font-mono">Tape</span>
       </div>
 
-      {/* Column Headers */}
       <div className="shrink-0 grid grid-cols-3 px-3 py-1 text-[10px] font-semibold text-slate-500">
         <span>Price (USDC)</span>
         <span className="text-right">Size</span>
         <span className="text-right">Time</span>
       </div>
 
-      {/* Trades List */}
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
         {trades.length === 0 ? (
           <div className="flex h-32 items-center justify-center text-[11px] text-slate-600">

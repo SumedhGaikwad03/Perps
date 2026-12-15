@@ -1,6 +1,13 @@
+import { safeDecimal, toDecimalOrZero } from "common";
 import { create } from "zustand";
-import type { Position, OpenOrder, UserTradeHistoryItem, UserWallet } from "../types";
 import { userService } from "../services/api";
+import type {
+  OpenOrder,
+  Position,
+  UserTradeHistoryItem,
+  UserWallet,
+} from "../types";
+import { useAuthStore } from "./useAuthStore";
 
 interface UserState {
   positions: Position[];
@@ -41,22 +48,27 @@ function parseLiveSnapshot(rawData: unknown): {
       : {};
   const positionsList: Position[] = [];
   const rawPositions = data.postions || data.positions || [];
-  const posArr = Array.isArray(rawPositions) ? rawPositions : Object.values(rawPositions);
+  const posArr = Array.isArray(rawPositions)
+    ? rawPositions
+    : Object.values(rawPositions);
 
   for (const posData of posArr) {
     try {
       const parsed = typeof posData === "string" ? JSON.parse(posData) : posData;
-      if (parsed && parseFloat(parsed.qty || "0") > 0) {
+      const dQty = parsed ? safeDecimal(parsed.qty) : null;
+      if (parsed && dQty?.gt(0)) {
         positionsList.push({
           marketId: parsed.marketId,
           symbol: parsed.symbol,
           baseToken: parsed.baseToken,
-          side: parsed.side || (parseFloat(parsed.qty) > 0 ? "LONG" : "SHORT"),
+          side: parsed.side || (dQty.gt(0) ? "LONG" : "SHORT"),
           qty: String(parsed.qty),
-          entryPrice: String(parsed.entryPrice || "0"),
-          margin: String(parsed.margin || "0"),
-          leverage: String(parsed.leverage || "1"),
-          liquidationPrice: parsed.liquidationPrice ? String(parsed.liquidationPrice) : null,
+          entryPrice: String(parsed.entryPrice ?? "0"),
+          margin: String(parsed.margin ?? "0"),
+          leverage: String(parsed.leverage ?? "1"),
+          liquidationPrice: parsed.liquidationPrice
+            ? String(parsed.liquidationPrice)
+            : null,
         });
       }
     } catch (err) {
@@ -66,42 +78,48 @@ function parseLiveSnapshot(rawData: unknown): {
 
   const ordersList: OpenOrder[] = [];
   const rawOrders = data.openOrders || [];
-  const ordersArr = Array.isArray(rawOrders) ? rawOrders : Object.values(rawOrders);
+  const ordersArr = Array.isArray(rawOrders)
+    ? rawOrders
+    : Object.values(rawOrders);
 
   for (const orderData of ordersArr) {
     try {
-      const parsed = typeof orderData === "string" ? JSON.parse(orderData) : orderData;
-      if (parsed) {
-        const status = parsed.status || "OPEN";
-        const filledNum = parseFloat(parsed.filledQty ?? parsed.executeQty ?? "0");
-        const qtyNum = parseFloat(parsed.qty || "0");
+      const parsed =
+        typeof orderData === "string" ? JSON.parse(orderData) : orderData;
+      if (!parsed) continue;
 
-        if (status === "FILLED" || status === "CANCELLED") continue;
-        if (qtyNum > 0 && filledNum >= qtyNum) continue;
+      const status = parsed.status || "OPEN";
+      const dFilled = toDecimalOrZero(parsed.filledQty ?? parsed.executeQty);
+      const dQty = safeDecimal(parsed.qty);
 
-        ordersList.push({
-          orderId: parsed.orderId || parsed.id,
-          marketId: parsed.marketId,
-          symbol: parsed.symbol,
-          side: parsed.side || parsed.orderSide || "BID",
-          price: String(parsed.price),
-          qty: String(parsed.qty),
-          filledQty: String(filledNum),
-          status: filledNum > 0 ? "PARTIALLY_FILLED" : "OPEN",
-          orderType: parsed.orderType || "LIMIT",
-          timeInForce: parsed.timeInForce || "GTC",
-          reduceOnly: Boolean(parsed.reduceOnly),
-          lockedMargin:
-            parsed.lockedMargin !== undefined
-              ? String(parsed.lockedMargin)
-              : undefined,
-          leverage:
-            parsed.leverage !== undefined
-              ? String(parsed.leverage)
-              : undefined,
-          createdAt: parsed.createdAt,
-        });
-      }
+      if (status === "FILLED" || status === "CANCELLED") continue;
+      if (dQty?.gt(0) && dFilled.gte(dQty)) continue;
+
+      ordersList.push({
+        orderId: parsed.orderId || parsed.id,
+        marketId: parsed.marketId,
+        symbol: parsed.symbol,
+        side: parsed.side || parsed.orderSide || "BID",
+        price:
+          parsed.price !== undefined &&
+          parsed.price !== null &&
+          parsed.price !== ""
+            ? String(parsed.price)
+            : "0",
+        qty: String(parsed.qty ?? "0"),
+        filledQty: dFilled.toString(),
+        status: dFilled.gt(0) ? "PARTIALLY_FILLED" : "OPEN",
+        orderType: parsed.orderType || "LIMIT",
+        timeInForce: parsed.timeInForce || "GTC",
+        reduceOnly: Boolean(parsed.reduceOnly),
+        lockedMargin:
+          parsed.lockedMargin !== undefined
+            ? String(parsed.lockedMargin)
+            : undefined,
+        leverage:
+          parsed.leverage !== undefined ? String(parsed.leverage) : undefined,
+        createdAt: parsed.createdAt,
+      });
     } catch (err) {
       console.warn("[UserStore] Failed to parse open order entry:", err);
     }
@@ -110,8 +128,12 @@ function parseLiveSnapshot(rawData: unknown): {
   const balances = data.balances;
   const wallet: UserWallet | null = balances
     ? {
-        amountAvail: String(balances.available_bal ?? balances.amountAvail ?? "0"),
-        amountLocked: String(balances.locked_bal ?? balances.amountLocked ?? "0"),
+        amountAvail: String(
+          balances.available_bal ?? balances.amountAvail ?? "0",
+        ),
+        amountLocked: String(
+          balances.locked_bal ?? balances.amountLocked ?? "0",
+        ),
       }
     : null;
 
@@ -140,12 +162,14 @@ export const useUserStore = create<UserState>((set) => ({
     set((state) => {
       if (updated.status === "FILLED" || updated.status === "CANCELLED") {
         return {
-          openOrders: state.openOrders.filter((o) => o.orderId !== updated.orderId),
+          openOrders: state.openOrders.filter(
+            (o) => o.orderId !== updated.orderId,
+          ),
         };
       }
       return {
         openOrders: state.openOrders.map((o) =>
-          o.orderId === updated.orderId ? { ...o, ...updated } : o
+          o.orderId === updated.orderId ? { ...o, ...updated } : o,
         ),
       };
     });
@@ -154,9 +178,13 @@ export const useUserStore = create<UserState>((set) => ({
   hydrateSnapshot: (data) => {
     const { positions, openOrders, wallet } = parseLiveSnapshot(data);
     set({ positions, openOrders, isLoading: false });
+    if (wallet) {
+      useAuthStore.getState().setWallet(wallet);
+    }
     return wallet;
   },
 
+  // single /user/live sync updating positions, openOrders, and auth wallet together
   fetchLiveUser: async () => {
     try {
       set({ isLoading: true });
@@ -166,6 +194,9 @@ export const useUserStore = create<UserState>((set) => ({
         const data = live?.data || live;
         const { positions, openOrders, wallet } = parseLiveSnapshot(data);
         set({ positions, openOrders });
+        if (wallet) {
+          useAuthStore.getState().setWallet(wallet);
+        }
         return wallet;
       }
       return null;
@@ -181,7 +212,11 @@ export const useUserStore = create<UserState>((set) => ({
     try {
       set({ isTradeHistoryLoading: true });
       const res = await userService.getTradeHistory();
-      const rows = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+      const rows = Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res)
+          ? res
+          : [];
       set({ tradeHistory: rows });
     } catch (err) {
       console.error("Failed to fetch trade history:", err);
@@ -190,3 +225,13 @@ export const useUserStore = create<UserState>((set) => ({
     }
   },
 }));
+
+// clear cached user positions, orders, and fills automatically whenever account changes or logs out
+let lastTrackedUserId = useAuthStore.getState().user?.id;
+useAuthStore.subscribe((state) => {
+  const nextUserId = state.user?.id;
+  if (nextUserId !== lastTrackedUserId) {
+    lastTrackedUserId = nextUserId;
+    useUserStore.getState().resetUserState();
+  }
+});

@@ -1,7 +1,19 @@
-import React, { useState } from "react";
-import { Search, TrendingUp, Activity, BarChart2, Zap, ArrowUpRight, Plus, ShieldCheck } from "lucide-react";
+import { Decimal, safeDecimal, toDecimalOrZero } from "common";
+import {
+  Activity,
+  ArrowUpRight,
+  BarChart2,
+  Plus,
+  Search,
+  ShieldCheck,
+  TrendingUp,
+  Zap,
+} from "lucide-react";
+import type React from "react";
+import { useState } from "react";
 import { useMarketStore } from "../../stores/useMarketStore";
 import type { Market } from "../../types";
+import { formatFundingRatePct } from "../../utils/format";
 
 interface MarketsPageProps {
   onSelectMarket: (market: Market) => void;
@@ -19,25 +31,36 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
 
-  // Filter markets by search and category
   const filteredMarkets = markets.filter((m) => {
-    const symbolMatches = m.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    const symbolMatches =
+      m.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
       m.baseToken.toLowerCase().includes(searchQuery.toLowerCase());
     if (!symbolMatches) return false;
     if (selectedCategory === "ALL") return true;
     return m.baseToken.toUpperCase() === selectedCategory;
   });
 
-  // Calculate platform aggregate stats
-  const totalVolumeNum = markets.reduce(
-    (acc, m) => acc + (parseFloat(m.volume24h || "0") || 0),
-    0
+  const dTotalVolume = markets.reduce(
+    (acc, m) => acc.plus(toDecimalOrZero(m.volume24h)),
+    new Decimal(0),
   );
+  const totalVolumeNum = dTotalVolume.toNumber();
+
+  const dLiveMark = safeDecimal(markPrice);
+  const dActiveFallback = safeDecimal(
+    activeMarket?.markPrice || activeMarket?.lastTradedPrice,
+  );
+  const activePairPrice = dLiveMark?.gt(0)
+    ? dLiveMark.toNumber()
+    : dActiveFallback?.gt(0)
+      ? dActiveFallback.toNumber()
+      : null;
+
+  const insuranceNum = toDecimalOrZero(insuranceFundBalance).toNumber();
 
   return (
     <div className="flex flex-1 flex-col overflow-y-auto bg-canvas p-4 sm:p-6 lg:p-8 font-sans">
       <div className="mx-auto w-full max-w-7xl space-y-6">
-        {/* Header / Title Banner */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
@@ -50,12 +73,13 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
               </span>
             </div>
             <p className="mt-1 text-xs sm:text-sm text-slate-400">
-              High-throughput perpetual futures with zero price impact on deep orderbooks.
+              High-throughput perpetual futures with deterministic CLOB orderbooks.
             </p>
           </div>
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={onOpenCreateMarket}
               className="flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-bold text-white shadow-lg shadow-accent/20 hover:bg-blue-600 transition"
             >
@@ -73,12 +97,18 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
               <BarChart2 className="h-4 w-4 text-accent" />
             </div>
             <div className="mt-2 text-xl font-black text-white font-mono">
-              ${totalVolumeNum > 0 ? totalVolumeNum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "1,420,500.00"}
-              <span className="text-xs font-normal text-slate-400 ml-1">USDC</span>
+              $
+              {totalVolumeNum.toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+              <span className="text-xs font-normal text-slate-400 ml-1">
+                USDC
+              </span>
             </div>
-            <div className="mt-1 text-[11px] text-emerald-400 font-medium flex items-center gap-1">
-              <TrendingUp className="h-3 w-3" />
-              <span>+14.2% from yesterday</span>
+            <div className="mt-1 text-[11px] text-slate-400 font-medium flex items-center gap-1">
+              <TrendingUp className="h-3 w-3 text-emerald-400" />
+              <span>Live 24h executed fills</span>
             </div>
           </div>
 
@@ -101,48 +131,57 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
               <Activity className="h-4 w-4 text-emerald-400" />
             </div>
             <div className="mt-2 text-xl font-black text-emerald-400 font-mono flex items-center gap-1.5">
-              <span>ONLINE</span>
+              <span>{markets.length > 0 ? "ONLINE" : "IDLE"}</span>
             </div>
             <div className="mt-1 text-[11px] text-slate-400 font-mono">
-              ~250µs matching latency
+              FIFO in-memory matching
             </div>
           </div>
 
           <div className="rounded-xl border border-borderDark bg-panel p-4 shadow-sm">
             <div className="flex items-center justify-between text-slate-400">
               <span className="text-xs font-medium">Active Trading Pair</span>
-              <span className="text-[10px] rounded bg-surface px-1.5 py-0.5 text-slate-300 font-mono">Selected</span>
+              <span className="text-[10px] rounded bg-surface px-1.5 py-0.5 text-slate-300 font-mono">
+                Selected
+              </span>
             </div>
             <div className="mt-2 text-xl font-black text-white font-mono">
-              {activeMarket?.symbol || "BTC_USDC"}
+              {activeMarket?.symbol || "—"}
             </div>
             <div className="mt-1 text-[11px] text-slate-400 font-mono">
-              ${parseFloat(markPrice && parseFloat(markPrice) > 0 ? markPrice : (activeMarket?.markPrice || activeMarket?.lastTradedPrice || "0")).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {activePairPrice !== null
+                ? `$${activePairPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+                : "—"}
             </div>
           </div>
 
-          {/* Exchange reserve balance card so people can see how funded the insurance backstop is bro */}
           <div className="rounded-xl border border-borderDark bg-panel p-4 shadow-sm">
             <div className="flex items-center justify-between text-slate-400">
               <span className="text-xs font-medium">Insurance Fund</span>
               <ShieldCheck className="h-4 w-4 text-emerald-400" />
             </div>
             <div className="mt-2 text-xl font-black text-emerald-400 font-mono">
-              ${parseFloat(insuranceFundBalance || "0").toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              <span className="text-xs font-normal text-slate-400 ml-1">USDC</span>
+              $
+              {insuranceNum.toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+              <span className="text-xs font-normal text-slate-400 ml-1">
+                USDC
+              </span>
             </div>
             <div className="mt-1 text-[11px] text-slate-400">
-              0.02% trade fees & liq surplus
+              0.02% trade fees &amp; liq surplus
             </div>
           </div>
         </div>
 
         {/* Search & Filter Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-borderDark bg-panel p-3">
-          {/* Category Tabs */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
             {["ALL", "BTC", "ETH", "SOL"].map((cat) => (
               <button
+                type="button"
                 key={cat}
                 onClick={() => setSelectedCategory(cat)}
                 className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
@@ -156,7 +195,6 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
             ))}
           </div>
 
-          {/* Search Input */}
           <div className="relative w-full sm:w-64 shrink-0">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
             <input
@@ -188,22 +226,27 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
               <tbody className="divide-y divide-borderDark/40">
                 {filteredMarkets.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-xs text-slate-500 font-sans">
-                      No perpetual markets match your query "{searchQuery}".
+                    <td
+                      colSpan={8}
+                      className="py-12 text-center text-xs text-slate-500 font-sans"
+                    >
+                      No perpetual markets match your query &quot;{searchQuery}
+                      &quot;.
                     </td>
                   </tr>
                 ) : (
                   filteredMarkets.map((m) => {
                     const isActive = activeMarket?.id === m.id;
-                    const liveMark = isActive && parseFloat(markPrice || "0") > 0
-                      ? markPrice
-                      : (m.markPrice || m.lastTradedPrice || "0");
-                    const priceNum = parseFloat(liveMark);
-                    const changePercent = m.priceChangePercent24h || "+2.45%";
-                    const isPositive = !changePercent.startsWith("-");
-                    const highNum = parseFloat(m.high24h || "0");
-                    const lowNum = parseFloat(m.low24h || "0");
-                    const volNum = parseFloat(m.volume24h || "0");
+                    const liveMarkStr =
+                      isActive && dLiveMark?.gt(0)
+                        ? markPrice
+                        : m.markPrice || m.lastTradedPrice || "0";
+                    const priceNum = toDecimalOrZero(liveMarkStr).toNumber();
+                    const changePercent = m.priceChangePercent24h;
+                    const isPositive = !changePercent?.startsWith("-");
+                    const highNum = toDecimalOrZero(m.high24h).toNumber();
+                    const lowNum = toDecimalOrZero(m.low24h).toNumber();
+                    const volNum = toDecimalOrZero(m.volume24h).toNumber();
 
                     return (
                       <tr
@@ -212,7 +255,6 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
                           isActive ? "bg-accent/5" : ""
                         }`}
                       >
-                        {/* Market / Symbol */}
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-2.5">
                             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface border border-borderDark font-bold text-white text-xs">
@@ -234,58 +276,65 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
                           </div>
                         </td>
 
-                        {/* Mark Price */}
                         <td className="py-3 px-4 font-bold text-white text-sm">
-                          ${priceNum > 0 ? priceNum.toLocaleString(undefined, { minimumFractionDigits: 2 }) : "—"}
+                          {priceNum > 0
+                            ? `$${priceNum.toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+                            : "—"}
                         </td>
 
-                        {/* 24h Change */}
                         <td className="py-3 px-4">
-                          <span
-                            className={`inline-flex items-center gap-0.5 rounded px-2 py-0.5 font-bold text-xs ${
-                              isPositive
-                                ? "bg-bid/10 text-bid"
-                                : "bg-ask/10 text-ask"
-                            }`}
-                          >
-                            {isPositive ? "+" : ""}{changePercent}
-                          </span>
+                          {changePercent ? (
+                            <span
+                              className={`inline-flex items-center gap-0.5 rounded px-2 py-0.5 font-bold text-xs ${
+                                isPositive
+                                  ? "bg-bid/10 text-bid"
+                                  : "bg-ask/10 text-ask"
+                              }`}
+                            >
+                              {changePercent}
+                            </span>
+                          ) : (
+                            <span className="text-slate-500">—</span>
+                          )}
                         </td>
 
-                        {/* 24h High / Low */}
-                        <td className="py-3 px-4 text-slate-300">
-                          <div>${highNum > 0 ? highNum.toLocaleString(undefined, { maximumFractionDigits: 2 }) : priceNum.toLocaleString()}</div>
-                          <div className="text-[10px] text-slate-500">
-                            ${lowNum > 0 ? lowNum.toLocaleString(undefined, { maximumFractionDigits: 2 }) : priceNum.toLocaleString()}
-                          </div>
-                        </td>
-
-                        {/* 24h Volume */}
                         <td className="py-3 px-4 text-slate-300">
                           <div>
-                            ${volNum > 0 ? volNum.toLocaleString(undefined, { maximumFractionDigits: 0 }) : "1,420,500"}
+                            {highNum > 0
+                              ? `$${highNum.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+                              : "—"}
                           </div>
-                          <div className="text-[10px] text-slate-500 font-sans">USDC</div>
+                          <div className="text-[10px] text-slate-500">
+                            {lowNum > 0
+                              ? `$${lowNum.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+                              : "—"}
+                          </div>
                         </td>
 
-                        {/* Funding Rate (live TWAP from engine) */}
+                        <td className="py-3 px-4 text-slate-300">
+                          <div>
+                            $
+                            {volNum.toLocaleString(undefined, {
+                              maximumFractionDigits: 2,
+                            })}
+                          </div>
+                          <div className="text-[10px] text-slate-500 font-sans">
+                            USDC
+                          </div>
+                        </td>
+
                         <td className="py-3 px-4 font-mono text-accent">
-                          {(() => {
-                            const r = parseFloat(m.fundingRate || "0");
-                            if (!Number.isFinite(r)) return "+0.0000%";
-                            return `${r >= 0 ? "+" : ""}${(r * 100).toFixed(4)}%`;
-                          })()}
+                          {formatFundingRatePct(m.fundingRate)}
                         </td>
 
-                        {/* Tick / Step */}
                         <td className="py-3 px-4 text-slate-400 text-[11px]">
                           <div>Tick: {m.tickSize}</div>
                           <div>Step: {m.stepSize}</div>
                         </td>
 
-                        {/* Action: Trade Button */}
                         <td className="py-3 px-4 text-right">
                           <button
+                            type="button"
                             onClick={() => onSelectMarket(m)}
                             className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-bold text-white shadow-md shadow-accent/20 hover:bg-blue-600 transition"
                           >

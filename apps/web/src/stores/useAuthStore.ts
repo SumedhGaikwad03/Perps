@@ -1,7 +1,7 @@
+import axios from "axios";
 import { create } from "zustand";
+import { authService, configureAuthInterceptor } from "../services/api";
 import type { UserProfile, UserWallet } from "../types";
-import { userService } from "../services/api";
-import { useUserStore } from "./useUserStore";
 
 interface AuthState {
   user: UserProfile | null;
@@ -12,65 +12,130 @@ interface AuthState {
   closeAuthModal: () => void;
   login: (user: UserProfile) => void;
   logout: () => void;
-  fetchWallet: () => Promise<void>;
+  verifySession: () => Promise<void>;
   setWallet: (wallet: UserWallet) => void;
 }
 
-export const useAuthStore = create<AuthState>((set) => {
-  // always start logged out on fresh page load so stale tokens/usernames from old sessions never linger
-  localStorage.removeItem("perps_token");
-  localStorage.removeItem("perps_user");
+const ZERO_WALLET: UserWallet = { amountAvail: "0", amountLocked: "0" };
+
+export function loadStoredSession(): {
+  user: UserProfile | null;
+  isAuthenticated: boolean;
+} {
+  if (typeof localStorage === "undefined") {
+    return { user: null, isAuthenticated: false };
+  }
+
+  try {
+    const token = localStorage.getItem("perps_token");
+    const rawUser = localStorage.getItem("perps_user");
+    if (!token || !rawUser) {
+      localStorage.removeItem("perps_token");
+      localStorage.removeItem("perps_user");
+      return { user: null, isAuthenticated: false };
+    }
+
+    const parsed = JSON.parse(rawUser) as Partial<UserProfile> | null;
+    if (
+      !parsed ||
+      typeof parsed.id !== "string" ||
+      typeof parsed.username !== "string" ||
+      !parsed.username
+    ) {
+      localStorage.removeItem("perps_token");
+      localStorage.removeItem("perps_user");
+      return { user: null, isAuthenticated: false };
+    }
+
+    return {
+      user: { id: parsed.id, username: parsed.username, token },
+      isAuthenticated: true,
+    };
+  } catch {
+    localStorage.removeItem("perps_token");
+    localStorage.removeItem("perps_user");
+    return { user: null, isAuthenticated: false };
+  }
+}
+
+export const useAuthStore = create<AuthState>((set, get) => {
+  const initialSession = loadStoredSession();
 
   return {
-    user: null,
-    wallet: { amountAvail: "0", amountLocked: "0" },
-    isAuthenticated: false,
+    user: initialSession.user,
+    wallet: ZERO_WALLET,
+    isAuthenticated: initialSession.isAuthenticated,
     isAuthModalOpen: false,
 
     openAuthModal: () => set({ isAuthModalOpen: true }),
     closeAuthModal: () => set({ isAuthModalOpen: false }),
 
     login: (user: UserProfile) => {
-      // clear any previous user's cached positions/orders/wallet before applying the new session
-      useUserStore.getState().resetUserState();
-      localStorage.setItem("perps_token", user.token);
-      localStorage.setItem("perps_user", JSON.stringify(user));
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem("perps_token", user.token);
+        localStorage.setItem("perps_user", JSON.stringify(user));
+      }
       set({
         user,
         isAuthenticated: true,
-        wallet: { amountAvail: "0", amountLocked: "0" },
+        wallet: ZERO_WALLET,
       });
     },
 
     logout: () => {
-      localStorage.removeItem("perps_token");
-      localStorage.removeItem("perps_user");
-      useUserStore.getState().resetUserState();
+      if (typeof localStorage !== "undefined") {
+        localStorage.removeItem("perps_token");
+        localStorage.removeItem("perps_user");
+      }
       set({
         user: null,
         isAuthenticated: false,
-        wallet: { amountAvail: "0", amountLocked: "0" },
+        wallet: ZERO_WALLET,
       });
     },
 
-    setWallet: (wallet: UserWallet) => set({ wallet }),
+    verifySession: async () => {
+      const current = get().user;
+      if (!current?.token) return;
 
-    fetchWallet: async () => {
       try {
-        const live = await userService.getLiveState();
-        const data = live?.data || live;
-        const balances = data?.balances;
-        if (balances) {
-          set({
-            wallet: {
-              amountAvail: String(balances.available_bal ?? balances.amountAvail ?? "0"),
-              amountLocked: String(balances.locked_bal ?? balances.amountLocked ?? "0"),
-            },
-          });
+        const verified = await authService.me();
+        if (verified && typeof verified.id === "string") {
+          const updatedUser: UserProfile = {
+            id: verified.id,
+            username: verified.username,
+            token: current.token,
+          };
+          if (typeof localStorage !== "undefined") {
+            localStorage.setItem("perps_user", JSON.stringify(updatedUser));
+          }
+          set({ user: updatedUser, isAuthenticated: true });
         }
-      } catch (err) {
-        console.error("Failed to fetch live wallet:", err);
+      } catch (err: unknown) {
+        const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+        if (status === 401 || status === 403) {
+          get().logout();
+        }
       }
     },
+
+    setWallet: (wallet: UserWallet) => set({ wallet }),
   };
+});
+
+configureAuthInterceptor({
+  getToken: () =>
+    useAuthStore.getState().user?.token ??
+    (typeof localStorage !== "undefined"
+      ? localStorage.getItem("perps_token")
+      : null),
+  onUnauthorized: () => {
+    const state = useAuthStore.getState();
+    const hasStored =
+      typeof localStorage !== "undefined" &&
+      Boolean(localStorage.getItem("perps_token"));
+    if (state.isAuthenticated || hasStored) {
+      state.logout();
+    }
+  },
 });

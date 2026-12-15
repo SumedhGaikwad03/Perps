@@ -1,5 +1,6 @@
-import React from "react";
+import { safeDecimal } from "common";
 import { Clock } from "lucide-react";
+import type React from "react";
 import type { Market, OpenOrder } from "../../types";
 import { formatQty } from "../../utils/format";
 import { getOpenOrderLockedMargin } from "../../utils/marginMath";
@@ -12,7 +13,9 @@ interface PortfolioOpenOrdersTableProps {
   onCancelOrder: (order: OpenOrder) => void;
 }
 
-export const PortfolioOpenOrdersTable: React.FC<PortfolioOpenOrdersTableProps> = ({
+export const PortfolioOpenOrdersTable: React.FC<
+  PortfolioOpenOrdersTableProps
+> = ({
   activeOpenOrders,
   orderMargin,
   markets,
@@ -25,12 +28,15 @@ export const PortfolioOpenOrdersTable: React.FC<PortfolioOpenOrdersTableProps> =
         <div className="flex items-center gap-2">
           <Clock className="h-4 w-4 text-accent" />
           <h2 className="text-xs font-bold text-white uppercase tracking-wider">
-            Resting Limit Orders & Margin Locked ({activeOpenOrders.length})
+            Resting Limit Orders &amp; Margin Locked ({activeOpenOrders.length})
           </h2>
         </div>
         {activeOpenOrders.length > 0 && (
           <span className="text-xs font-mono text-slate-400">
-            Total Margin Held: ${orderMargin.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+            Total Margin Held: $
+            {orderMargin.toLocaleString(undefined, {
+              maximumFractionDigits: 2,
+            })}
           </span>
         )}
       </div>
@@ -55,18 +61,18 @@ export const PortfolioOpenOrdersTable: React.FC<PortfolioOpenOrdersTableProps> =
               </tr>
             </thead>
             <tbody className="divide-y divide-borderDark/40">
-              {activeOpenOrders.map((order, idx) => {
+              {activeOpenOrders.map((order) => {
                 const orderIdStr = String(order.orderId || "");
                 const marketIdStr = String(order.marketId || "");
                 const marketObj = markets.find((m) => m.id === marketIdStr);
-                const symbol = marketObj?.symbol || "BTC_USDC";
+                const symbol = marketObj?.symbol || order.symbol || "—";
                 const isBuy = order.side === "BID";
-                const priceNum = parseFloat(order.price || "0");
+                const dPrice = safeDecimal(order.price);
                 const heldMargin = getOpenOrderLockedMargin(order);
                 const isCancelling = cancellingOrderId === orderIdStr;
 
                 return (
-                  <tr key={orderIdStr || idx} className="hover:bg-surface/50">
+                  <tr key={orderIdStr} className="hover:bg-surface/50">
                     <td className="py-3 px-4 text-slate-400">
                       {orderIdStr ? `${orderIdStr.slice(0, 8)}...` : "—"}
                     </td>
@@ -74,21 +80,36 @@ export const PortfolioOpenOrdersTable: React.FC<PortfolioOpenOrdersTableProps> =
                     <td className="py-3 px-4">
                       <span
                         className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                          isBuy ? "bg-bid/10 text-bid" : "bg-ask/10 text-ask"
+                          isBuy
+                            ? "bg-bid/10 text-bid"
+                            : "bg-ask/10 text-ask"
                         }`}
                       >
                         {isBuy ? "BUY" : "SELL"}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-slate-200">${priceNum.toLocaleString()}</td>
-                    <td className="py-3 px-4 text-slate-300">{formatQty(order.qty, marketObj?.stepSize)}</td>
-                    <td className="py-3 px-4 text-slate-400">{formatQty(order.filledQty, marketObj?.stepSize)}</td>
+                    <td className="py-3 px-4 text-slate-200">
+                      {dPrice?.gt(0)
+                        ? `$${dPrice.toNumber().toLocaleString()}`
+                        : "MARKET"}
+                    </td>
+                    <td className="py-3 px-4 text-slate-300">
+                      {formatQty(order.qty, marketObj?.stepSize)}
+                    </td>
+                    <td className="py-3 px-4 text-slate-400">
+                      {formatQty(order.filledQty, marketObj?.stepSize)}
+                    </td>
                     <td className="py-3 px-4 text-slate-300 font-semibold">
-                      ${heldMargin.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      $
+                      {heldMargin.toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
                       {order.reduceOnly && " (RO)"}
                     </td>
                     <td className="py-3 px-4 text-right">
                       <button
+                        type="button"
                         disabled={isCancelling}
                         onClick={() => onCancelOrder(order)}
                         className="rounded border border-slate-600 bg-surface px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:border-ask hover:bg-ask hover:text-white transition disabled:opacity-50"

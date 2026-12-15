@@ -1,32 +1,29 @@
-import React, { useState } from "react";
-import { useUserStore } from "../../stores/useUserStore";
-import { useMarketStore } from "../../stores/useMarketStore";
+import { safeDecimal } from "common";
+import type React from "react";
+import { useState } from "react";
 import { orderService } from "../../services/api";
+import { useMarketStore } from "../../stores/useMarketStore";
+import { useUserStore } from "../../stores/useUserStore";
+import type { OpenOrder } from "../../types";
 import { formatQty } from "../../utils/format";
 import { filterActiveOpenOrders } from "../../utils/marginMath";
-import type { OpenOrder } from "../../types";
+import { matchesMarket } from "../../utils/orderSizing";
 
 export const OpenOrdersTable: React.FC = () => {
   const { openOrders, fetchLiveUser } = useUserStore();
   const markets = useMarketStore((s) => s.markets);
   const activeMarket = useMarketStore((s) => s.activeMarket);
-  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(
+    null,
+  );
   const [isCancellingAll, setIsCancellingAll] = useState(false);
   const [filterActiveMarket, setFilterActiveMarket] = useState(true);
 
   const activeOrders = filterActiveOpenOrders(openOrders);
 
-  const displayedOrders = activeOrders.filter((order) => {
-    if (!filterActiveMarket || !activeMarket) return true;
-    const marketIdStr = String(order.marketId || "");
-    const orderSymbol = (order.symbol || "").toUpperCase();
-    const activeSymbol = (activeMarket.symbol || "").toUpperCase();
-    return (
-      marketIdStr === activeMarket.id ||
-      orderSymbol === activeSymbol ||
-      (orderSymbol.includes("BTC") && activeSymbol.includes("BTC"))
-    );
-  });
+  const displayedOrders = filterActiveMarket
+    ? activeOrders.filter((order) => matchesMarket(order, activeMarket))
+    : activeOrders;
 
   const handleCancel = async (order: OpenOrder) => {
     setCancellingOrderId(order.orderId);
@@ -35,7 +32,7 @@ export const OpenOrdersTable: React.FC = () => {
     } catch (e) {
       console.error("Failed to cancel order:", e);
     } finally {
-      // always refresh live state even on 404 so already-filled ghost orders disappear right away bro
+      // always refresh live state even on 404 so already-filled ghost orders disappear
       await fetchLiveUser();
       setCancellingOrderId(null);
     }
@@ -47,8 +44,8 @@ export const OpenOrdersTable: React.FC = () => {
     try {
       await Promise.allSettled(
         displayedOrders.map((order) =>
-          orderService.cancelOrder(order.orderId, order.marketId, order.side)
-        )
+          orderService.cancelOrder(order.orderId, order.marketId, order.side),
+        ),
       );
       await fetchLiveUser();
     } catch (e) {
@@ -61,9 +58,16 @@ export const OpenOrdersTable: React.FC = () => {
   if (displayedOrders.length === 0) {
     return (
       <div className="flex h-32 flex-col items-center justify-center text-xs text-slate-500">
-        <div>No active resting orders in <span className="font-bold text-slate-300">{activeMarket?.symbol || "BTC_USDC"}</span>.</div>
+        <div>
+          No active resting orders in{" "}
+          <span className="font-bold text-slate-300">
+            {activeMarket?.symbol || "this market"}
+          </span>
+          .
+        </div>
         {activeOrders.length > 0 && filterActiveMarket && (
           <button
+            type="button"
             onClick={() => setFilterActiveMarket(false)}
             className="mt-2 rounded bg-surface px-2.5 py-1 text-[11px] text-accent hover:text-white transition border border-borderDark"
           >
@@ -79,11 +83,17 @@ export const OpenOrdersTable: React.FC = () => {
       <div className="flex items-center justify-between px-3 py-1 bg-panel border-b border-borderDark/60 text-[11px] text-slate-400">
         <div className="flex items-center gap-2">
           <span>Active Market:</span>
-          <span className="font-bold text-white font-mono">{activeMarket?.symbol || "BTC_USDC"}</span>
-          <span className="text-[10px] text-slate-500">({displayedOrders.length} open order{displayedOrders.length === 1 ? "" : "s"})</span>
+          <span className="font-bold text-white font-mono">
+            {activeMarket?.symbol || "All"}
+          </span>
+          <span className="text-[10px] text-slate-500">
+            ({displayedOrders.length} open order
+            {displayedOrders.length === 1 ? "" : "s"})
+          </span>
         </div>
         {activeOrders.length > displayedOrders.length ? (
           <button
+            type="button"
             onClick={() => setFilterActiveMarket(false)}
             className="text-accent hover:underline text-[10px]"
           >
@@ -91,10 +101,11 @@ export const OpenOrdersTable: React.FC = () => {
           </button>
         ) : !filterActiveMarket && activeOrders.length > 0 ? (
           <button
+            type="button"
             onClick={() => setFilterActiveMarket(true)}
             className="text-accent hover:underline text-[10px]"
           >
-            Filter to {activeMarket?.symbol || "BTC_USDC"}
+            Filter to {activeMarket?.symbol || "active market"}
           </button>
         ) : null}
       </div>
@@ -126,17 +137,20 @@ export const OpenOrdersTable: React.FC = () => {
           </tr>
         </thead>
         <tbody className="divide-y divide-borderDark/40">
-          {displayedOrders.map((order, idx) => {
+          {displayedOrders.map((order) => {
             const orderIdStr = String(order.orderId || "");
             const marketIdStr = String(order.marketId || "");
             const marketObj = markets.find((m) => m.id === marketIdStr);
-            const symbol = marketObj?.symbol || (marketIdStr ? marketIdStr.slice(0, 8) : "BTC_USDC");
+            const symbol =
+              marketObj?.symbol ||
+              order.symbol ||
+              (marketIdStr ? marketIdStr.slice(0, 8) : "—");
             const isBuy = order.side === "BID";
-            const priceNum = parseFloat(order.price || "0");
+            const dPrice = safeDecimal(order.price);
             const isCancelling = cancellingOrderId === orderIdStr;
 
             return (
-              <tr key={orderIdStr || idx} className="hover:bg-surface/50">
+              <tr key={orderIdStr} className="hover:bg-surface/50">
                 <td className="py-2 px-3 text-slate-400">
                   {orderIdStr ? `${orderIdStr.slice(0, 8)}...` : "—"}
                 </td>
@@ -151,9 +165,13 @@ export const OpenOrdersTable: React.FC = () => {
                   </span>
                 </td>
                 <td className="py-2 px-3 text-slate-200">
-                  ${priceNum > 0 ? priceNum.toLocaleString() : "MARKET"}
+                  {dPrice?.gt(0)
+                    ? `$${dPrice.toNumber().toLocaleString()}`
+                    : "MARKET"}
                 </td>
-                <td className="py-2 px-3 text-slate-300">{formatQty(order.qty, marketObj?.stepSize)}</td>
+                <td className="py-2 px-3 text-slate-300">
+                  {formatQty(order.qty, marketObj?.stepSize)}
+                </td>
                 <td className="py-2 px-3 font-mono font-medium text-slate-200">
                   {formatQty(order.filledQty, marketObj?.stepSize)}
                 </td>
@@ -163,7 +181,10 @@ export const OpenOrdersTable: React.FC = () => {
                       {order.timeInForce || "GTC"}
                     </span>
                     {order.reduceOnly && (
-                      <span className="rounded bg-amber-500/10 px-1 py-0.5 text-amber-400 font-bold" title="Reduce Only">
+                      <span
+                        className="rounded bg-amber-500/10 px-1 py-0.5 text-amber-400 font-bold"
+                        title="Reduce Only"
+                      >
                         RO
                       </span>
                     )}
@@ -177,11 +198,14 @@ export const OpenOrdersTable: React.FC = () => {
                         : "bg-accent/10 text-accent"
                     }`}
                   >
-                    {order.status === "PARTIALLY_FILLED" ? "PARTIAL" : (order.status || "OPEN")}
+                    {order.status === "PARTIALLY_FILLED"
+                      ? "PARTIAL"
+                      : order.status || "OPEN"}
                   </span>
                 </td>
                 <td className="py-2 px-3 text-right">
                   <button
+                    type="button"
                     disabled={isCancelling || isCancellingAll}
                     onClick={() => handleCancel(order)}
                     className="rounded border border-slate-600 bg-surface px-2 py-0.5 text-[11px] font-medium text-slate-300 transition hover:border-ask hover:bg-ask hover:text-white disabled:opacity-50 disabled:cursor-not-allowed"

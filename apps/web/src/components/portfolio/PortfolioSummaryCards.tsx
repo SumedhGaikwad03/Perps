@@ -1,5 +1,5 @@
-import React from "react";
 import { Layers, PieChart, Shield, TrendingUp, Wallet } from "lucide-react";
+import type React from "react";
 import type { PortfolioSummary } from "../../utils/marginMath";
 
 interface PortfolioSummaryCardsProps {
@@ -27,7 +27,6 @@ export const PortfolioSummaryCards: React.FC<PortfolioSummaryCardsProps> = ({
 
   return (
     <>
-      {/* 1. Account Equity Hero Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="rounded-xl border border-borderDark bg-panel p-4 shadow-sm">
           <div className="flex items-center justify-between text-slate-400">
@@ -35,11 +34,17 @@ export const PortfolioSummaryCards: React.FC<PortfolioSummaryCardsProps> = ({
             <PieChart className="h-4 w-4 text-accent" />
           </div>
           <div className="mt-2 text-2xl font-black text-white font-mono">
-            ${totalEquity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            <span className="text-xs font-normal text-slate-400 ml-1">USDC</span>
+            $
+            {totalEquity.toLocaleString(undefined, {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
+            <span className="text-xs font-normal text-slate-400 ml-1">
+              USDC
+            </span>
           </div>
           <div className="mt-1 text-[11px] text-slate-400">
-            Net balance across cash, margin & PnL
+            Net balance across cash, margin &amp; PnL
           </div>
         </div>
 
@@ -49,7 +54,11 @@ export const PortfolioSummaryCards: React.FC<PortfolioSummaryCardsProps> = ({
             <Wallet className="h-4 w-4 text-emerald-400" />
           </div>
           <div className="mt-2 text-2xl font-black text-emerald-400 font-mono">
-            ${availableCollateral.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            $
+            {availableCollateral.toLocaleString(undefined, {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
           </div>
           <div className="mt-1 text-[11px] text-slate-400">
             Uncommitted collateral ready to trade
@@ -62,20 +71,37 @@ export const PortfolioSummaryCards: React.FC<PortfolioSummaryCardsProps> = ({
             <Layers className="h-4 w-4 text-amber-400" />
           </div>
           <div className="mt-2 text-2xl font-black text-slate-200 font-mono">
-            ${totalLockedMargin.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            $
+            {totalLockedMargin.toLocaleString(undefined, {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
           </div>
           <div className="mt-1 text-[11px] text-slate-400 font-mono">
-            ${positionMargin.toLocaleString(undefined, { maximumFractionDigits: 0 })} in pos · ${orderMargin.toLocaleString(undefined, { maximumFractionDigits: 0 })} in orders
+            ${positionMargin.toLocaleString(undefined, { maximumFractionDigits: 0 })}{" "}
+            in pos · $
+            {orderMargin.toLocaleString(undefined, { maximumFractionDigits: 0 })}{" "}
+            in orders
           </div>
         </div>
 
         <div className="rounded-xl border border-borderDark bg-panel p-4 shadow-sm">
           <div className="flex items-center justify-between text-slate-400">
             <span className="text-xs font-medium">Total Unrealized PnL</span>
-            <TrendingUp className={`h-4 w-4 ${isProfitable ? "text-bid" : "text-ask"}`} />
+            <TrendingUp
+              className={`h-4 w-4 ${isProfitable ? "text-bid" : "text-ask"}`}
+            />
           </div>
-          <div className={`mt-2 text-2xl font-black font-mono ${isProfitable ? "text-bid" : "text-ask"}`}>
-            {isProfitable ? "+" : ""}${totalUnrealizedPnl.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          <div
+            className={`mt-2 text-2xl font-black font-mono ${
+              isProfitable ? "text-bid" : "text-ask"
+            }`}
+          >
+            {isProfitable ? "+" : ""}$
+            {totalUnrealizedPnl.toLocaleString(undefined, {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
           </div>
           <div className="mt-1 text-[11px] text-slate-400">
             {positionsCount} active position{positionsCount === 1 ? "" : "s"}
@@ -83,16 +109,16 @@ export const PortfolioSummaryCards: React.FC<PortfolioSummaryCardsProps> = ({
         </div>
       </div>
 
-      {/* 2. Margin Risk & Account Health Gauge */}
       <div className="rounded-xl border border-borderDark bg-panel p-5 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-white flex items-center gap-2">
               <Shield className="h-4 w-4 text-accent" />
-              <span>Account Margin Health & Risk Level</span>
+              <span>Account Margin Health &amp; Risk Level</span>
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Monitoring maintenance margin requirement (MMR 2.5%) vs account equity.
+              Monitoring maintenance margin requirement (MMR 2.5%) vs account
+              equity.
             </p>
           </div>
 
@@ -104,17 +130,34 @@ export const PortfolioSummaryCards: React.FC<PortfolioSummaryCardsProps> = ({
             <div className="h-3 w-px bg-borderDark" />
             <div>
               <span className="text-slate-400">MMR Buffer:</span>{" "}
-              <b className="text-emerald-400">${liquidationBuffer.toLocaleString(undefined, { maximumFractionDigits: 2 })}</b>
+              <b className="text-emerald-400">
+                $
+                {liquidationBuffer.toLocaleString(undefined, {
+                  maximumFractionDigits: 2,
+                })}
+              </b>
             </div>
           </div>
         </div>
 
-        {/* Health Bar */}
         <div className="space-y-1.5">
           <div className="flex justify-between text-xs font-mono">
             <span className="text-slate-400">Margin Utilization Ratio</span>
-            <span className={`font-bold ${marginUsagePct > 80 ? "text-ask" : marginUsagePct > 50 ? "text-amber-400" : "text-emerald-400"}`}>
-              {marginUsagePct.toFixed(1)}% {marginUsagePct > 80 ? "(High Risk)" : marginUsagePct > 50 ? "(Moderate)" : "(Safe)"}
+            <span
+              className={`font-bold ${
+                marginUsagePct > 80
+                  ? "text-ask"
+                  : marginUsagePct > 50
+                    ? "text-amber-400"
+                    : "text-emerald-400"
+              }`}
+            >
+              {marginUsagePct.toFixed(1)}%{" "}
+              {marginUsagePct > 80
+                ? "(High Risk)"
+                : marginUsagePct > 50
+                  ? "(Moderate)"
+                  : "(Safe)"}
             </span>
           </div>
           <div className="h-2.5 w-full rounded-full bg-canvas border border-borderDark overflow-hidden">
@@ -123,8 +166,8 @@ export const PortfolioSummaryCards: React.FC<PortfolioSummaryCardsProps> = ({
                 marginUsagePct > 80
                   ? "bg-ask"
                   : marginUsagePct > 50
-                  ? "bg-amber-400"
-                  : "bg-emerald-400"
+                    ? "bg-amber-400"
+                    : "bg-emerald-400"
               }`}
               style={{ width: `${Math.max(2, marginUsagePct)}%` }}
             />

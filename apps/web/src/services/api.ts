@@ -1,7 +1,21 @@
 import axios from "axios";
+import { safeDecimal } from "common";
+import type { CandleBar, CandleInterval, TradeFill } from "../types";
 
 const API_BASE_URL =
   import.meta.env.VITE_API_URL || "http://localhost:3000/api/v1";
+
+interface AuthInterceptorConfig {
+  getToken: () => string | null;
+  onUnauthorized: () => void;
+}
+
+let authHandlers: AuthInterceptorConfig | null = null;
+
+// register token & 401/403 logout callbacks from auth store without circular imports
+export function configureAuthInterceptor(config: AuthInterceptorConfig): void {
+  authHandlers = config;
+}
 
 export function getApiErrorMessage(err: unknown, fallback: string): string {
   if (axios.isAxiosError<{ message?: string; error?: string }>(err)) {
@@ -27,13 +41,35 @@ export const api = axios.create({
 
 // Attach JWT token automatically to protected requests
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("perps_token");
+  const token =
+    authHandlers?.getToken() ??
+    (typeof localStorage !== "undefined"
+      ? localStorage.getItem("perps_token")
+      : null);
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
-    config.headers.token = token;
   }
   return config;
 });
+
+// Automatically log out stale/deleted user sessions on 401/403 (excluding admin token and auth login routes)
+api.interceptors.response.use(
+  (response) => response,
+  (error: unknown) => {
+    if (axios.isAxiosError(error)) {
+      const status = error.response?.status;
+      const url = String(error.config?.url || "");
+      const isExcludedRoute =
+        url.includes("/admin/market") ||
+        url.includes("/signin") ||
+        url.includes("/signup");
+      if ((status === 401 || status === 403) && !isExcludedRoute) {
+        authHandlers?.onUnauthorized();
+      }
+    }
+    return Promise.reject(error);
+  },
+);
 
 export const authService = {
   signup: async (username: string, password: string) => {
@@ -44,6 +80,10 @@ export const authService = {
     const res = await api.post("/signin", { username, password });
     return res.data;
   },
+  me: async () => {
+    const res = await api.get<{ id: string; username: string }>("/me");
+    return res.data;
+  },
 };
 
 export const marketService = {
@@ -52,8 +92,31 @@ export const marketService = {
     return res.data?.data || res.data;
   },
   getDepth: async (marketId: string) => {
-    const res = await api.get(`/market/depth?marketId=${marketId}`);
+    const res = await api.get(
+      `/market/depth?marketId=${encodeURIComponent(marketId)}`,
+    );
     return res.data?.data || res.data;
+  },
+  getCandles: async (
+    marketId: string,
+    interval: CandleInterval = "1m",
+    limit = 300,
+  ): Promise<CandleBar[]> => {
+    const res = await api.get(
+      `/market/candles?marketId=${encodeURIComponent(marketId)}&interval=${encodeURIComponent(interval)}&limit=${limit}`,
+    );
+    const data = res.data?.data ?? res.data;
+    return Array.isArray(data) ? data : [];
+  },
+  getRecentTrades: async (
+    marketId: string,
+    limit = 50,
+  ): Promise<TradeFill[]> => {
+    const res = await api.get(
+      `/market/trades?marketId=${encodeURIComponent(marketId)}&limit=${limit}`,
+    );
+    const data = res.data?.data ?? res.data;
+    return Array.isArray(data) ? data : [];
   },
   // fetch the live exchange insurance fund balance for the dashboard banner bro
   getInsuranceFund: async () => {
@@ -69,7 +132,7 @@ export const marketService = {
       tickSize?: string;
       stepSize?: string;
     },
-    adminToken: string
+    adminToken: string,
   ) => {
     const res = await api.post("/admin/market", data, {
       headers: {
@@ -110,13 +173,18 @@ export const orderService = {
       side: data.side,
       qty: data.qty,
     };
-    if (data.orderType === "LIMIT" || (data.price && Number(data.price) > 0)) {
+    const dPrice = safeDecimal(data.price);
+    if (data.orderType === "LIMIT" || dPrice?.gt(0)) {
       payload.price = data.price;
     }
     const res = await api.post("/order", payload);
     return res.data;
   },
-  cancelOrder: async (orderId: string, marketId: string, side: "BID" | "ASK") => {
+  cancelOrder: async (
+    orderId: string,
+    marketId: string,
+    side: "BID" | "ASK",
+  ) => {
     const res = await api.delete(`/order/${orderId}`, {
       data: { marketId, side },
     });
