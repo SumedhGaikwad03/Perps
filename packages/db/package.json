@@ -3,11 +3,16 @@
   "module": "index.ts",
   "type": "module",
   "private": true,
-  "export": {
+  "exports": {
+    ".": "./index.ts",
     "./": "./index.ts"
   },
   "scripts": {
-    "typecheck": "bun check"
+    "typecheck": "bun check",
+    "check-types": "bun check",
+    "lint": "biome lint .",
+    "db:generate": "prisma generate",
+    "db:push": "prisma db push"
   },
   "devDependencies": {
     "@types/bun": "latest",

@@ -105,7 +105,6 @@ model Order {
   orderType     OrderType
   orderSide     OrderSide
   price         String?
-  slippage      Int?
   qty           String
   filledQty     String      @default("0")
   initialMargin String      @default("0")
