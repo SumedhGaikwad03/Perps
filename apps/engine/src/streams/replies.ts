@@ -1,8 +1,9 @@
+import { redisPubChannels, type EngineResponsePayload } from "common";
 import { ENGINE_GROUP, STREAM_KEY } from "../config";
 import type { EngineAckClient } from "../types";
 import { publisher } from "./publisher";
 
-// Sends an engine reply to `to-backend` when a loopbackId is present (skips internal risk actions).
+// route engine reply back to the exact backend instance via pub/sub (skips internal/replay actions with empty loopbackId)
 export async function replyToBackend(
   loopbackId: string,
   status: "SUCCESS" | "REJECTED",
@@ -10,12 +11,15 @@ export async function replyToBackend(
   error = "",
 ): Promise<void> {
   if (!loopbackId) return;
-  await publisher.xAdd("to-backend", "*", {
-    loopbackId,
-    status,
-    data: typeof data === "string" ? data : JSON.stringify(data),
-    error,
-  });
+  const sepIdx = loopbackId.indexOf(":");
+  const instanceId = sepIdx > 0 ? loopbackId.slice(0, sepIdx) : "";
+  if (!instanceId) return;
+
+  const payload: EngineResponsePayload = { loopbackId, status, data, error };
+  await publisher.publish(
+    redisPubChannels.backend(instanceId),
+    JSON.stringify(payload),
+  );
 }
 
 // Replies to `to-backend` and acknowledges the consumed engine stream entry together.

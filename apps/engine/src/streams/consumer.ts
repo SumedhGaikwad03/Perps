@@ -139,7 +139,6 @@ export async function replayStreamCatchUp(
       await withEngineLock(async () => {
         for (const entry of missedEntries) {
           if (!entry) continue;
-          const loopbackId = entry.message.loopbackId ?? "";
           const payload = entry.message.payload;
           if (!payload) {
             lastProcessedEntryId = entry.id;
@@ -147,9 +146,11 @@ export async function replayStreamCatchUp(
           }
           try {
             const command: toEngine = JSON.parse(payload);
-            await executeEngineCommand(command, loopbackId, entry.id, clientRead);
+            // pass empty loopbackId on replay so crash recovery doesnt publish stale replies to old backend instances
+            await executeEngineCommand(command, "", entry.id, clientRead);
             lastProcessedEntryId = entry.id;
-          } catch (entryErr) {
+          } 
+          catch (entryErr) {
             console.error(`[Stream Replay Entry Error] (${entry.id}):`, entryErr);
             lastProcessedEntryId = entry.id;
           }

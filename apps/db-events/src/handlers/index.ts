@@ -1,6 +1,5 @@
 import type * as Payloads from "common";
 import type { EventHandlerMap } from "../types";
-import { handleMarketCreated } from "./markets";
 import { handleOrderAccepted, handleOrderCancelled } from "./orders";
 import {
   handlePositionBankrupt,
@@ -16,7 +15,6 @@ export const eventHandlers: EventHandlerMap = {
   POSITION_LIQUIDATED: handlePositionLiquidated,
   POSITION_UPDATED: handlePositionUpdated,
   POSITION_BANKRUPT: handlePositionBankrupt,
-  MARKET_CREATED: handleMarketCreated,
   ORDER_ACCEPTED: handleOrderAccepted,
   WALLET_UPDATE: handleWalletUpdate,
 };

@@ -1,4 +1,23 @@
-// lets start to make the common types in the engine and the data base for communication 
+import Decimal from "decimal.js";
+
+// lets start to make the common types in the engine and the data base for communication
+
+// own internal reserve account id shared across backend and engine
+export const INSURANCE_FUND_USER_ID = "exchange_insurance_fund" as const;
+
+export { Decimal };
+
+// Parses numeric input into a finite Decimal, returning null on empty or malformed values.
+export function safeDecimal(value: Decimal.Value | null | undefined): Decimal | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string" && value.trim() === "") return null;
+  try {
+    const parsed = new Decimal(value);
+    return parsed.isFinite() ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 
 
@@ -173,23 +192,6 @@ export interface PositionBankruptPayload {
     reason : string 
 } 
 
-export interface MarketCreatedPayload {
-
-    marketId : string ,
-
-    imgUrl? : string,
-
-    slug : string , 
-
-    baseToken : BaseToken , 
-
-    symbol : string ,
-
-    tickSize : string , 
-
-    stepSize : string,
-}
-
 export interface OrderResult {
 
     marketId : string  ,
@@ -199,14 +201,6 @@ export interface OrderResult {
     remainingQty : string ,
     fills : Tradefill[]  // has all the info about the maker and the all the thingd he has 
 } 
-
-// export type dbEvent = 
-//  | "TRADE_EXECUTED" 
-//  | "ORDER_CANCELLED"
-//  | "POSITION_LIQUADATED"
-//  | "POSITION_BANKRUPT"
-//  | "MARKET_CREATED"
-//  | "ORDER_ACCEPTED";
 
  // this code exits to prevent the ts form accendently a 
  // differnt event with a differnt type of payload 
@@ -218,7 +212,6 @@ export interface OrderResult {
     ORDER_CANCELLED : OrderCancelledPayload,
     POSITION_LIQUIDATED :PositionLiquidatedPayload,
     POSITION_BANKRUPT : PositionBankruptPayload,
-    MARKET_CREATED : MarketCreatedPayload,
     ORDER_ACCEPTED: OrderAcceptedPayload,
     POSITION_UPDATED : PositionUpdatePayload,
     WALLET_UPDATE : WalletTransactionPayload
@@ -226,8 +219,8 @@ export interface OrderResult {
  }
 
  //Behind the scenes, dbEvent becomes:
-//"TRADE_EXECUTED" | "ORDER_CANCELLED" | "POSITION_LIQUIDATED" | 
-// "POSITION_BANKRUPT" | "MARKET_CREATED" | "ORDER_ACCEPTED"
+ //"TRADE_EXECUTED" | "ORDER_CANCELLED" | "POSITION_LIQUIDATED" | 
+ // "POSITION_BANKRUPT" | "ORDER_ACCEPTED" | ...
 
  export type dbEvent = keyof DbEventPayloadMap ;
 

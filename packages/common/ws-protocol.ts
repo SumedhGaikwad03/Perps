@@ -30,6 +30,7 @@ export const redisPubChannels = {
   trades: (target: string): `pub:trades:${string}` => `pub:trades:${target}`,
   markPrice: (target: string): `pub:markPrice:${string}` => `pub:markPrice:${target}`,
   user: (userId: string): `pub:user:${string}` => `pub:user:${userId}`,
+  backend: (instanceId: string): `pub:backend:${string}` => `pub:backend:${instanceId}`,
   toWsChannel: (redisChannel: string): string => redisChannel.replace(/^pub:/, ""),
   toUserId: (redisChannel: string): string => redisChannel.replace(/^pub:user:/, ""),
 } as const;

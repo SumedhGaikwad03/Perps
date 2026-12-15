@@ -9,7 +9,6 @@ import {
   getMarkPrice,
   mirrorOrderBookDepth,
 } from "../state";
-import { flushDbEvents } from "../streams/publisher";
 import { rejectAndAck, replyAndAck } from "../streams/replies";
 
 export async function handleCreateMarket(
@@ -21,7 +20,7 @@ export async function handleCreateMarket(
       // to calauate the markprice the mark prices should only be created on top of existince market places
       // then the mark price calaultion becomes easy and secure
       // we are extracting the market here
-      const { symbol, tickSize, stepSize, marketId, baseToken, slug } = command;
+      const { symbol, tickSize, stepSize, marketId, baseToken } = command;
 
       // we have to check if the duplicate market even exist
 
@@ -86,20 +85,7 @@ export async function handleCreateMarket(
 
       mirrorOrderBookDepth(marketId);
 
-      await flushDbEvents([
-        {
-          eventType: "MARKET_CREATED",
-          payload: {
-            marketId,
-            symbol,
-            slug,
-            baseToken,
-            tickSize,
-            stepSize,
-          },
-        },
-      ]);
-
+      // backend is the single postgres writer for markets so we dont emit MARKET_CREATED here
       await replyAndAck(clientRead, streamEntryId, loopbackId, "SUCCESS", {
         marketId,
         baseToken,

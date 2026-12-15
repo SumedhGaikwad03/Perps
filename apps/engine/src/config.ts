@@ -7,8 +7,8 @@ export const WORKER_NAME = "engine-worker-1";
 export const DefaultMrr = 0.025;
 export const liquidationIntervalMs = 1000;
 export const fundingRate_poller = 60 * 60 * 1000;
-// own internal reserve account id for collecting fees and paying bad debt bro
-export const INSURANCE_FUND_USER_ID = "exchange_insurance_fund";
+// own internal reserve account id shared with backend via common
+export { INSURANCE_FUND_USER_ID } from "common";
 // 0.02% (2 bps) small fee cut per fill that goes straight into the exchange reserve
 export const DEFAULT_TRADE_FEE_RATE = 0.0002;
 
