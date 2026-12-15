@@ -13,10 +13,7 @@ import {
 import { publishUserSnapshot } from "../state/userSnapshot";
 import type { DbEventEntry, Position } from "../types";
 
-/**
- * Auto-deleveraging (ADL) fallback when the orderbook cannot absorb a liquidated or bankrupt position.
- * Updates RAM state synchronously and queues DB events into dbEvents for batched flushing.
- */
+// auto-deleveraging fallback when the orderbook cant absorb a liquidated or bankrupt position
 export function adlPosition(
   bankruptPos: Position,
   settlementPrice: Decimal.Value,
@@ -123,10 +120,7 @@ export function adlPosition(
   }
 }
 
-/**
- * Attempts to close an insolvent position via a reverse IOC limit order, falling back to ADL
- * against profitable opposing positions if any size remains after book matching.
- */
+// tries closing the insolvent position via reverse IOC order first, then falls back to ADL on any leftover size
 export async function forceCloseOrAdlPosition(params: {
   userId: string;
   marketId: string;

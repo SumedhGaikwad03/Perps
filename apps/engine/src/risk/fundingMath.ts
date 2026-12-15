@@ -18,6 +18,7 @@ export function createPremiumBucket(): PremiumBucket {
   return { samples: [], sum: new Decimal(0) };
 }
 
+// keep running average clamped between -5 bps and +5 bps so funding spikes stay bounded bro
 export function clampFundingRate(dRate: Decimal): Decimal {
   return Decimal.min(Decimal.max(dRate, FUNDING_RATE_CLAMP.neg()), FUNDING_RATE_CLAMP);
 }
@@ -69,7 +70,7 @@ export function calculateFundingPayment(
   return toDecimalOrZero(qty).mul(dMarkPrice).mul(dAbsRate);
 }
 
-// Computes how much a payer owes from available balance, position margin, and remaining insolvency.
+// pull funding from free avail balance first, then dig into position margin, and flag bankruptcy if even that runs out
 export function computePayerFundingSplit(
   dAvail: Decimal,
   dCurrentMargin: Decimal,
@@ -133,6 +134,7 @@ export function finalizeBankruptOrderRecovery(
   return { nextAvail, collected, badDebt: dBadDebt };
 }
 
+// cap total payouts to what we actually collected (plus insurance reserve) so funding stays zero-sum
 export function computeFundingPayoutScale(
   dTotalOwed: Decimal,
   dTotalCollected: Decimal,

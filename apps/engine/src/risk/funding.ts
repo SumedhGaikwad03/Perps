@@ -106,9 +106,7 @@ function resolveMarketPremiumRate(
   return clampFundingRate(dPremiumRate);
 }
 
-/**
- * Pass 1: Collects funding payments from payers synchronously in RAM and queues DB events into dbEvents.
- */
+// pass 1: collect funding payments from payers in RAM first before paying receivers
 function collectFundingFromPayers(
   _marketKey: string,
   orderbook: OrderBook,
@@ -202,10 +200,7 @@ function collectFundingFromPayers(
   return { dTotalCollected, receivers, bankruptQueue };
 }
 
-/**
- * Pass 2: Covers any collection shortfall from the insurance fund synchronously in RAM,
- * credits receivers proportionally, and queues DB events into dbEvents.
- */
+// pass 2: cover any collection gap from the insurance fund and pay receivers pro-rata
 function distributeFundingToReceivers(
   marketKey: string,
   initialCollected: Decimal,
@@ -246,9 +241,7 @@ function distributeFundingToReceivers(
   }
 }
 
-/**
- * Pass 3: Closes positions that became insolvent during funding via reverse IOC order -> ADL fallback.
- */
+// pass 3: force close any payer position that ran out of collateral during funding
 async function closeBankruptPositions(
   bankruptQueue: BankruptPosition[],
   dMarkPrice: Decimal,
@@ -285,10 +278,7 @@ async function closeBankruptPositions(
   }
 }
 
-/**
- * Executes hourly funding rate settlement across all markets using TWAP premium samples
- * and a 3-pass zero-sum collection, payout, and bankruptcy cleanup under the engine lock.
- */
+// runs hourly funding rate settlement across all markets using TWAP samples under the engine lock bro
 export async function fundingRate(): Promise<void> {
   if (getOrderBooksCount() === 0) return;
 
@@ -370,9 +360,7 @@ export async function fundingRate(): Promise<void> {
   });
 }
 
-/**
- * Starts the 10-second TWAP funding sampler and hourly UTC-aligned funding settlement poller.
- */
+// starts the 10s TWAP sampler and hourly UTC-aligned funding settlement poller
 export function startFundingRatePoller(): void {
   isFundingPollerStopped = false;
 

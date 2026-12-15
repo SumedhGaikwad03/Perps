@@ -1,9 +1,6 @@
 let engineQueue: Promise<unknown> = Promise.resolve();
 
-/**
- * Serializes async engine operations (stream commands, liquidations, funding)
- * so only one task mutates in-memory positions and balances at a time.
- */
+// serializes stream commands, liquidations, and funding so only one task mutates RAM state at a time bro
 export function withEngineLock<T>(fn: () => Promise<T>): Promise<T> {
   // the queue here currenlty points to an resloved promise 
   const result = engineQueue.then(fn, fn);

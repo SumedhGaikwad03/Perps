@@ -23,10 +23,7 @@ interface LiquidationMetrics {
   maintenanceMargin: Decimal;
 }
 
-/**
- * Returns liquidation metrics if the position is under-margined (equity <= maintenanceMargin),
- * or null if the position is healthy or invalid.
- */
+// checks if equity <= maintenance margin; returns null when the position is still healthy bro
 function getLiquidationMetrics(
   pos: Position,
   dMarkPrice: Decimal,
@@ -52,10 +49,7 @@ function getLiquidationMetrics(
     : null;
 }
 
-/**
- * Liquidates an under-margined position by purging resting orders,
- * attempting a reverse IOC close capped at bankruptcy price, and falling back to ADL.
- */
+// liquidates an under-margined position: cancel resting orders, close at bankruptcy price, and ADL any leftover
 async function liquidatePosition(
   posKey: string,
   pos: Position,
@@ -151,9 +145,7 @@ async function liquidatePosition(
   publishUserSnapshot(pos.userId);
 }
 
-/**
- * Scans all open positions under the engine lock and liquidates any whose equity <= maintenance margin.
- */
+// scans all open positions under engine lock and liquidates anyone below maintenance margin
 export async function sweepLiquidations(): Promise<void> {
   if (getPositionsCount() === 0 || getMarkPricesCount() === 0) return;
 
@@ -192,9 +184,7 @@ export async function sweepLiquidations(): Promise<void> {
 let isLiquidationSweeping = false;
 let liquidationInterval: ReturnType<typeof setInterval> | null = null;
 
-/**
- * Starts the periodic liquidation sweep poller with overlap protection.
- */
+// starts the 1s liquidation sweeper with an overlap guard so sweeps never stack up
 export function startLiquidationPoller(): void {
   if (liquidationInterval) return;
   liquidationInterval = setInterval(async () => {

@@ -13,10 +13,7 @@ import {
 import { flushDirtyBalances } from "../streams/publisher";
 import type { DbEventEntry } from "../types";
 
-/**
- * Ensures the exchange insurance fund account exists in Postgres, RAM, and Redis on startup,
- * even when booting from a Redis snapshot instead of hydrate.ts.
- */
+// makes sure our exchange insurance fund account exists in db, RAM, and redis on startup
 export async function ensureInsuranceFundAccount(): Promise<void> {
   let existing = await prisma.user.findUnique({
     where: { id: INSURANCE_FUND_USER_ID },
@@ -71,9 +68,7 @@ export async function ensureInsuranceFundAccount(): Promise<void> {
   await flushDirtyBalances();
 }
 
-/**
- * Credits trading fees or liquidation surplus to the insurance fund and returns DB events to flush.
- */
+// credits trading fees or liquidation leftover surplus straight to the insurance fund
 export function creditInsuranceFund(amount: Decimal.Value): DbEventEntry[] {
   const dAmount = safeDecimal(amount);
   if (!dAmount || dAmount.lte(0)) return [];
@@ -83,10 +78,7 @@ export function creditInsuranceFund(amount: Decimal.Value): DbEventEntry[] {
   return events;
 }
 
-/**
- * Draws from the insurance fund in RAM to cover bad debt (clamped >= 0) and queues WALLET_UPDATE in dbEvents.
- * Returns the actual amount covered synchronously.
- */
+// pulls money from insurance fund in RAM to cover bad debt (never goes below 0) and queues WALLET_UPDATE
 export function drawFromInsuranceFund(
   neededAmount: Decimal.Value,
   dbEvents: DbEventEntry[],

@@ -1,9 +1,7 @@
 import { type Decimal, toDecimalOrZero } from "common";
 import { DefaultMrr } from "../config";
 
-/**
- * Calculates maintenance margin required for an open position: qty * markPrice * mrr.
- */
+// calculates minimum margin needed to keep a position alive: qty * markPrice * mrr
 export function calculateMaintenanceMargin(
   qty: Decimal.Value,
   markPrice: Decimal.Value,
@@ -14,9 +12,7 @@ export function calculateMaintenanceMargin(
     .times(toDecimalOrZero(mrr));
 }
 
-/**
- * Calculates position equity: initialMargin + unrealizedPnl.
- */
+// calculates position equity right now: initialMargin + unrealizedPnl
 export function calculateEquity(
   initialMargin: Decimal.Value,
   unrealizedPnl: Decimal.Value,
