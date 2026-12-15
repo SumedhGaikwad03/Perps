@@ -1,15 +1,19 @@
 {
   "name": "common",
   "module": "index.ts",
-  "export": {
-    "./": "index.ts"
+  "exports": {
+    ".": "./index.ts",
+    "./": "./index.ts"
   },
   "type": "module",
   "private": true,
   "scripts": {
-    "typecheck": "bun check"
+    "typecheck": "bun check",
+    "check-types": "bun check",
+    "lint": "biome lint ."
   },
   "devDependencies": {
+    "@repo/typescript-config": "workspace:*",
     "@types/bun": "latest"
   },
   "peerDependencies": {

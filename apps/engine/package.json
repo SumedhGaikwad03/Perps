@@ -10,6 +10,7 @@
     "test": "bun test"
   },
   "devDependencies": {
+    "@repo/typescript-config": "workspace:*",
     "@types/bun": "latest",
     "@types/ws": "^8.18.2",
     "common": "workspace:*"

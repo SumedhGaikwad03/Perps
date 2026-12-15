@@ -10,11 +10,12 @@
   "scripts": {
     "typecheck": "bun check",
     "check-types": "bun check",
-    "lint": "biome lint .",
+    "lint": "biome lint index.ts prisma.config.ts package.json tsconfig.json",
     "db:generate": "prisma generate",
     "db:push": "prisma db push"
   },
   "devDependencies": {
+    "@repo/typescript-config": "workspace:*",
     "@types/bun": "latest",
     "@types/pg": "^8.23.1",
     "prisma": "7.10.0"

@@ -15,6 +15,7 @@
 		"redis": "^6.3.0"
 	},
 	"devDependencies": {
+		"@repo/typescript-config": "workspace:*",
 		"@types/bun": "latest",
 		"@types/jsonwebtoken": "^9.0.10"
 	}
