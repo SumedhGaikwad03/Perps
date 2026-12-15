@@ -10,6 +10,15 @@ import {
 
 export const orderRouter = Router();
 
+const CANCEL_NOT_FOUND_ERRORS = new Set([
+  "MARKET_DOES_NOT_EXISTS_BRO",
+  "THE_ORDER_WAS_NOT_FOUND_OR_FILLED",
+]);
+
+export function mapCancelRejectionStatus(error: string): number {
+  return CANCEL_NOT_FOUND_ERRORS.has(error) ? 404 : 400;
+}
+
 orderRouter.post("/order", authMiddleware, async (req, res) => {
   const userId = requireUserId(req, res);
   if (!userId) return;
@@ -83,7 +92,7 @@ orderRouter.delete("/order/:orderId", authMiddleware, async (req, res) => {
       side,
     },
     {
-      mapRejectionStatus: () => 404,
+      mapRejectionStatus: mapCancelRejectionStatus,
     },
   );
   if (!rpc.ok) return;

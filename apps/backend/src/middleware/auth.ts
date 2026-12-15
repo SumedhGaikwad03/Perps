@@ -38,10 +38,11 @@ export function authMiddleware(
   res: Response,
   next: NextFunction,
 ) {
-  // accept both custom token header and standard bearer authorization
-  const authHeader = getStringHeader(req, "authorization");
+  // accept both custom token header and standard Bearer authorization
+  const authHeader = getStringHeader(req, "authorization").trim();
+  const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader);
   const token =
-    getStringHeader(req, "token") || authHeader.replace(/^Bearer\s+/i, "");
+    getStringHeader(req, "token").trim() || (bearerMatch?.[1]?.trim() ?? "");
 
   if (!token) {
     return res.status(403).json({ message: "Incorrect token" });

@@ -79,9 +79,15 @@ async function startServer(): Promise<void> {
   getAdminSecret();
   await Promise.all([connectRedis(), initLoopback()]);
 
-  const server = app.listen(port, "0.0.0.0", () => {
-    console.log(`Backend server listening on http://0.0.0.0:${port}`);
-  });
+  const server = await new Promise<ReturnType<typeof app.listen>>(
+    (resolve, reject) => {
+      const httpServer = app.listen(port, "0.0.0.0", () => {
+        console.log(`Backend server listening on http://0.0.0.0:${port}`);
+        resolve(httpServer);
+      });
+      httpServer.once("error", reject);
+    },
+  );
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {

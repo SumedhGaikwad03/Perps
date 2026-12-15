@@ -26,13 +26,8 @@ export type ValidationResult<T> =
   | { ok: true; data: T }
   | { ok: false; status: number; message: string };
 
-export function sendError(
-  res: Response,
-  status: number,
-  message: string,
-  details?: string,
-) {
-  return res.status(status).json(details ? { message, details } : { message });
+export function sendError(res: Response, status: number, message: string) {
+  return res.status(status).json({ message });
 }
 
 export function isPrismaUniqueError(error: unknown): boolean {

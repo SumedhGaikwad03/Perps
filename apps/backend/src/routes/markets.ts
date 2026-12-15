@@ -200,6 +200,15 @@ marketRouter.get("/live", async (_req, res) => {
   });
 });
 
+async function rollbackCreatedMarket(
+  marketId: string,
+  reason: string,
+): Promise<void> {
+  await prisma.market.delete({ where: { id: marketId } }).catch((delErr) => {
+    console.error(`[Admin] Failed to roll back market (${reason}):`, delErr);
+  });
+}
+
 marketRouter.post("/admin/market", adminMiddleware, async (req, res) => {
   const parsed = validateCreateMarketBody(req.body);
   if (!parsed.ok) {
@@ -241,28 +250,12 @@ marketRouter.post("/admin/market", adminMiddleware, async (req, res) => {
       baseToken,
     });
   } catch (err) {
-    // roll back the postgres row if the engine rpc fails or times out so db and ram dont diverge
-    await prisma.market
-      .delete({ where: { id: createdMarket.id } })
-      .catch((delErr) => {
-        console.error(
-          "[Admin] Failed to roll back market after loopback error:",
-          delErr,
-        );
-      });
+    await rollbackCreatedMarket(createdMarket.id, "loopback error");
     throw err;
   }
 
   if (isLoopbackRejected(engineReply)) {
-    // delete the postgres row when the engine rejects creating the orderbook
-    await prisma.market
-      .delete({ where: { id: createdMarket.id } })
-      .catch((delErr) => {
-        console.error(
-          "[Admin] Failed to roll back rejected market:",
-          delErr,
-        );
-      });
+    await rollbackCreatedMarket(createdMarket.id, "engine rejected");
     return sendError(
       res,
       400,

@@ -1049,6 +1049,31 @@ describe("9. Additional Market Validation Tests", () => {
 
     expectSuccessfulResponse(res.status);
     expect(res.data.id).toBeDefined();
+
+    const market = await prisma.market.findUnique({
+      where: { id: res.data.id },
+    });
+    expect(market).not.toBeNull();
+    expect(market?.imgUrl).toBeNull();
+  });
+
+  it("should reject market creation with a non-string image URL", async () => {
+    const res = await api.post(
+      "/api/v1/admin/market",
+      {
+        symbol: `BADIMAGE_${uniqueSuffix}`,
+        slug: `badimage_${uniqueSuffix}`,
+        baseToken: "SOL",
+        imgUrl: 123,
+        tickSize: "0.1",
+        stepSize: "0.001",
+      },
+      {
+        headers: { admin_secret: ADMIN_TOKEN },
+      },
+    );
+
+    expectBadRequest(res.status);
   });
 
   it("should reject market creation without a symbol", async () => {

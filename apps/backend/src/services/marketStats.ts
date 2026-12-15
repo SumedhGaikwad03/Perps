@@ -36,14 +36,6 @@ export function computeMarket24hStats(
     const q = safeDecimal(fill.qty);
     if (!p || !q || p.lte(0) || q.lte(0)) continue;
 
-    // skip anomalous test fills that diverge wildly (>5x or <20%) from a high baseline price
-    if (
-      dBaseline.gt(100) &&
-      (p.lt(dBaseline.times("0.2")) || p.gt(dBaseline.times(5)))
-    ) {
-      continue;
-    }
-
     dVolume = dVolume.plus(p.times(q));
     if (!dHigh || p.gt(dHigh)) dHigh = p;
     if (!dLow || p.lt(dLow)) dLow = p;

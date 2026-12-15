@@ -31,6 +31,7 @@ import {
   authMiddleware,
   requireUserId,
 } from "../src/middleware/auth";
+import { mapCancelRejectionStatus } from "../src/routes/orders";
 import { computeMarket24hStats } from "../src/services/marketStats";
 import {
   dispatchLoopback,
@@ -315,6 +316,21 @@ describe("apps/backend market 24h stats", () => {
       low24h: "95.5",
       volume24h: "0.00",
     });
+
+    // include wide price-range fills even when baseline > 100 (no outlier skipping)
+    const wideRangeStats = computeMarket24hStats(
+      [
+        { price: "10", qty: "2" },
+        { price: "2000", qty: "0.5" },
+      ],
+      "200",
+      "200",
+    );
+    expect(wideRangeStats).toEqual({
+      high24h: "2000",
+      low24h: "10",
+      volume24h: "1020.00",
+    });
   });
 });
 
@@ -424,6 +440,14 @@ describe("apps/backend per-instance loopback pub/sub", () => {
     expect(res).toEqual({ ok: false });
     expect(mock.getStatus()).toBe(404);
     expect(mock.getBody()).toEqual({ message: "MARKET_NOT_FOUND_BRO" });
+
+    expect(mapCancelRejectionStatus("MARKET_DOES_NOT_EXISTS_BRO")).toBe(404);
+    expect(
+      mapCancelRejectionStatus("THE_ORDER_WAS_NOT_FOUND_OR_FILLED"),
+    ).toBe(404);
+    expect(
+      mapCancelRejectionStatus("THE PROVIDED SIDE IS NOT VAILD VRO "),
+    ).toBe(400);
   });
 
   it("arms timeout before xAdd resolves and cleans up when xAdd fails", async () => {
