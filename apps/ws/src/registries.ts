@@ -115,7 +115,8 @@ function sendToOpenSockets(
 			channel: channelLabel,
 			data: JSON.parse(rawMessage),
 		});
-	} catch (err) {
+	}
+	catch (err) {
 		console.error(`[WS] Invalid JSON on ${logTag}:`, err);
 		return;
 	}

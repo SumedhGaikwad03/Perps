@@ -63,14 +63,14 @@ export function handleWsMessage(
 		}
 
 		const userId = verifyUserToken(data.token);
-		if (!userId) {
+		if (!userId){
 			sendJson(ws, { type: "error", message: "token not valid" });
 			return;
 		}
 
 		addUserSocket(userId, ws);
 		sendJson(ws, { type: "authenticated", userId });
-		return;
+		return;	
 	}
 
 	if (data.action === "subscribe") {

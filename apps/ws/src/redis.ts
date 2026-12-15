@@ -21,7 +21,8 @@ export async function connectRedisPubSub(): Promise<void> {
 
 	await subscriber.pSubscribe(
 		MARKET_PUBSUB_PATTERNS,
-		(message, redisChannel) => {
+		(message, redisChannel) => 
+			{ 
 			const channel = redisPubChannels.toWsChannel(redisChannel);
 			broadcastForChannel(channel, message);
 		},
