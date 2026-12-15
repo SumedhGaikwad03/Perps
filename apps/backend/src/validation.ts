@@ -1,11 +1,15 @@
 import type { Response } from "express";
 import {
   SUPPORTED_BASE_TOKEN,
+  safeDecimal,
   type BaseToken,
   type OrderType,
   type TimeInForce,
   type orderSide,
+  type toEngine,
 } from "common";
+import { isLoopbackRejected, loopback } from "./loopback";
+import type { EngineLoopbackSuccess } from "./types";
 
 export interface ValidatedCreateOrder {
   marketId: string;
@@ -31,11 +35,25 @@ export function sendError(
   return res.status(status).json(details ? { message, details } : { message });
 }
 
+export function isPrismaUniqueError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "P2002"
+  );
+}
+
+// rejects array/object query params like ?symbol[]=BTC before hitting prisma
+export function parseQueryString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function parsePositiveScalar(value: unknown, field: string): string | null {
+function parsePositiveScalar(value: unknown): string | null {
   if (
     value === null ||
     value === undefined ||
@@ -47,15 +65,23 @@ function parsePositiveScalar(value: unknown, field: string): string | null {
   }
   const str = String(value).trim();
   if (!str) return null;
-  const num = Number(str);
-  if (!Number.isFinite(num) || Number.isNaN(num) || num <= 0) {
+  const parsed = safeDecimal(str);
+  if (!parsed || parsed.lte(0)) {
     return null;
   }
-  return typeof value === "string" ? value : str;
+  return str;
 }
 
 function isMissingOrZeroScalar(value: unknown): boolean {
-  return value === undefined || value === null || value === "" || value === "0";
+  if (value === undefined || value === null || value === 0 || value === "") {
+    return true;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return true;
+    return safeDecimal(trimmed)?.isZero() ?? false;
+  }
+  return false;
 }
 
 export function validateCreateOrderBody(
@@ -92,29 +118,32 @@ export function validateCreateOrderBody(
     return { ok: false, status: 400, message: "Invalid timeInForce" };
   }
 
-  if (rawBody.reduceOnly !== undefined && typeof rawBody.reduceOnly !== "boolean") {
+  if (
+    rawBody.reduceOnly !== undefined &&
+    typeof rawBody.reduceOnly !== "boolean"
+  ) {
     return { ok: false, status: 400, message: "Invalid reduceOnly type" };
   }
 
-  const qtyStr = parsePositiveScalar(qty, "qty");
+  const qtyStr = parsePositiveScalar(qty);
   if (!qtyStr) {
     return { ok: false, status: 400, message: "Invalid quantity" };
   }
 
-  const leverageStr = parsePositiveScalar(leverage, "leverage");
+  const leverageStr = parsePositiveScalar(leverage);
   if (!leverageStr) {
     return { ok: false, status: 400, message: "Invalid leverage" };
   }
 
   let priceStr: string | undefined;
   if (orderType === "LIMIT") {
-    const parsedPrice = parsePositiveScalar(price, "price");
+    const parsedPrice = parsePositiveScalar(price);
     if (!parsedPrice) {
       return { ok: false, status: 400, message: "Invalid price" };
     }
     priceStr = parsedPrice;
   } else if (!isMissingOrZeroScalar(price)) {
-    const parsedPrice = parsePositiveScalar(price, "price");
+    const parsedPrice = parsePositiveScalar(price);
     if (!parsedPrice) {
       return { ok: false, status: 400, message: "Invalid price" };
     }
@@ -124,7 +153,7 @@ export function validateCreateOrderBody(
   return {
     ok: true,
     data: {
-      marketId,
+      marketId: marketId.trim(),
       qty: qtyStr,
       side,
       leverage: leverageStr,
@@ -147,9 +176,18 @@ export function validateCancelOrderInput(
   const marketId = body.marketId;
   const side = body.side;
 
-  // Keep 404 when orderId or marketId is missing to match existing API contract.
-  if (typeof orderId !== "string" || !orderId.trim() || typeof marketId !== "string" || !marketId.trim()) {
-    return { ok: false, status: 404, message: "marketId and orderId are required" };
+  // keep 404 when orderId or marketId is missing to match existing API contract
+  if (
+    typeof orderId !== "string" ||
+    !orderId.trim() ||
+    typeof marketId !== "string" ||
+    !marketId.trim()
+  ) {
+    return {
+      ok: false,
+      status: 404,
+      message: "marketId and orderId are required",
+    };
   }
 
   if (side !== "BID" && side !== "ASK") {
@@ -159,8 +197,8 @@ export function validateCancelOrderInput(
   return {
     ok: true,
     data: {
-      orderId,
-      marketId,
+      orderId: orderId.trim(),
+      marketId: marketId.trim(),
       side,
     },
   };
@@ -178,7 +216,7 @@ export function validateExitPositionBody(
     return { ok: false, status: 400, message: "marketId is required" };
   }
 
-  const qtyStr = parsePositiveScalar(qty, "qty");
+  const qtyStr = parsePositiveScalar(qty);
   if (!qtyStr) {
     return { ok: false, status: 400, message: "Invalid quantity" };
   }
@@ -186,7 +224,7 @@ export function validateExitPositionBody(
   return {
     ok: true,
     data: {
-      marketId,
+      marketId: marketId.trim(),
       qty: qtyStr,
     },
   };
@@ -200,7 +238,7 @@ export function validateCollateralBody(
     return { ok: false, status: 400, message: invalidMessage };
   }
 
-  const amountStr = parsePositiveScalar(rawBody.amount, "amount");
+  const amountStr = parsePositiveScalar(rawBody.amount);
   if (!amountStr) {
     return { ok: false, status: 400, message: invalidMessage };
   }
@@ -212,7 +250,11 @@ export function validateAuthBody(
   rawBody: unknown,
 ): ValidationResult<{ username: string; password: string }> {
   if (!isObjectRecord(rawBody)) {
-    return { ok: false, status: 400, message: "Username and password are required" };
+    return {
+      ok: false,
+      status: 400,
+      message: "Username and password are required",
+    };
   }
 
   const { username, password } = rawBody;
@@ -222,7 +264,11 @@ export function validateAuthBody(
     typeof password !== "string" ||
     password === ""
   ) {
-    return { ok: false, status: 400, message: "Username and password are required" };
+    return {
+      ok: false,
+      status: 400,
+      message: "Username and password are required",
+    };
   }
 
   return { ok: true, data: { username: username.trim(), password } };
@@ -272,12 +318,13 @@ export function validateCreateMarketBody(
     return { ok: false, status: 400, message: "Invalid imgUrl" };
   }
 
-  if (!(SUPPORTED_BASE_TOKEN as readonly string[]).includes(baseToken)) {
+  const normalizedToken = baseToken.trim().toUpperCase();
+  if (!(SUPPORTED_BASE_TOKEN as readonly string[]).includes(normalizedToken)) {
     return { ok: false, status: 400, message: "Unsupported base token" };
   }
 
-  const tickSizeStr = parsePositiveScalar(tickSize, "tickSize");
-  const stepSizeStr = parsePositiveScalar(stepSize, "stepSize");
+  const tickSizeStr = parsePositiveScalar(tickSize);
+  const stepSizeStr = parsePositiveScalar(stepSize);
   if (!tickSizeStr || !stepSizeStr) {
     return {
       ok: false,
@@ -293,10 +340,40 @@ export function validateCreateMarketBody(
     data: {
       symbol: symbol.trim(),
       slug: slug.trim(),
-      baseToken: baseToken as BaseToken,
+      baseToken: normalizedToken as BaseToken,
       imgUrl: normalizedImgUrl || undefined,
       tickSize: tickSizeStr,
       stepSize: stepSizeStr,
     },
   };
+}
+
+// dispatches an engine command and handles standard rejection mapping while keeping route contracts intact
+export async function dispatchLoopback(
+  res: Response,
+  command: toEngine,
+  options?: {
+    defaultRejectionMessage?: string;
+    mapRejectionStatus?: (error: string) => number;
+    includeResultOnReject?: boolean;
+  },
+): Promise<{ ok: true; data: EngineLoopbackSuccess } | { ok: false }> {
+  const reply = await loopback(command);
+  if (isLoopbackRejected(reply)) {
+    const message =
+      reply.error ||
+      options?.defaultRejectionMessage ||
+      "Request rejected by engine";
+    const status = options?.mapRejectionStatus
+      ? options.mapRejectionStatus(reply.error)
+      : 400;
+
+    if (options?.includeResultOnReject) {
+      res.status(status).json({ message, result: reply });
+    } else {
+      sendError(res, status, message);
+    }
+    return { ok: false };
+  }
+  return { ok: true, data: reply };
 }

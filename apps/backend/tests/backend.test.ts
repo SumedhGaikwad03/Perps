@@ -1,0 +1,434 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  spyOn,
+} from "bun:test";
+import type { NextFunction, Request, Response } from "express";
+import jwt from "jsonwebtoken";
+import {
+  drainLoopback,
+  getInstanceId,
+  getPendingLoopbackCount,
+  handleLoopbackMessage,
+  isLoopbackRejected,
+  loopback,
+  loopbackClient,
+} from "../src/loopback";
+import {
+  adminMiddleware,
+  authMiddleware,
+  requireUserId,
+} from "../src/middleware/auth";
+import { computeMarket24hStats } from "../src/services/marketStats";
+import {
+  dispatchLoopback,
+  parseQueryString,
+  validateCancelOrderInput,
+  validateCreateMarketBody,
+  validateCreateOrderBody,
+  validateExitPositionBody,
+} from "../src/validation";
+
+const TEST_JWT_SECRET = "backend-test-jwt-secret";
+const TEST_ADMIN_SECRET = "backend-test-admin-secret";
+
+function createMockResponse() {
+  let statusCode = 200;
+  let body: unknown;
+
+  const res = {
+    status(code: number) {
+      statusCode = code;
+      return this;
+    },
+    json(payload: unknown) {
+      body = payload;
+      return this;
+    },
+  };
+
+  return {
+    res: res as unknown as Response,
+    getStatus: () => statusCode,
+    getBody: () => body,
+  };
+}
+
+describe("apps/backend validation", () => {
+  it("trims order, cancel, and exit ids and handles numeric 0 market price", () => {
+    const order = validateCreateOrderBody({
+      marketId: "  mkt-1  ",
+      qty: " 1.5 ",
+      side: "BID",
+      orderType: "MARKET",
+      price: 0,
+      leverage: 5,
+    });
+    expect(order).toEqual({
+      ok: true,
+      data: {
+        marketId: "mkt-1",
+        qty: "1.5",
+        side: "BID",
+        leverage: "5",
+        orderType: "MARKET",
+        price: undefined,
+        timeInForce: "GTC",
+        reduceOnly: false,
+      },
+    });
+
+    const limitMissingPrice = validateCreateOrderBody({
+      marketId: "mkt-1",
+      qty: "1",
+      side: "BID",
+      orderType: "LIMIT",
+      price: 0,
+    });
+    expect(limitMissingPrice).toEqual({
+      ok: false,
+      status: 400,
+      message: "Invalid price",
+    });
+
+    const cancel = validateCancelOrderInput(
+      { orderId: " ord-1 " },
+      { marketId: " mkt-1 ", side: "ASK" },
+    );
+    expect(cancel).toEqual({
+      ok: true,
+      data: { orderId: "ord-1", marketId: "mkt-1", side: "ASK" },
+    });
+
+    const exit = validateExitPositionBody({
+      marketId: " mkt-1 ",
+      qty: " 2.5 ",
+    });
+    expect(exit).toEqual({
+      ok: true,
+      data: { marketId: "mkt-1", qty: "2.5" },
+    });
+  });
+
+  it("normalizes baseToken casing for market creation and blocks array query params", () => {
+    const market = validateCreateMarketBody({
+      symbol: " SOL_USDC ",
+      slug: " sol_usdc ",
+      baseToken: " sol ",
+      tickSize: " 0.1 ",
+      stepSize: " 0.01 ",
+    });
+    expect(market).toEqual({
+      ok: true,
+      data: {
+        symbol: "SOL_USDC",
+        slug: "sol_usdc",
+        baseToken: "SOL",
+        imgUrl: undefined,
+        tickSize: "0.1",
+        stepSize: "0.01",
+      },
+    });
+
+    expect(parseQueryString(["BTC"])).toBe("");
+    expect(parseQueryString("  BTC_USDC  ")).toBe("BTC_USDC");
+  });
+});
+
+describe("apps/backend auth middleware", () => {
+  const originalJwt = process.env.JWT_SECRET;
+  const originalAdmin = process.env.ADMIN_SECRET;
+
+  beforeAll(() => {
+    process.env.JWT_SECRET = TEST_JWT_SECRET;
+    process.env.ADMIN_SECRET = TEST_ADMIN_SECRET;
+  });
+
+  afterAll(() => {
+    if (originalJwt === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = originalJwt;
+
+    if (originalAdmin === undefined) delete process.env.ADMIN_SECRET;
+    else process.env.ADMIN_SECRET = originalAdmin;
+  });
+
+  it("accepts valid user JWTs and rejects non-string userId claims or duplicate token arrays", () => {
+    const validToken = jwt.sign({ userId: "user-123" }, TEST_JWT_SECRET, {
+      expiresIn: "1h",
+    });
+    const numericClaim = jwt.sign({ userId: 42 }, TEST_JWT_SECRET, {
+      expiresIn: "1h",
+    });
+
+    const reqValid = {
+      headers: { authorization: `Bearer ${validToken}` },
+    } as unknown as Request;
+    const mockValid = createMockResponse();
+    let nextCalled = false;
+    authMiddleware(reqValid, mockValid.res, (() => {
+      nextCalled = true;
+    }) as NextFunction);
+    expect(nextCalled).toBe(true);
+    expect(reqValid.userId).toBe("user-123");
+
+    for (const headers of [
+      { token: numericClaim },
+      { token: ["dup-a", "dup-b"] },
+      {},
+    ]) {
+      const reqBad = { headers } as unknown as Request;
+      const mockBad = createMockResponse();
+      let badNext = false;
+      authMiddleware(reqBad, mockBad.res, (() => {
+        badNext = true;
+      }) as NextFunction);
+      expect(badNext).toBe(false);
+      expect(mockBad.getStatus()).toBe(403);
+    }
+  });
+
+  it("verifies admin_secret and x-admin-token via constant-time check without JWT fallback", () => {
+    const adminSignedJwt = jwt.sign({ userId: "admin" }, TEST_ADMIN_SECRET, {
+      expiresIn: "1h",
+    });
+
+    for (const headers of [
+      { admin_secret: TEST_ADMIN_SECRET },
+      { "x-admin-token": TEST_ADMIN_SECRET },
+    ]) {
+      const req = { headers } as unknown as Request;
+      const mock = createMockResponse();
+      let ok = false;
+      adminMiddleware(req, mock.res, (() => {
+        ok = true;
+      }) as NextFunction);
+      expect(ok).toBe(true);
+      expect(req.userId).toBeUndefined();
+    }
+
+    for (const headers of [
+      { token: TEST_ADMIN_SECRET },
+      { admin_secret: adminSignedJwt },
+      { admin_secret: "wrong" },
+      { admin_secret: ["a", "b"] },
+    ]) {
+      const req = { headers } as unknown as Request;
+      const mock = createMockResponse();
+      let ok = false;
+      adminMiddleware(req, mock.res, (() => {
+        ok = true;
+      }) as NextFunction);
+      expect(ok).toBe(false);
+      expect(mock.getStatus()).toBe(403);
+    }
+  });
+
+  it("requireUserId guards missing userId with 401", () => {
+    const missingMock = createMockResponse();
+    expect(requireUserId({} as Request, missingMock.res)).toBeNull();
+    expect(missingMock.getStatus()).toBe(401);
+
+    const okMock = createMockResponse();
+    expect(
+      requireUserId({ userId: "user-1" } as Request, okMock.res),
+    ).toBe("user-1");
+  });
+});
+
+describe("apps/backend market 24h stats", () => {
+  it("computes volume, high, and low using Decimal without float drift", () => {
+    const stats = computeMarket24hStats(
+      [
+        { price: "0.1", qty: "0.2" },
+        { price: "0.3", qty: "1.0" },
+      ],
+      "0.25",
+      "0.2",
+    );
+    expect(stats).toEqual({
+      high24h: "0.3",
+      low24h: "0.1",
+      volume24h: "0.32",
+    });
+
+    const emptyStats = computeMarket24hStats([], "0", "95.5");
+    expect(emptyStats).toEqual({
+      high24h: "95.5",
+      low24h: "95.5",
+      volume24h: "0.00",
+    });
+  });
+});
+
+describe("apps/backend per-instance loopback pub/sub", () => {
+  let xAddSpy: ReturnType<typeof spyOn> | null = null;
+
+  afterEach(() => {
+    xAddSpy?.mockRestore();
+    xAddSpy = null;
+  });
+
+  it("encodes instanceId in loopbackId, correlates SUCCESS and REJECTED replies, and ignores malformed JSON", async () => {
+    let sentLoopbackId = "";
+    xAddSpy = spyOn(loopbackClient, "xAdd").mockImplementation(
+      async (_stream, _id, fields) => {
+        sentLoopbackId = (fields as { loopbackId: string }).loopbackId;
+        return "1-0";
+      },
+    );
+
+    const pendingSuccess = loopback({
+      messageType: "ON_RAMP",
+      userId: "u1",
+      amount: "100",
+    });
+
+    await Promise.resolve();
+    expect(sentLoopbackId.startsWith(`${getInstanceId()}:`)).toBe(true);
+    expect(getPendingLoopbackCount()).toBe(1);
+
+    handleLoopbackMessage("not-json");
+    handleLoopbackMessage(
+      JSON.stringify({
+        loopbackId: sentLoopbackId,
+        status: "SUCCESS",
+        data: { available_bal: "100", locked_bal: "0" },
+        error: "",
+      }),
+    );
+
+    const reply = await pendingSuccess;
+    expect(reply).toEqual({ available_bal: "100", locked_bal: "0" });
+    expect(getPendingLoopbackCount()).toBe(0);
+
+    const pendingReject = loopback({
+      messageType: "OFF_RAMP",
+      userId: "u1",
+      amount: "50",
+    });
+    await Promise.resolve();
+    handleLoopbackMessage(
+      JSON.stringify({
+        loopbackId: sentLoopbackId,
+        status: "REJECTED",
+        data: "",
+        error: "INSUFFICIENT_FUNDS",
+      }),
+    );
+
+    const rejected = await pendingReject;
+    expect(isLoopbackRejected(rejected)).toBe(true);
+    expect(rejected).toEqual({
+      status: "REJECTED",
+      error: "INSUFFICIENT_FUNDS",
+    });
+  });
+
+  it("maps loopback rejections cleanly via dispatchLoopback", async () => {
+    xAddSpy = spyOn(loopbackClient, "xAdd").mockImplementation(
+      async (_stream, _id, fields) => {
+        const id = (fields as { loopbackId: string }).loopbackId;
+        queueMicrotask(() => {
+          handleLoopbackMessage(
+            JSON.stringify({
+              loopbackId: id,
+              status: "REJECTED",
+              data: "",
+              error: "MARKET_NOT_FOUND_BRO",
+            }),
+          );
+        });
+        return "1-0";
+      },
+    );
+
+    const mock = createMockResponse();
+    const res = await dispatchLoopback(
+      mock.res,
+      {
+        messageType: "CREATE_ORDER",
+        userId: "u1",
+        orderId: "o1",
+        marketId: "m1",
+        qty: "1",
+        orderType: "MARKET",
+        leverage: "1",
+        timeInForce: "IOC",
+        side: "BID",
+        reduceOnly: false,
+      },
+      {
+        mapRejectionStatus: (err) =>
+          err === "MARKET_NOT_FOUND_BRO" ? 404 : 400,
+      },
+    );
+
+    expect(res).toEqual({ ok: false });
+    expect(mock.getStatus()).toBe(404);
+    expect(mock.getBody()).toEqual({ message: "MARKET_NOT_FOUND_BRO" });
+  });
+
+  it("arms timeout before xAdd resolves and cleans up when xAdd fails", async () => {
+    // stalled xAdd (never resolves) must still hit the timeout
+    xAddSpy = spyOn(loopbackClient, "xAdd").mockImplementation(
+      () => new Promise<string>(() => {}),
+    );
+    await expect(
+      loopback({ messageType: "ON_RAMP", userId: "u1", amount: "10" }, 25),
+    ).rejects.toThrow("Engine loopback timed out after 25ms");
+    expect(getPendingLoopbackCount()).toBe(0);
+
+    // failing xAdd must clear timer and reject promptly
+    xAddSpy.mockRestore();
+    xAddSpy = spyOn(loopbackClient, "xAdd").mockRejectedValue(
+      new Error("Redis write failed"),
+    );
+    await expect(
+      loopback({ messageType: "ON_RAMP", userId: "u1", amount: "10" }),
+    ).rejects.toThrow("Redis write failed");
+    expect(getPendingLoopbackCount()).toBe(0);
+  });
+
+  it("drains in-flight loopback promises before shutdown", async () => {
+    let inflightId = "";
+    xAddSpy = spyOn(loopbackClient, "xAdd").mockImplementation(
+      async (_stream, _id, fields) => {
+        inflightId = (fields as { loopbackId: string }).loopbackId;
+        return "1-0";
+      },
+    );
+
+    const inflight = loopback({
+      messageType: "ON_RAMP",
+      userId: "u1",
+      amount: "10",
+    });
+    await Promise.resolve();
+    expect(getPendingLoopbackCount()).toBe(1);
+
+    let drained = false;
+    const drainPromise = drainLoopback(500).then(() => {
+      drained = true;
+    });
+
+    await Bun.sleep(10);
+    expect(drained).toBe(false);
+
+    handleLoopbackMessage(
+      JSON.stringify({
+        loopbackId: inflightId,
+        status: "SUCCESS",
+        data: { ok: true },
+        error: "",
+      }),
+    );
+
+    await Promise.all([inflight, drainPromise]);
+    expect(drained).toBe(true);
+    expect(getPendingLoopbackCount()).toBe(0);
+  });
+});

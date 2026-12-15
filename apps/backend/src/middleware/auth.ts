@@ -1,0 +1,82 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import type { NextFunction, Request, Response } from "express";
+import jwt, { type JwtPayload } from "jsonwebtoken";
+import { getAdminSecret, getJwtSecret } from "../config";
+import { sendError } from "../validation";
+
+const EXPECTED_JWT_ERRORS = new Set([
+  "JsonWebTokenError",
+  "TokenExpiredError",
+  "NotBeforeError",
+]);
+
+function getStringHeader(req: Request, name: string): string {
+  const value = req.headers[name];
+  return typeof value === "string" ? value : "";
+}
+
+function verifyJwtToken(token: string, secret: string): JwtPayload | null {
+  try {
+    return jwt.verify(token, secret) as JwtPayload;
+  } catch (err) {
+    if (!(err instanceof Error) || !EXPECTED_JWT_ERRORS.has(err.name)) {
+      console.warn("[Auth] Unexpected JWT verification error:", err);
+    }
+    return null;
+  }
+}
+
+// hash both secrets to fixed 32-byte digests so timingSafeEqual never leaks length or throws
+function constantTimeMatches(candidate: string, expected: string): boolean {
+  const candidateDigest = createHash("sha256").update(candidate).digest();
+  const expectedDigest = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(candidateDigest, expectedDigest);
+}
+
+export function authMiddleware(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  // accept both custom token header and standard bearer authorization
+  const authHeader = getStringHeader(req, "authorization");
+  const token =
+    getStringHeader(req, "token") || authHeader.replace(/^Bearer\s+/i, "");
+
+  if (!token) {
+    return res.status(403).json({ message: "Incorrect token" });
+  }
+
+  const decoded = verifyJwtToken(token, getJwtSecret());
+  if (typeof decoded?.userId === "string" && decoded.userId.trim() !== "") {
+    req.userId = decoded.userId;
+    return next();
+  }
+
+  return res.status(403).json({ message: "Incorrect token" });
+}
+
+export function adminMiddleware(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const adminSecret =
+    getStringHeader(req, "admin_secret") ||
+    getStringHeader(req, "x-admin-token");
+
+  if (adminSecret && constantTimeMatches(adminSecret, getAdminSecret())) {
+    return next();
+  }
+
+  return res.status(403).json({ message: "Token is invalid" });
+}
+
+// extracts verified userId from protected routes without non-null assertions or repeated checks
+export function requireUserId(req: Request, res: Response): string | null {
+  if (typeof req.userId === "string" && req.userId.trim() !== "") {
+    return req.userId;
+  }
+  sendError(res, 401, "Unauthorized");
+  return null;
+}

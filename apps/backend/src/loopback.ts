@@ -1,0 +1,209 @@
+import { randomUUIDv7 } from "bun";
+import {
+  redisPubChannels,
+  type EngineResponsePayload,
+  type toEngine,
+} from "common";
+import { createClient } from "redis";
+import {
+  ENGINE_STREAM_KEY,
+  LOOPBACK_TIMEOUT_MS,
+  SHUTDOWN_DRAIN_TIMEOUT_MS,
+  getRedisUrl,
+} from "./config";
+import { closeRedisClient } from "./redis";
+import type {
+  EngineLoopbackRejected,
+  EngineLoopbackReply,
+  EngineLoopbackSuccess,
+} from "./types";
+
+// unique id per backend process so engine pub/sub replies always return to the caller holding the promise
+const INSTANCE_ID = randomUUIDv7();
+const BACKEND_REPLY_CHANNEL = redisPubChannels.backend(INSTANCE_ID);
+
+export const loopbackClient = createClient({ url: getRedisUrl() });
+const subscriber = createClient({ url: getRedisUrl() });
+
+// attach error listeners on both clients so redis blips log instead of crashing the process
+loopbackClient.on("error", (err) => {
+  console.error("[Backend Loopback] Publisher client error:", err);
+});
+subscriber.on("error", (err) => {
+  console.error("[Backend Loopback] Subscriber client error:", err);
+});
+
+interface DeferredPromise {
+  resolve: (value: EngineLoopbackReply) => void;
+  reject: (reason: unknown) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const loopBackResolves = new Map<string, DeferredPromise>();
+const drainWaiters: Array<() => void> = [];
+let isInitialized = false;
+let isShuttingDown = false;
+
+export function getInstanceId(): string {
+  return INSTANCE_ID;
+}
+
+export function getPendingLoopbackCount(): number {
+  return loopBackResolves.size;
+}
+
+export function isLoopbackRejected(
+  reply: EngineLoopbackReply,
+): reply is EngineLoopbackRejected {
+  return (
+    typeof reply === "object" &&
+    reply !== null &&
+    "status" in reply &&
+    reply.status === "REJECTED"
+  );
+}
+
+function normalizeLoopbackData(data: unknown): EngineLoopbackSuccess {
+  if (data === undefined || data === null || data === "") return null;
+  if (typeof data === "string") {
+    try {
+      return JSON.parse(data) as Record<string, unknown>;
+    } catch {
+      return data;
+    }
+  }
+  if (typeof data === "object") {
+    return data as Record<string, unknown>;
+  }
+  return String(data);
+}
+
+// removes a pending promise, clears its timeout, and wakes shutdown drainers once empty
+function takePending(loopbackId: string): DeferredPromise | undefined {
+  const pending = loopBackResolves.get(loopbackId);
+  if (!pending) return undefined;
+
+  clearTimeout(pending.timer);
+  loopBackResolves.delete(loopbackId);
+
+  if (loopBackResolves.size === 0 && drainWaiters.length > 0) {
+    while (drainWaiters.length > 0) {
+      drainWaiters.shift()?.();
+    }
+  }
+  return pending;
+}
+
+// handles pub/sub replies from the engine; exported so tests can exercise correlation directly
+export function handleLoopbackMessage(rawMessage: string): void {
+  let parsed: EngineResponsePayload;
+  try {
+    parsed = JSON.parse(rawMessage) as EngineResponsePayload;
+  } catch (err) {
+    console.warn("[Backend Loopback] Failed to parse engine reply JSON:", err);
+    return;
+  }
+
+  if (!parsed || typeof parsed.loopbackId !== "string") return;
+
+  const pending = takePending(parsed.loopbackId);
+  if (!pending) return;
+
+  if (parsed.status === "SUCCESS") {
+    pending.resolve(normalizeLoopbackData(parsed.data));
+  } else if (parsed.status === "REJECTED") {
+    pending.resolve({
+      status: "REJECTED",
+      error: parsed.error || "ENGINE_REJECTED_ORDER",
+    });
+  } else {
+    pending.reject(new Error(parsed.error || "Engine rejected request"));
+  }
+}
+
+export async function initLoopback(): Promise<void> {
+  isShuttingDown = false;
+  if (isInitialized) return;
+
+  await Promise.all([
+    loopbackClient.isOpen ? Promise.resolve() : loopbackClient.connect(),
+    subscriber.isOpen ? Promise.resolve() : subscriber.connect(),
+  ]);
+
+  await subscriber.subscribe(BACKEND_REPLY_CHANNEL, (message) => {
+    handleLoopbackMessage(message);
+  });
+
+  isInitialized = true;
+}
+
+// sends a command to the durable engine stream and awaits its pub/sub reply for this instance
+export function loopback(
+  message: toEngine,
+  timeoutMs = LOOPBACK_TIMEOUT_MS,
+): Promise<EngineLoopbackReply> {
+  if (isShuttingDown) {
+    return Promise.reject(new Error("Backend is shutting down"));
+  }
+
+  return new Promise((resolve, reject) => {
+    const loopbackId = `${INSTANCE_ID}:${randomUUIDv7()}`;
+
+    if (process.env.DEBUG_LOOPBACK) {
+      console.log(`loopback id generated: ${loopbackId}`);
+    }
+
+    // arm the timeout before xAdd so stalled redis writes cant hang requests forever
+    const timer = setTimeout(() => {
+      const timedOut = takePending(loopbackId);
+      timedOut?.reject(
+        new Error(
+          `Engine loopback timed out after ${timeoutMs}ms for id ${loopbackId}`,
+        ),
+      );
+    }, timeoutMs);
+
+    loopBackResolves.set(loopbackId, { resolve, reject, timer });
+
+    loopbackClient
+      .xAdd(ENGINE_STREAM_KEY, "*", {
+        loopbackId,
+        payload: JSON.stringify(message),
+      })
+      .catch((error) => {
+        const failed = takePending(loopbackId);
+        failed?.reject(error);
+      });
+  });
+}
+
+// lets in-flight loopback requests finish settling before closing redis during shutdown
+export function drainLoopback(
+  timeoutMs = SHUTDOWN_DRAIN_TIMEOUT_MS,
+): Promise<void> {
+  isShuttingDown = true;
+  if (loopBackResolves.size === 0) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guardTimer);
+      resolve();
+    };
+
+    const guardTimer = setTimeout(finish, timeoutMs);
+    drainWaiters.push(finish);
+  });
+}
+
+export async function closeLoopback(): Promise<void> {
+  isInitialized = false;
+  await Promise.all([
+    closeRedisClient(subscriber),
+    closeRedisClient(loopbackClient),
+  ]);
+}

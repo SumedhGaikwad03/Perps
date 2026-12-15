@@ -4,29 +4,26 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "typecheck": "bun check"
-  },
-  "devDependencies": {
-    "@prisma/client-runtime-utils": "latest",
-    "@types/bun": "latest",
-    "@types/cors": "^2.8.17",
-    "@types/express": "^5.0.6",
-    "@types/jsonwebtoken": "^9.0.10",
-    "add": "^2.0.9",
-    "bun": "^1.4.3",
-    "client": "^0.0.1",
-    "db": "workspace:*",
-    "common": "workspace:*"
-  },
-  "peerDependencies": {
-    "typescript": "^7"
+    "typecheck": "bun check",
+    "check-types": "bun check",
+    "lint": "biome lint .",
+    "test": "bun test"
   },
   "dependencies": {
-    "@prisma/client-runtime-utils": "^7.10.1",
+    "common": "workspace:*",
     "cors": "^2.8.5",
-    "dotenv": "^18.0.9",
+    "db": "workspace:*",
     "express": "^5.3.0",
     "jsonwebtoken": "^9.0.3",
     "redis": "^6.3.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.6",
+    "@types/jsonwebtoken": "^9.0.10"
+  },
+  "peerDependencies": {
+    "typescript": "^7"
   }
 }
