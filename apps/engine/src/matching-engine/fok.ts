@@ -1,12 +1,10 @@
-import Decimal from "decimal.js";
-import {
-  adjustBalance,
-  getUserOpenOrdersMap,
-  publishUserSnapshot,
-} from "../state";
+import { clampZero, Decimal, safeDecimal, toDecimalOrZero } from "common";
+import { adjustBalance, getBalance } from "../state/balances";
+import { getUserOpenOrdersMap } from "../state/openOrders";
+import { canonicalizePrice } from "../state/orderbooks";
+import { publishUserSnapshot } from "../state/userSnapshot";
 import { flushDbEvents } from "../streams/publisher";
 import { replyToBackend } from "../streams/replies";
-import { clampZero, toDecimalOrZero } from "../utils/decimal";
 import type { MatchingRunContext } from "./types";
 
 // Scans crossing opposing levels in price order, using level.totalQty in O(1) when no self-orders rest at that price.
@@ -17,7 +15,7 @@ export function hasSufficientFokLiquidity(
 ): boolean {
   if (!canCrossBook) return false;
 
-  const { command, book, isBid, opposingSide, dQty, numPrice } = ctx;
+  const { command, book, isBid, opposingSide, dQty, dPrice } = ctx;
   const { userId, marketId, orderType } = command;
   const opposingBook = isBid ? book.asks : book.bids;
 
@@ -30,18 +28,21 @@ export function hasSufficientFokLiquidity(
       if (openOrder.marketId !== marketId || openOrder.price == null) continue;
       const openSide = openOrder.orderSide || openOrder.side;
       if (openSide === opposingSide) {
+        const canonical =
+          canonicalizePrice(openOrder.price) ?? String(openOrder.price);
         if (!takerSelfPrices) takerSelfPrices = new Set<string>();
-        takerSelfPrices.add(String(openOrder.price));
+        takerSelfPrices.add(canonical);
       }
     }
   }
 
   for (const priceKey of sortedPrices) {
-    const levelPrice = Number(priceKey);
+    const dLevelPrice = safeDecimal(priceKey);
+    if (!dLevelPrice) continue;
 
     if (orderType === "LIMIT") {
-      if (isBid && levelPrice > numPrice) break;
-      if (!isBid && levelPrice < numPrice) break;
+      if (isBid && dLevelPrice.gt(dPrice)) break;
+      if (!isBid && dLevelPrice.lt(dPrice)) break;
     }
 
     const level = opposingBook.get(priceKey);
@@ -70,19 +71,28 @@ export function hasSufficientFokLiquidity(
 }
 
 export async function rejectFokOrder(ctx: MatchingRunContext): Promise<void> {
-  const { command, dQty, dPrice, dLeverage, loopbackId, externalDbEvents, dbEvents } =
-    ctx;
+  const {
+    command,
+    dExpectedLockedMargin,
+    loopbackId,
+    externalDbEvents,
+    dbEvents,
+  } = ctx;
   const { userId } = command;
 
+  const bal = getBalance(userId);
+  const dLockedBal = bal ? toDecimalOrZero(bal.locked_bal) : new Decimal(0);
   const dMarginToUnlock = command.reduceOnly
     ? new Decimal(0)
-    : dQty.times(dPrice).dividedBy(dLeverage);
+    : Decimal.min(dExpectedLockedMargin, dLockedBal);
 
-  adjustBalance(
-    userId,
-    { availDelta: dMarginToUnlock, lockedDelta: dMarginToUnlock.neg() },
-    dbEvents,
-  );
+  if (dMarginToUnlock.gt(0)) {
+    adjustBalance(
+      userId,
+      { availDelta: dMarginToUnlock, lockedDelta: dMarginToUnlock.neg() },
+      dbEvents,
+    );
+  }
 
   await replyToBackend(
     loopbackId,

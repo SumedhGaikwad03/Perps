@@ -1,208 +1,168 @@
-import Decimal from "decimal.js";
-import {prisma} from "db";
-import { clampZero, safeDecimal, toDecimalOrZero } from "../utils/decimal";
+import { Decimal, clampZero, safeDecimal, toDecimalOrZero } from "common";
+import { prisma } from "db";
+import { prorateRestoredOrderMargin, setBalance } from "../state/balances";
+import { mirrorOrderBookDepth } from "../state/depthPublisher";
+import { MirrorOpenOrder } from "../state/openOrders";
 import {
-  setOrderBook,
-  addMarketToBaseToken,
-  getOrderBook,
+  canonicalizePrice,
   getOrCreateBookPriceLevel,
-  mirrorOrderBookDepth,
-  MirrorOpenOrder,
+  getOrderBook,
+  setOrderBook,
 } from "../state/orderbooks";
-import { setBalance } from "../state/balances";
+import { getPositionKey, setPosition } from "../state/positions";
 import { flushDirtyBalances } from "../streams/publisher";
-import { setPosition, getPositionKey } from "../state/positions";
-import type {
-  MirroredOpenOrderInput,
-  OrderBook,
-  Position,
-  PriceLevel,
-} from "../types";
-import type { OrderAcceptedPayload } from "common";
+import type { OrderBook, Position, PriceLevel } from "../types";
 
+// fallback bootstrap from PostgreSQL when no Redis snapshot exists
 export async function bootstrapEngine(): Promise<void> {
   console.log("[Engine Bootstrap] Starting state hydration from PostgreSQL");
 
+  const markets = await prisma.market.findMany();
 
-// this file is basiicly there for the when the engine fails and then we have bring back the engine to
-// a safer state now 
-
-const markets = await prisma.market.findMany();
-
-// we have added the base token to the market 
-for(const m of markets){
-
-    addMarketToBaseToken(m.baseToken,m.id);
-
-    // time to fetch the last executed trade price if it exists
+  for (const m of markets) {
     const lastFill = await prisma.fill.findFirst({
       where: { marketId: m.id },
       orderBy: { createdAt: "desc" },
       select: { price: true },
     });
 
-    const intialBook : OrderBook = {
-      bids : new Map<string,PriceLevel>(),
-      asks : new Map<string,PriceLevel>(),
-      lastTradedPrice : lastFill ? parseFloat(lastFill.price) : 0,
-      marketId : m.id,
-      baseToken : m.baseToken,
-      symbol : m.symbol,
-      stepSize : m.stepSize,
-      tickSize : m.tickSize,
+    const initialBook: OrderBook = {
+      bids: new Map<string, PriceLevel>(),
+      asks: new Map<string, PriceLevel>(),
+      lastTradedPrice: lastFill
+        ? (safeDecimal(lastFill.price)?.toString() ?? "0")
+        : "0",
+      marketId: m.id,
+      baseToken: m.baseToken,
+      symbol: m.symbol,
+      stepSize: m.stepSize,
+      tickSize: m.tickSize,
     };
 
-    setOrderBook(m.id,intialBook);
+    setOrderBook(m.id, initialBook);
+  }
+  console.log(`Engine bootstrapped ${markets.length} markets`);
 
-
-
-}
-console.log(`Engine is now bootstrapped now ${markets.length} market`);
-
-
-// time to hydrate the balances now 
-
-const wallets = await prisma.wallet.findMany();
-
-for(const w of wallets){
-
-    setBalance(w.userId,{
-     available_bal: w.amountAvail,
-     locked_bal : w.amountLocked,
+  const wallets = await prisma.wallet.findMany();
+  for (const w of wallets) {
+    setBalance(w.userId, {
+      available_bal: w.amountAvail,
+      locked_bal: w.amountLocked,
     });
-}
-console.log(`Wallet has been hydrated as${wallets.length} have been hydrated `);
+  }
+  console.log(`Hydrated ${wallets.length} wallets`);
 
-// time for active postions 
-
-const postions = await prisma.position.findMany({
-
-    where : {
-        size : {not : "0" }
+  const positions = await prisma.position.findMany({
+    where: {
+      size: { not: "0" },
     },
-    include : {
-        market: true
+    include: {
+      market: true,
     },
-});
+  });
 
-for( const p of postions ){
-  const dSize = safeDecimal(p.size);
-  if (!dSize || dSize.isZero()) continue;
+  for (const p of positions) {
+    const dSize = safeDecimal(p.size);
+    if (!dSize || dSize.isZero()) continue;
 
-  const side = dSize.gt(0) ? "LONG" : "SHORT";
-  const dAbsQty = dSize.abs();
-  const lev = p.leverage > 0 ? p.leverage : 1;
-  const dNotional = dAbsQty.times(toDecimalOrZero(p.entryPrice));
-  const margin = dNotional.dividedBy(lev).toString();
-  
-  const positionObj : Position ={
+    const side = dSize.gt(0) ? "LONG" : "SHORT";
+    const dAbsQty = dSize.abs();
+    const lev = p.leverage > 0 ? p.leverage : 1;
+    const dNotional = dAbsQty.times(toDecimalOrZero(p.entryPrice));
+    const margin = dNotional.dividedBy(lev).toString();
 
-    userId : p.userId,
-    marketId : p.marketId,
-    side ,
-    qty : dAbsQty.toString(),
-    baseToken : p.market.baseToken,
-    entryPrice :p.entryPrice,
-    margin ,
-    leverage : lev.toString(),
+    const positionObj: Position = {
+      userId: p.userId,
+      marketId: p.marketId,
+      side,
+      qty: dAbsQty.toString(),
+      baseToken: p.market.baseToken,
+      entryPrice: p.entryPrice,
+      margin,
+      leverage: lev.toString(),
+    };
 
-  };
+    const posKey = getPositionKey(p.userId, p.marketId);
+    setPosition(posKey, positionObj);
+  }
+  console.log(`Hydrated ${positions.length} positions`);
 
-  // we create an poskey for the user as 
-  const poskey = getPositionKey(p.userId,p.marketId);
-
-  setPosition(poskey,positionObj);
-
-}
-console.log(`Hydrated ${postions.length} positions in the market `);
-
-// time to hydraee the resting orders 
-
-const restingOrders = await prisma.order.findMany({
-
-    where : {
-        timeInForce : "GTC",
-        status : {in : ["OPEN","PARTIALLY_FILLED"]}
+  const restingOrders = await prisma.order.findMany({
+    where: {
+      timeInForce: "GTC",
+      status: { in: ["OPEN", "PARTIALLY_FILLED"] },
     },
-    orderBy : {
-        createdAt : "asc",
-    }
-});
+    orderBy: {
+      createdAt: "asc",
+    },
+  });
 
-for(const o of restingOrders){
-
-    // the price does not exist then we move ahead 
-    if(!o.price){
-        continue;
-    }
+  for (const o of restingOrders) {
+    if (!o.price) continue;
 
     const book = getOrderBook(o.marketId);
-    if(!book){
-        continue;
-    }
+    if (!book) continue;
 
     const targetSide = o.orderSide === "BID" ? "BID" : "ASK";
-    const priceKey = o.price;
-
-    // use shared level helper so hydrated levels match the cached sorted ladder helper bro
+    const priceKey = canonicalizePrice(o.price) ?? o.price;
     const level = getOrCreateBookPriceLevel(book, targetSide, priceKey);
 
-const dUnexecutedQty = clampZero(
-  toDecimalOrZero(o.qty).minus(toDecimalOrZero(o.filledQty)),
-);
+    const dQty = toDecimalOrZero(o.qty);
+    const dUnexecutedQty = clampZero(dQty.minus(toDecimalOrZero(o.filledQty)));
+    if (dUnexecutedQty.lte(0)) continue;
 
-if (dUnexecutedQty.lte(0)) continue;
+    const dNotional = dQty.times(toDecimalOrZero(priceKey));
+    const dInitialMargin = safeDecimal(o.initialMargin);
+    const calculatedLeverage = dInitialMargin?.gt(0)
+      ? Decimal.round(dNotional.dividedBy(dInitialMargin)).toString()
+      : "1";
 
-const dNotional = toDecimalOrZero(o.qty).times(toDecimalOrZero(o.price));
-const dInitialMargin = safeDecimal(o.initialMargin);
-const calculatedLeverage =
-  dInitialMargin && dInitialMargin.gt(0)
-    ? Decimal.round(dNotional.dividedBy(dInitialMargin)).toString()
-    : "1";
+    // Postgres Order.lockedMargin reflects original full-order lock, so pro-rate remaining margin for partial fills
+    const remainingLockedMargin = prorateRestoredOrderMargin(
+      o.lockedMargin,
+      dQty,
+      dUnexecutedQty,
+      o.reduceOnly,
+    );
 
-// this was just for one order here 
-level.orders.push({
-    userId : o.userId,
-    originalOrderId : o.id,
-    qty : o.qty,
-    filledQty : o.filledQty,
-    lockedMargin : o.lockedMargin,
-    leverage : calculatedLeverage,
-    reduceOnly : o.reduceOnly,
-});
+    level.orders.push({
+      userId: o.userId,
+      originalOrderId: o.id,
+      qty: o.qty,
+      filledQty: o.filledQty,
+      lockedMargin: remainingLockedMargin,
+      leverage: calculatedLeverage,
+      reduceOnly: o.reduceOnly,
+    });
 
-level.totalQty = toDecimalOrZero(level.totalQty).plus(dUnexecutedQty).toString();
+    level.totalQty = toDecimalOrZero(level.totalQty)
+      .plus(dUnexecutedQty)
+      .toString();
 
-const payload: MirroredOpenOrderInput = {
+    MirrorOpenOrder({
       orderId: o.id,
       userId: o.userId,
       marketId: o.marketId,
       orderType: o.orderType,
       orderSide: o.orderSide,
-      price: o.price,
+      price: priceKey,
       qty: o.qty,
       filledQty: o.filledQty || "0",
       status: o.status || "OPEN",
       timeInForce: o.timeInForce,
       reduceOnly: o.reduceOnly,
       initialMargin: o.initialMargin,
-      lockedMargin: o.lockedMargin,
-};
-MirrorOpenOrder(payload);
-}
+      lockedMargin: remainingLockedMargin,
+      leverage: calculatedLeverage,
+    });
+  }
 
-console.log(`engine has been rebuilt  ${restingOrders.length} restings orders`);
+  console.log(`Hydrated ${restingOrders.length} resting orders`);
 
-// time to dept flush to redis for the frontend to work upon 
-
-for(const m of markets){
-
+  for (const m of markets) {
     mirrorOrderBookDepth(m.id);
-}
+  }
 
-    // flush all hydrated wallet hashes in one batch before engine startup finishes
-    await flushDirtyBalances();
-
-    console.log(`engine is also mirred to the backend now lets move ahead now`);
-
+  await flushDirtyBalances();
+  console.log("Engine state mirrored to Redis");
 }

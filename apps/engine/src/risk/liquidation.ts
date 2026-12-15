@@ -1,25 +1,22 @@
-import Decimal from "decimal.js";
+import { Decimal, safeDecimal } from "common";
 import { DefaultMrr, liquidationIntervalMs } from "../config";
-import { purgeUserOrderFromBook } from "../orders";
+import { purgeUserOrderFromBook } from "../orders/order-cancellation";
+import { calculateUnrealizedPnl } from "../positions/pnl";
+import { adjustBalance, getOrCreateBalance } from "../state/balances";
+import { getOrderBook } from "../state/orderbooks";
 import {
-  adjustBalance,
-  getPositionsCount,
-  getMarkPricesCount,
   getAllPositions,
   getPosition,
-  getOrderBook,
-  getMarkPrice,
-  getOrCreateBalance,
-  publishUserSnapshot,
-} from "../state";
-import type { DbEventEntry, OrderBook, Position } from "../types";
+  getPositionsCount,
+} from "../state/positions";
+import { getMarkPrice, getMarkPricesCount } from "../state/prices";
+import { publishUserSnapshot } from "../state/userSnapshot";
 import { flushDbEvents } from "../streams/publisher";
-import { calculateUnrealizedPnl } from "../positions/pnl";
-import { calculateMaintenanceMargin, calculateEquity } from "./margin";
-import { forceCloseOrAdlPosition } from "./adl";
+import type { DbEventEntry, OrderBook, Position } from "../types";
 import { withEngineLock } from "../utils/engineLock";
+import { forceCloseOrAdlPosition } from "./adl";
 import { creditInsuranceFund } from "./insurance";
-import { safeDecimal } from "../utils/decimal";
+import { calculateEquity, calculateMaintenanceMargin } from "./margin";
 
 interface LiquidationMetrics {
   equity: Decimal;
@@ -98,6 +95,7 @@ async function liquidatePosition(
   const dMargin = new Decimal(pos.margin);
   const dQty = new Decimal(pos.qty);
   const dMarginPerUnit = dMargin.div(dQty);
+
   const dBankruptcyPrice =
     pos.side === "LONG"
       ? Decimal.max("0.01", dEntry.minus(dMarginPerUnit))
@@ -192,12 +190,14 @@ export async function sweepLiquidations(): Promise<void> {
 }
 
 let isLiquidationSweeping = false;
+let liquidationInterval: ReturnType<typeof setInterval> | null = null;
 
 /**
  * Starts the periodic liquidation sweep poller with overlap protection.
  */
 export function startLiquidationPoller(): void {
-  setInterval(async () => {
+  if (liquidationInterval) return;
+  liquidationInterval = setInterval(async () => {
     if (isLiquidationSweeping) return;
     isLiquidationSweeping = true;
     try {
@@ -208,4 +208,11 @@ export function startLiquidationPoller(): void {
       isLiquidationSweeping = false;
     }
   }, liquidationIntervalMs);
+}
+
+export function stopLiquidationPoller(): void {
+  if (liquidationInterval) {
+    clearInterval(liquidationInterval);
+    liquidationInterval = null;
+  }
 }

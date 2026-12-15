@@ -1,24 +1,26 @@
-import Decimal from "decimal.js";
 import {
-  redisPubChannels,
+  clampZero,
+  Decimal,
   type OrderAcceptedPayload,
+  redisPubChannels,
   type TradeTapePayload,
   type UserOrderUpdatePayload,
 } from "common";
+import { computeTakerReconcileDeltas } from "../orders/order-validation";
 import {
-  DeleteMirrordOpenOrder,
-  MirrorOpenOrder,
   adjustBalance,
-  getBalance,
   getOrCreateBalance,
-  getOrCreateBookPriceLevel,
-  mirrorOrderBookDepth,
-  publishUserSnapshot,
   pushWalletEvent,
-} from "../state";
+} from "../state/balances";
+import { mirrorOrderBookDepth } from "../state/depthPublisher";
+import { deleteMirroredOpenOrder, MirrorOpenOrder } from "../state/openOrders";
+import {
+  canonicalizePrice,
+  getOrCreateBookPriceLevel,
+} from "../state/orderbooks";
+import { publishUserSnapshot } from "../state/userSnapshot";
 import { flushDbEvents, publisher } from "../streams/publisher";
 import { replyToBackend } from "../streams/replies";
-import { clampZero } from "../utils/decimal";
 import { collectTradeFee } from "./fees";
 import type {
   FinalOrderStatus,
@@ -26,13 +28,19 @@ import type {
   MatchingRunContext,
 } from "./types";
 
-function reconcileTakerBalancesAndFees(
+// Reconciles taker locked_bal against actual fills + resting margin, preventing unbacked credit.
+export function reconcileTakerBalancesAndFees(
   ctx: MatchingRunContext,
   fills: MatchedFill[],
-  dExecutedQty: Decimal,
+  dRestingMarginKept: Decimal,
 ): void {
-  const { command, dPrice, dLeverage, loopbackId, dbEvents } = ctx;
+  const { command, dLeverage, dExpectedLockedMargin, loopbackId, dbEvents } =
+    ctx;
   const { userId } = command;
+
+  const dLockedToRelease = clampZero(
+    dExpectedLockedMargin.minus(dRestingMarginKept),
+  );
 
   if (fills.length > 0 && !command.reduceOnly) {
     const dTotalActualSpend = fills.reduce(
@@ -40,21 +48,23 @@ function reconcileTakerBalancesAndFees(
         sum.plus(new Decimal(f.qty).times(f.price).dividedBy(dLeverage)),
       new Decimal(0),
     );
-    const dExpectedSpent = dExecutedQty.times(dPrice).dividedBy(dLeverage);
-    const dPriceImprovementRefund = clampZero(
-      dExpectedSpent.minus(dTotalActualSpend),
+    const deltas = computeTakerReconcileDeltas(
+      dLockedToRelease,
+      dTotalActualSpend,
+      true,
     );
-
-    adjustBalance(
-      userId,
-      {
-        availDelta: dPriceImprovementRefund,
-        lockedDelta: dTotalActualSpend.plus(dPriceImprovementRefund).neg(),
-      },
-      dbEvents,
-    );
+    adjustBalance(userId, deltas, dbEvents);
   } else if (!command.reduceOnly) {
-    pushWalletEvent(userId, getOrCreateBalance(userId), dbEvents);
+    if (dLockedToRelease.gt(0)) {
+      const deltas = computeTakerReconcileDeltas(
+        dLockedToRelease,
+        new Decimal(0),
+        false,
+      );
+      adjustBalance(userId, deltas, dbEvents);
+    } else {
+      pushWalletEvent(userId, getOrCreateBalance(userId), dbEvents);
+    }
   }
 
   const isInternalRiskClose = loopbackId === "";
@@ -80,6 +90,7 @@ export async function finalizeOrderRemainder(
     dQty,
     dPrice,
     dLeverage,
+    dExpectedLockedMargin,
     loopbackId,
     externalDbEvents,
     dbEvents,
@@ -89,7 +100,7 @@ export async function finalizeOrderRemainder(
 
   const dExecutedQty = dQty.minus(dRemainingQty);
   const executedQtyStr = dExecutedQty.toString();
-  const remaningQtyStr = dRemainingQty.toString();
+  const remainingQtyStr = dRemainingQty.toString();
 
   let finalStatus: FinalOrderStatus;
   const shouldRestGtc =
@@ -97,17 +108,24 @@ export async function finalizeOrderRemainder(
     orderType === "LIMIT" &&
     command.timeInForce === "GTC";
 
+  const canonicalLimitPrice =
+    orderType === "LIMIT"
+      ? (canonicalizePrice(price ?? dPrice) ?? dPrice.toString())
+      : null;
+
+  let dRestingMarginKept = new Decimal(0);
+
   if (dRemainingQty.lte(0)) {
     finalStatus = "FILLED";
   } else if (shouldRestGtc) {
     finalStatus = dExecutedQty.gt(0) ? "PARTIALLY_FILLED" : "OPEN";
     const targetSideName: "BID" | "ASK" = isBid ? "BID" : "ASK";
-    const restingPrice = price!;
+    const restingPrice = canonicalLimitPrice ?? dPrice.toString();
     const level = getOrCreateBookPriceLevel(book, targetSideName, restingPrice);
 
-    const restingMarginLocked = command.reduceOnly
-      ? "0"
-      : dRemainingQty.times(dPrice).dividedBy(dLeverage).toString();
+    dRestingMarginKept = command.reduceOnly
+      ? new Decimal(0)
+      : dRemainingQty.times(dPrice).dividedBy(dLeverage);
 
     level.orders.push({
       userId,
@@ -115,7 +133,7 @@ export async function finalizeOrderRemainder(
       qty: dQty.toString(),
       filledQty: executedQtyStr,
       leverage: dLeverage.toString(),
-      lockedMargin: restingMarginLocked,
+      lockedMargin: dRestingMarginKept.toString(),
       reduceOnly: Boolean(command.reduceOnly),
     });
 
@@ -124,28 +142,11 @@ export async function finalizeOrderRemainder(
       .toString();
   } else {
     finalStatus = dExecutedQty.gt(0) ? "PARTIALLY_FILLED" : "CANCELLED";
-    const dUnusedMargin = command.reduceOnly
-      ? new Decimal(0)
-      : dRemainingQty.times(dPrice).dividedBy(dLeverage);
-
-    if (dUnusedMargin.gt(0) && getBalance(userId)) {
-      adjustBalance(userId, {
-        availDelta: dUnusedMargin,
-        lockedDelta: dUnusedMargin.neg(),
-      });
-    }
   }
 
-  reconcileTakerBalancesAndFees(ctx, fills, dExecutedQty);
+  reconcileTakerBalancesAndFees(ctx, fills, dRestingMarginKept);
 
-  const remainingOrderMargin =
-    orderType === "LIMIT" && dRemainingQty.gt(0) && !command.reduceOnly
-      ? dQty.times(dPrice).dividedBy(dLeverage).toString()
-      : "0";
-
-  const initialMargin = command.reduceOnly
-    ? "0"
-    : dQty.times(dPrice).dividedBy(dLeverage).toString();
+  const initialMargin = dExpectedLockedMargin.toString();
 
   const orderAcceptedPayload: OrderAcceptedPayload = {
     orderId,
@@ -153,12 +154,12 @@ export async function finalizeOrderRemainder(
     userId,
     orderType,
     orderSide: side,
-    price: orderType === "LIMIT" ? price! : null,
+    price: canonicalLimitPrice,
     qty,
     timeInForce: command.timeInForce,
     reduceOnly: Boolean(command.reduceOnly),
     initialMargin,
-    lockedMargin: remainingOrderMargin,
+    lockedMargin: dRestingMarginKept.toString(),
     status: finalStatus === "CANCELLED" ? "CANCELLED" : "OPEN",
   };
 
@@ -167,7 +168,7 @@ export async function finalizeOrderRemainder(
     orderId,
     status: finalStatus,
     executeQty: executedQtyStr,
-    remaningQty: remaningQtyStr,
+    remaningQty: remainingQtyStr,
   };
   publisher
     .publish(redisPubChannels.user(userId), JSON.stringify(takerUpdateMsg))
@@ -185,7 +186,7 @@ export async function finalizeOrderRemainder(
       status: dExecutedQty.gt(0) ? "PARTIALLY_FILLED" : "OPEN",
     });
   } else {
-    DeleteMirrordOpenOrder(userId, orderId);
+    deleteMirroredOpenOrder(userId, orderId);
   }
 
   if (fills.length > 0) {
@@ -234,7 +235,7 @@ export async function finalizeOrderRemainder(
       marketId,
       status: finalStatus,
       exuctedQty: executedQtyStr,
-      remaningQty: remaningQtyStr,
+      remaningQty: remainingQtyStr,
       fills,
     },
     " ",

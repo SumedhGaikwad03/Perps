@@ -1,5 +1,4 @@
-import type Decimal from "decimal.js";
-import type { toEngine } from "common";
+import type { Decimal, toEngine } from "common";
 import type { DbEventEntry, OrderBook } from "../types";
 
 export type CreateOrderCommand = Extract<
@@ -31,8 +30,8 @@ export interface MatchingRunContext {
   opposingSide: "BID" | "ASK";
   dQty: Decimal;
   dPrice: Decimal;
-  numPrice: number;
   dLeverage: Decimal;
+  dExpectedLockedMargin: Decimal;
   loopbackId: string;
   externalDbEvents?: DbEventEntry[];
   dbEvents: DbEventEntry[];

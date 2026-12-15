@@ -1,7 +1,6 @@
-import Decimal from "decimal.js";
-import { getOrderBook, getSortedBookPrices } from "../state";
+import { Decimal, safeDecimal } from "common";
+import { getOrderBook, getSortedBookPrices } from "../state/orderbooks";
 import type { DbEventEntry } from "../types";
-import { safeDecimal } from "../utils/decimal";
 import { matchAgainstBook } from "./book-matcher";
 import { hasSufficientFokLiquidity, rejectFokOrder } from "./fok";
 import { finalizeOrderRemainder } from "./remainder";
@@ -12,6 +11,7 @@ export async function executeMatchingFunction(
   command: CreateOrderCommand,
   loopbackId: string,
   externalDbEvents?: DbEventEntry[],
+  dExpectedLockedMargin?: Decimal,
 ) {
   const { userId, marketId, side, qty, price, orderType, leverage } = command;
 
@@ -24,8 +24,13 @@ export async function executeMatchingFunction(
   const dLeverage = safeDecimal(leverage) ?? new Decimal(1);
   const dPrice = price
     ? (safeDecimal(price) ?? new Decimal(0))
-    : new Decimal(book.lastTradedPrice);
-  const numPrice = dPrice.toNumber();
+    : (safeDecimal(book.lastTradedPrice) ?? new Decimal(0));
+
+  const resolvedExpectedLockedMargin =
+    dExpectedLockedMargin ??
+    (command.reduceOnly
+      ? new Decimal(0)
+      : dQty.times(dPrice).dividedBy(dLeverage));
 
   const isBid = side === "BID";
   const opposingSide: "BID" | "ASK" = isBid ? "ASK" : "BID";
@@ -37,8 +42,8 @@ export async function executeMatchingFunction(
     opposingSide,
     dQty,
     dPrice,
-    numPrice,
     dLeverage,
+    dExpectedLockedMargin: resolvedExpectedLockedMargin,
     loopbackId,
     externalDbEvents,
     dbEvents: externalDbEvents ?? [],
@@ -47,12 +52,14 @@ export async function executeMatchingFunction(
 
   // Pull cached sorted price keys instead of sorting opposingBook.keys() on every order.
   const sortedPrices = getSortedBookPrices(book, opposingSide);
-  const bestOpposingPrice =
-    sortedPrices.length > 0 ? parseFloat(sortedPrices[0]!) : NaN;
+  const bestPriceDec =
+    sortedPrices.length > 0 && sortedPrices[0] !== undefined
+      ? safeDecimal(sortedPrices[0])
+      : null;
   const canCrossBook =
-    sortedPrices.length > 0 &&
+    bestPriceDec !== null &&
     (orderType === "MARKET" ||
-      (isBid ? bestOpposingPrice <= numPrice : bestOpposingPrice >= numPrice));
+      (isBid ? bestPriceDec.lte(dPrice) : bestPriceDec.gte(dPrice)));
 
   if (
     command.timeInForce === "FOK" &&

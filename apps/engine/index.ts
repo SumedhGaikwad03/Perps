@@ -1,20 +1,41 @@
+import { disconnectDb } from "db";
 import { createClient } from "redis";
-import { STREAM_KEY, ENGINE_GROUP } from "./src/config";
-import { startBinanceWebSocket } from "./src/market-data";
-import { startFundingRatePoller, startLiquidationPoller, ensureInsuranceFundAccount } from "./src/risk";
-import { startEngineConsumer, publisher, replayStreamCatchUp, lastProcessedEntryId } from "./src/streams";
 import { bootstrapEngine } from "./src/bootstrap/hydrate";
-import { loadEngineSnapshot, takeEngineSnapShot } from "./src/state";
+import { ENGINE_GROUP, SNAPSHOT_INTERVAL_MS, STREAM_KEY } from "./src/config";
+import {
+  startBinanceWebSocket,
+  stopBinanceWebSocket,
+} from "./src/market-data/binance";
+import {
+  startFundingRatePoller,
+  stopFundingRatePoller,
+} from "./src/risk/funding";
+import { ensureInsuranceFundAccount } from "./src/risk/insurance";
+import {
+  startLiquidationPoller,
+  stopLiquidationPoller,
+} from "./src/risk/liquidation";
+import { clearPendingDepthTimers } from "./src/state/depthPublisher";
+import { loadEngineSnapshot, takeEngineSnapShot } from "./src/state/snapShot";
+import {
+  lastProcessedEntryId,
+  replayStreamCatchUp,
+  startEngineConsumer,
+  stopEngineConsumer,
+} from "./src/streams/consumer";
+import { publisher } from "./src/streams/publisher";
 import { withEngineLock } from "./src/utils/engineLock";
 
-export { SUPPORTED_BASE_TOKEN, type BaseToken } from "./src/types";
-
-// we iniataire two instances that would read and publish the message for this stream
+// two dedicated redis clients: one blocking stream reader and one non-blocking publisher
 const clientRead = createClient({ url: process.env.REDIS_URL });
+clientRead.on("error", (err) => {
+  console.error("[Engine Redis Read Error]:", err);
+});
+
 await Promise.all([clientRead.connect(), publisher.connect()]);
 
 try {
-  // we create am engine group if not already created
+  // create consumer group if not already created
   await clientRead.xGroupCreate(STREAM_KEY, ENGINE_GROUP, "0", {
     MKSTREAM: true,
   });
@@ -24,28 +45,22 @@ try {
   }
 }
 
-
-// this is the time to implemt hybrid snapshot one with the database 
-// on with the snapshot mechnasim 
-
+// hybrid state recovery: redis snapshot + stream replay catchup, falling back to postgres hydration
 const lastSnapshotStreamId = await loadEngineSnapshot(clientRead);
 
-if(!lastSnapshotStreamId){
- // this is an fall back mech for snapshotting the engine 
-  console.log("[Engine snapshot was not found bro ] , trying back with the postgress fallback mech");
+if (!lastSnapshotStreamId) {
+  console.log(
+    "[Engine snapshot was not found bro ] , trying back with the postgress fallback mech",
+  );
   await bootstrapEngine();
-}else{
-  // still this is the untracted data that is in between the snapshots 
-  await replayStreamCatchUp(clientRead , lastSnapshotStreamId);
-
+} else {
+  await replayStreamCatchUp(clientRead, lastSnapshotStreamId);
 }
 
-// make sure our own exchange insurance fund account exists in db, ram, and redis
-//  before trades start coming in
+// make sure our own exchange insurance fund account exists in db, ram, and redis before trades arrive
 await ensureInsuranceFundAccount();
 
-console.log("Engine state ready . ");
-
+console.log("Engine state ready.");
 console.log("starting background daemons :");
 
 startFundingRatePoller();
@@ -54,7 +69,7 @@ startBinanceWebSocket();
 console.log("all the backgrouund daemons are now working here ");
 
 let isSnapshotting = false;
-setInterval(async () => {
+const snapshotInterval = setInterval(async () => {
   if (isSnapshotting || lastProcessedEntryId === "0-0") return;
   isSnapshotting = true;
   try {
@@ -69,14 +84,23 @@ setInterval(async () => {
   } finally {
     isSnapshotting = false;
   }
-}, 5 * 60 * 1000);
+}, SNAPSHOT_INTERVAL_MS);
 
 let isShuttingDown = false;
 const handleShutDown = async () => {
   if (isShuttingDown) return;
   isShuttingDown = true;
 
-  console.log(`\n [Engine Shutdown] Signal received, waiting for in-flight lock before snapshot...`);
+  console.log(
+    "\n [Engine Shutdown] Signal received, stopping pollers and waiting for in-flight lock before snapshot...",
+  );
+
+  clearInterval(snapshotInterval);
+  stopFundingRatePoller();
+  stopLiquidationPoller();
+  stopBinanceWebSocket();
+  stopEngineConsumer();
+  clearPendingDepthTimers();
 
   try {
     await withEngineLock(async () => {
@@ -87,17 +111,29 @@ const handleShutDown = async () => {
   } catch (err) {
     console.error("[Engine Shutdown Snapshot Error]:", err);
   }
+
+  // Quit blocking reader with a fallback disconnect so shutdown never hangs on an active BLOCK read.
+  await Promise.allSettled([
+    publisher.isOpen ? publisher.quit().catch(() => publisher.disconnect()) : Promise.resolve(),
+    clientRead.isOpen
+      ? Promise.race([clientRead.quit(), Bun.sleep(2500)]).catch(() =>
+          clientRead.disconnect(),
+        )
+      : Promise.resolve(),
+    disconnectDb(),
+  ]);
+
+  if (clientRead.isOpen) {
+    clientRead.disconnect();
+  }
+
   process.exit(0);
 };
 
-// when we press ctrl c then this should happen 
-process.on("SIGINT" , handleShutDown);
-
-// when an external process kills the system 
-
+// clean shutdown on Ctrl+C or process termination signal
+process.on("SIGINT", handleShutDown);
 process.on("SIGTERM", handleShutDown);
 
-console.log("ALl background daemons working . Listenting for orders..."); 
+console.log("ALl background daemons working . Listenting for orders...");
 
-// this is the command to start the engine 
-await startEngineConsumer(clientRead); 
+await startEngineConsumer(clientRead);

@@ -1,10 +1,5 @@
 import type { UserOpenOrderSnapshot } from "common";
 
-// Exact types extracted from apps/engine/index.ts
-
-export const SUPPORTED_BASE_TOKEN = ["BTC", "SOL", "ETH"] as const;
-export type BaseToken = (typeof SUPPORTED_BASE_TOKEN)[number];
-
 export interface EngineAckClient {
   xAck: (key: string, group: string, id: string) => Promise<unknown>;
 }
@@ -56,7 +51,7 @@ export type MirroredOpenOrderInput = Omit<
   status?: string;
 };
 
-export type DbEventEntry = { eventType : string , payload : unknown};
+export type DbEventEntry = { eventType: string; payload: unknown };
 
 export interface UserBalance {
   available_bal: string;
@@ -84,7 +79,7 @@ export interface OrderBook {
   // cached sorted price keys (bids desc, asks asc) maintained on level insert/delete
   sortedBids?: string[];
   sortedAsks?: string[];
-  lastTradedPrice: number;
+  lastTradedPrice: string;
   marketId: string;
   baseToken: string;
   symbol: string;

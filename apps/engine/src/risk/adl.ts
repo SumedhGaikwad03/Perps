@@ -1,18 +1,17 @@
-import Decimal from "decimal.js";
-import type { DbEventEntry, Position } from "../types";
+import { Decimal, safeDecimal, toDecimalOrZero } from "common";
+import { executeReverseCloseOrder } from "../orders/exit-position.service";
+import { calculateUnrealizedPnl } from "../positions/pnl";
 import {
+  pushPositionUpdatedEvent,
+  updatePositionFills,
+} from "../positions/position.service";
+import {
+  deletePosition,
   getAllPositions,
   getPosition,
-  deletePosition,
-  publishUserSnapshot,
-} from "../state";
-import { executeReverseCloseOrder } from "../orders";
-import {
-  updatePositionFills,
-  calculateUnrealizedPnl,
-  pushPositionUpdatedEvent,
-} from "../positions";
-import { safeDecimal, toDecimalOrZero } from "../utils/decimal";
+} from "../state/positions";
+import { publishUserSnapshot } from "../state/userSnapshot";
+import type { DbEventEntry, Position } from "../types";
 
 /**
  * Auto-deleveraging (ADL) fallback when the orderbook cannot absorb a liquidated or bankrupt position.
@@ -29,8 +28,14 @@ export function adlPosition(
   let dLeftQty = toDecimalOrZero(bankruptPos.qty);
   if (dLeftQty.lte(0)) return;
 
-  const { userId: bankruptUserId, marketId, baseToken, side: bankruptSide } = bankruptPos;
-  const opposingSide: "LONG" | "SHORT" = bankruptSide === "LONG" ? "SHORT" : "LONG";
+  const {
+    userId: bankruptUserId,
+    marketId,
+    baseToken,
+    side: bankruptSide,
+  } = bankruptPos;
+  const opposingSide: "LONG" | "SHORT" =
+    bankruptSide === "LONG" ? "SHORT" : "LONG";
 
   const candidates: Array<{ pos: Position; score: Decimal }> = [];
 

@@ -1,51 +1,78 @@
 import {
+  type MarkPricePayload,
   REDIS_HASH_DATA_FIELD,
   redisHashKeys,
   redisPubChannels,
-  type MarkPricePayload,
 } from "common";
+import { getAllOrderBooks } from "../state/orderbooks";
 import {
   getBinanceBaseToken,
   getBinanceStreams,
-  setMarkPrice,
   getMarkPrice,
-  getAllOrderBooks,
-} from "../state";
+  setMarkPrice,
+} from "../state/prices";
 import { publisher } from "../streams/publisher";
 
-// connect once to binance combined ticker stream for all configured base tokens
-export function startBinanceWebSocket() {
+const BASE_RECONNECT_DELAY_MS = 1000;
+const MAX_RECONNECT_DELAY_MS = 30_000;
+
+let activeSocket: WebSocket | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectAttempt = 0;
+let isBinanceStopped = false;
+
+function scheduleReconnect(): void {
+  if (isBinanceStopped) return;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+
+  const delayMs = Math.min(
+    MAX_RECONNECT_DELAY_MS,
+    BASE_RECONNECT_DELAY_MS * 2 ** reconnectAttempt,
+  );
+  reconnectAttempt += 1;
+
+  console.log(
+    `Binance WebSocket disconnected, reconnecting in ${delayMs}ms (attempt ${reconnectAttempt})`,
+  );
+
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connectBinanceWebSocket();
+  }, delayMs);
+}
+
+function connectBinanceWebSocket(): void {
+  if (isBinanceStopped) return;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+
   const RESET = "\x1b[0m";
   const BRIGHT = "\x1b[1m";
   const GREEN = "\x1b[32m";
   const CYAN = "\x1b[36m";
   const MAGENTA = "\x1b[35m";
-  // we retrive all the keys from the record we created
 
   const streams = getBinanceStreams();
-
-  // this creates a stream url that will be used for the binace api
-
   const wsUrl = `wss://stream.binance.com:9443/stream?streams=${streams}`;
-  // this is the url that is used to ping the binace url that we use to get data for the project
 
   const webSocket = new WebSocket(wsUrl);
+  activeSocket = webSocket;
 
   webSocket.onopen = () => {
+    reconnectAttempt = 0;
     console.log(`Binance Live Feed is connected here ${wsUrl}`);
   };
 
-  // the web socket is now connected to the project lets start to deatructre the message
-
   webSocket.onmessage = (event) => {
-    // right now the event object has all the data that is needed
-
     try {
       const message = JSON.parse(event.data.toString());
-
       const tick = message.data;
 
-      // we check if the message has the symbol or the closing price here
       if (!tick?.s || !tick?.c) {
         return;
       }
@@ -67,12 +94,12 @@ export function startBinanceWebSocket() {
         );
       }
 
-      // update the base token price in the markprices map in binance here
       setMarkPrice(baseToken, tick.c);
 
-      // publish real-time mark price from Binance feed to Redis
       if (publisher.isOpen) {
-        publisher.hSet(redisHashKeys.marketMarkPrices, baseToken, tick.c).catch(() => {});
+        publisher
+          .hSet(redisHashKeys.marketMarkPrices, baseToken, tick.c)
+          .catch(() => {});
 
         const markPayloadObj: MarkPricePayload = {
           baseToken,
@@ -81,12 +108,16 @@ export function startBinanceWebSocket() {
         };
         const markPayload = JSON.stringify(markPayloadObj);
 
-        publisher.publish(redisPubChannels.markPrice(baseToken), markPayload).catch(() => {});
+        publisher
+          .publish(redisPubChannels.markPrice(baseToken), markPayload)
+          .catch(() => {});
 
-        // broadcast for each matching orderbook
         try {
           for (const [mid, book] of getAllOrderBooks()) {
-            if (book.baseToken && book.baseToken.toUpperCase() === baseToken.toUpperCase()) {
+            if (
+              book.baseToken &&
+              book.baseToken.toUpperCase() === baseToken.toUpperCase()
+            ) {
               const symbolPayloadObj: MarkPricePayload = {
                 marketId: mid,
                 symbol: book.symbol,
@@ -95,10 +126,26 @@ export function startBinanceWebSocket() {
                 timestamp: Date.now(),
               };
               const symbolPayload = JSON.stringify(symbolPayloadObj);
-              publisher.publish(redisPubChannels.markPrice(book.symbol), symbolPayload).catch(() => {});
-              publisher.publish(redisPubChannels.markPrice(mid), symbolPayload).catch(() => {});
-              publisher.hSet(redisHashKeys.marketMarkPrice(mid), REDIS_HASH_DATA_FIELD, tick.c).catch(() => {});
-              publisher.hSet(redisHashKeys.marketMarkPrice(book.symbol), REDIS_HASH_DATA_FIELD, tick.c).catch(() => {});
+              publisher
+                .publish(redisPubChannels.markPrice(book.symbol), symbolPayload)
+                .catch(() => {});
+              publisher
+                .publish(redisPubChannels.markPrice(mid), symbolPayload)
+                .catch(() => {});
+              publisher
+                .hSet(
+                  redisHashKeys.marketMarkPrice(mid),
+                  REDIS_HASH_DATA_FIELD,
+                  tick.c,
+                )
+                .catch(() => {});
+              publisher
+                .hSet(
+                  redisHashKeys.marketMarkPrice(book.symbol),
+                  REDIS_HASH_DATA_FIELD,
+                  tick.c,
+                )
+                .catch(() => {});
             }
           }
         } catch (err) {
@@ -114,11 +161,11 @@ export function startBinanceWebSocket() {
           `The current markPrices is as follows :  ${getMarkPrice(baseToken)}`,
         );
         console.log(
-          `---------------------------------------------------------------------------------------------------------------`,
+          "---------------------------------------------------------------------------------------------------------------",
         );
       }
     } catch (err) {
-      console.log(`There was a internal market error`, err);
+      console.log("There was a internal market error", err);
     }
   };
 
@@ -127,12 +174,32 @@ export function startBinanceWebSocket() {
   };
 
   webSocket.onclose = () => {
-    console.log("The websocket is disconnected trying to reping in 3 sec ");
-
-    setTimeout(() => {
-      startBinanceWebSocket();
-    }, 3000);
+    if (activeSocket === webSocket) {
+      activeSocket = null;
+    }
+    scheduleReconnect();
   };
+}
 
-  // this is the binace connection endpoint for the project
+// connect once to binance combined ticker stream for all configured base tokens
+export function startBinanceWebSocket(): void {
+  isBinanceStopped = false;
+  reconnectAttempt = 0;
+  connectBinanceWebSocket();
+}
+
+export function stopBinanceWebSocket(): void {
+  isBinanceStopped = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (activeSocket) {
+    try {
+      activeSocket.close();
+    } catch {
+      // ignore close errors on already-closed socket
+    }
+    activeSocket = null;
+  }
 }

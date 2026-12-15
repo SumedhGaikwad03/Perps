@@ -1,12 +1,11 @@
-import type { toEngine } from "common";
+import { Decimal, clampZero, toDecimalOrZero, type toEngine } from "common";
+import { getSortedBookPrices } from "../state/orderbooks";
 import type { OrderBook, Position } from "../types";
-import Decimal from "decimal.js";
 
 export type OrderValidationResult =
   | { isValid: true }
   | { isValid: false; error: string; data?: string };
 
-// checks if the user has given a vaild price and quantity
 export function validateOrderParams(
   command: Extract<toEngine, { messageType: "CREATE_ORDER" }>,
   book: OrderBook,
@@ -16,12 +15,15 @@ export function validateOrderParams(
 ): OrderValidationResult {
   const { price, orderType, side } = command;
 
-  // checks if the user has given a vaild price and quantity
+  // reject non-positive qty, missing/non-positive LIMIT price, or explicit non-positive MARKET price
   if (
     !dQty ||
     dQty.lte(0) ||
     (orderType === "LIMIT" && (!price || !dPrice || dPrice.lte(0))) ||
-    (orderType === "MARKET" && price && (!dPrice || dPrice.lt(0)))
+    (orderType === "MARKET" &&
+      price !== undefined &&
+      price !== "" &&
+      (!dPrice || dPrice.lte(0)))
   ) {
     return {
       isValid: false,
@@ -51,7 +53,6 @@ export function validateOrderParams(
 
   if (book.stepSize) {
     try {
-      const dQty = new Decimal(command.qty);
       const dStep = new Decimal(book.stepSize);
       if (dStep.gt(0)) {
         if (dQty.lt(dStep)) {
@@ -62,7 +63,11 @@ export function validateOrderParams(
           };
         }
         const rem = dQty.mod(dStep);
-        if (!rem.isZero() && rem.abs().gt("1e-12") && dStep.minus(rem.abs()).gt("1e-12")) {
+        if (
+          !rem.isZero() &&
+          rem.abs().gt("1e-12") &&
+          dStep.minus(rem.abs()).gt("1e-12")
+        ) {
           return {
             isValid: false,
             error: "QTY_NOT_MULTIPLE_OF_STEP_SIZE",
@@ -79,13 +84,16 @@ export function validateOrderParams(
     }
   }
 
-  if (orderType === "LIMIT" && price && book.tickSize) {
+  if (orderType === "LIMIT" && price && book.tickSize && dPrice) {
     try {
-      const dPrice = new Decimal(price);
       const dTick = new Decimal(book.tickSize);
       if (dTick.gt(0)) {
         const rem = dPrice.mod(dTick);
-        if (!rem.isZero() && rem.abs().gt("1e-12") && dTick.minus(rem.abs()).gt("1e-12")) {
+        if (
+          !rem.isZero() &&
+          rem.abs().gt("1e-12") &&
+          dTick.minus(rem.abs()).gt("1e-12")
+        ) {
           return {
             isValid: false,
             error: "PRICE_NOT_MULTIPLE_OF_TICK_SIZE",
@@ -105,9 +113,6 @@ export function validateOrderParams(
   return { isValid: true };
 }
 
-// check if the user needs extra margin to open an trade as is he squaring down on the current postion or opening a new posistion
-// lets now check the posotion before calculating reduce onlu for the user as if the user actually has an open posotion to that would
-//balance the squaring off the posotions
 export function validateReduceOnlyOrder(
   command: Extract<toEngine, { messageType: "CREATE_ORDER" }>,
   position: Position | undefined,
@@ -115,11 +120,7 @@ export function validateReduceOnlyOrder(
   dQty: Decimal,
   side: "BID" | "ASK",
 ): OrderValidationResult {
-  // this check if the user has passes the reduce only command that means that the user
-  // has a position that he could leverage it against
-  // the current opening positions
   if (command.reduceOnly) {
-    // we check if the user currenlty holds an existing position here
     if (!position || dCurrentQty.lte(0)) {
       return {
         isValid: false,
@@ -128,18 +129,10 @@ export function validateReduceOnlyOrder(
       };
     }
 
-    // IF THE USER HAS AN OPEN POSITION THEN WE CHECK if the postion is for the oppostie of what the user is asking for
+    const isReducingLong = position.side === "LONG" && side === "ASK";
+    const isReducingShort = position.side === "SHORT" && side === "BID";
 
-    // we check what type of reducing only posotion does it have with itself here
-    // only contraing trade could work for the reduce only to work fine
-    const isReducingLong = position?.side === "LONG" && side === "ASK";
-
-    // this checks that if the posotion is short and right now the order is trying to piggyback on itself
-    const isReducingShort = position?.side === "SHORT" && side === "BID";
-
-    // this means the current position is not complementing the command that was received
     if (!isReducingLong && !isReducingShort) {
-      // this means that the user does not actually have an postion that they can leverage upon here
       return {
         isValid: false,
         error: "OPEN_POSITION_MUST_BE_OPPOSING_THE_CURRENT_POS",
@@ -147,8 +140,6 @@ export function validateReduceOnlyOrder(
       };
     }
 
-    // now we check the qty that is required that here
-    // the amount that the user can safely de-leverage here
     if (dQty.gt(dCurrentQty)) {
       return {
         isValid: false,
@@ -161,8 +152,6 @@ export function validateReduceOnlyOrder(
   return { isValid: true };
 }
 
-// as the user only requires margin when the is expanind the current position
-// or creating a new position not closing the old one
 export function calculateRequiredMargin(
   reduceOnly: boolean | undefined,
   dQty: Decimal,
@@ -172,4 +161,69 @@ export function calculateRequiredMargin(
   return reduceOnly
     ? new Decimal(0)
     : dQty.times(dPrice).dividedBy(dLeverage);
+}
+
+// scans crossing opposing levels (skipping self-orders) so MARKET orders lock exact sweep margin even if lastTradedPrice is 0
+export function estimateMarketOrderMargin(
+  book: OrderBook,
+  userId: string,
+  side: "BID" | "ASK",
+  dQty: Decimal,
+  dLeverage: Decimal,
+): Decimal {
+  const opposingSide: "BID" | "ASK" = side === "BID" ? "ASK" : "BID";
+  const opposingBook = side === "BID" ? book.asks : book.bids;
+  const sortedPrices = getSortedBookPrices(book, opposingSide);
+
+  let dRemaining = dQty;
+  let dTotalMargin = new Decimal(0);
+
+  for (const priceKey of sortedPrices) {
+    if (dRemaining.lte(0)) break;
+    const level = opposingBook.get(priceKey);
+    if (!level) continue;
+
+    for (const order of level.orders) {
+      if (dRemaining.lte(0)) break;
+      if (order.userId === userId) continue;
+
+      const dOrderRem = clampZero(
+        toDecimalOrZero(order.qty).minus(toDecimalOrZero(order.filledQty)),
+      );
+      if (dOrderRem.lte(0)) continue;
+
+      const dFillQty = Decimal.min(dRemaining, dOrderRem);
+      dTotalMargin = dTotalMargin.plus(
+        dFillQty.times(priceKey).dividedBy(dLeverage),
+      );
+      dRemaining = dRemaining.minus(dFillQty);
+    }
+  }
+
+  return dTotalMargin;
+}
+
+// Reconciles locked vs actual fill spend so over-spend debits available_bal instead of leaking unbacked collateral.
+export function computeTakerReconcileDeltas(
+  dLockedToRelease: Decimal,
+  dTotalActualSpend: Decimal,
+  hasFills: boolean,
+): { availDelta: Decimal; lockedDelta: Decimal } {
+  if (!hasFills) {
+    return {
+      availDelta: dLockedToRelease,
+      lockedDelta: dLockedToRelease.neg(),
+    };
+  }
+  if (dTotalActualSpend.gt(dLockedToRelease)) {
+    const dExcessSpend = dTotalActualSpend.minus(dLockedToRelease);
+    return {
+      availDelta: dExcessSpend.neg(),
+      lockedDelta: dLockedToRelease.neg(),
+    };
+  }
+  return {
+    availDelta: dLockedToRelease.minus(dTotalActualSpend),
+    lockedDelta: dLockedToRelease.neg(),
+  };
 }

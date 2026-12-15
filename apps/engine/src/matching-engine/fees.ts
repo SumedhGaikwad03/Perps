@@ -1,9 +1,13 @@
-import Decimal from "decimal.js";
-import { DEFAULT_TRADE_FEE_RATE, INSURANCE_FUND_USER_ID } from "../config";
-import { creditInsuranceFund } from "../risk";
-import { adjustBalance, getBalance } from "../state";
+import {
+  Decimal,
+  INSURANCE_FUND_USER_ID,
+  safeDecimal,
+  toDecimalOrZero,
+} from "common";
+import { DEFAULT_TRADE_FEE_RATE } from "../config";
+import { creditInsuranceFund } from "../risk/insurance";
+import { adjustBalance, getBalance } from "../state/balances";
 import type { DbEventEntry } from "../types";
-import { safeDecimal, toDecimalOrZero } from "../utils/decimal";
 
 // Shared fee helper so both maker and taker fees clamp to available_bal without going negative.
 export function collectTradeFee(

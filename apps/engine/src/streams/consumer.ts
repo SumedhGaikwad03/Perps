@@ -1,80 +1,96 @@
 import { getErrorMessage, type toEngine } from "common";
-import type { EngineStreamClient } from "../types";
-import { STREAM_KEY, ENGINE_GROUP, WORKER_NAME } from "../config";
 import {
-  handleCreateOrder,
-  handleCreateMarket,
-  handleOnRamp,
-  handleOffRamp,
-  handleExitPosition,
-  handleCancelOrder,
-} from "../orders";
+  ENGINE_GROUP,
+  STREAM_KEY,
+  STREAM_RETRY_BACKOFF_MS,
+  WORKER_NAME,
+} from "../config";
+import { handleOffRamp, handleOnRamp } from "../orders/collateral.service";
+import { handleExitPosition } from "../orders/exit-position.service";
+import { handleCreateMarket } from "../orders/market.service";
+import { handleCancelOrder } from "../orders/order-cancellation";
+import { handleCreateOrder } from "../orders/order.service";
+import type { EngineStreamClient } from "../types";
 import { withEngineLock } from "../utils/engineLock";
 
 // this variable keeps track of the last processed entry id in the stream so we know where we left off broo
 export let lastProcessedEntryId: string = "0-0";
 
-// this function is the central dispatcher for executing commands in the engine 
-// we made this seperate so both the live queue and the replay stream catchup can use it easily without repeating code broo
+let isConsumerStopped = false;
+
+export function stopEngineConsumer(): void {
+  isConsumerStopped = true;
+}
+
+// central command dispatcher shared by live stream consumption and crash-recovery replay
 export async function executeEngineCommand(
   command: toEngine,
   loopbackId: string,
   entryId: string,
   clientRead: EngineStreamClient,
 ): Promise<void> {
-  if (command.messageType == "CREATE_ORDER") {
+  if (command.messageType === "CREATE_ORDER") {
     await handleCreateOrder(command, loopbackId, entryId, clientRead);
     return;
   }
 
-  if (command.messageType == "CREATE_MARKET") {
+  if (command.messageType === "CREATE_MARKET") {
     await handleCreateMarket(command, loopbackId, entryId, clientRead);
     return;
   }
 
-  if (command.messageType == "ON_RAMP") {
+  if (command.messageType === "ON_RAMP") {
     await handleOnRamp(command, loopbackId, entryId, clientRead);
     return;
   }
 
-  if (command.messageType == "OFF_RAMP") {
+  if (command.messageType === "OFF_RAMP") {
     await handleOffRamp(command, loopbackId, entryId, clientRead);
     return;
   }
 
-  if (command.messageType == "CANCEL_ORDER") {
+  if (command.messageType === "CANCEL_ORDER") {
     await handleCancelOrder(command, loopbackId, entryId, clientRead);
     return;
   }
 
-  if (command.messageType == "EXIT_POSITION") {
+  if (command.messageType === "EXIT_POSITION") {
     await handleExitPosition(command, loopbackId, entryId, clientRead);
     return;
   }
 }
 
-export async function startEngineConsumer(clientRead: EngineStreamClient): Promise<void> {
-  while (true) {
+export async function startEngineConsumer(
+  clientRead: EngineStreamClient,
+): Promise<void> {
+  isConsumerStopped = false;
+  // Drain un-acked PEL entries first on startup and after any error before consuming fresh '>' entries.
+  let drainingPending = true;
+
+  while (!isConsumerStopped) {
     try {
-      // this is the snippert that read the engine queue here
       const response = await clientRead.xReadGroup(
-        ENGINE_GROUP, // this is the consumer group name
-        WORKER_NAME, // this is the stream/worker we use to read data from
-        //message is tagged in the ple with the WORKER_NAME
+        ENGINE_GROUP,
+        WORKER_NAME,
         [
           {
-            key: "engine", // the redis stream key to consume  from
-            id: ">", // this tell us that give only msg that are recent
+            key: STREAM_KEY,
+            id: drainingPending ? "0" : ">",
           },
         ],
-        {
-          BLOCK: 0, // waits unitl a new query drops
-          COUNT: 20, // drain bursts in one redis read instead of 1 msg per rtt 
-        },
+        drainingPending
+          ? { COUNT: 20 }
+          : {
+              BLOCK: 2000,
+              COUNT: 20,
+            },
       );
 
       const messages = response?.[0]?.messages;
       if (!messages || messages.length === 0) {
+        if (drainingPending) {
+          drainingPending = false;
+        }
         continue;
       }
 
@@ -86,7 +102,9 @@ export async function startEngineConsumer(clientRead: EngineStreamClient): Promi
           const loopbackId = entry.message.loopbackId ?? "";
           const payload = entry.message.payload;
           if (!payload) {
-            await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, entry.id).catch(() => {});
+            await clientRead
+              .xAck(STREAM_KEY, ENGINE_GROUP, entry.id)
+              .catch(() => {});
             lastProcessedEntryId = entry.id;
             continue;
           }
@@ -99,13 +117,18 @@ export async function startEngineConsumer(clientRead: EngineStreamClient): Promi
           } catch (entryErr) {
             console.error(`[Engine Entry Error] (${entry.id}):`, entryErr);
             // ack malformed payloads so one bad message doesnt poison-loop the whole queue bro
-            await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, entry.id).catch(() => {});
+            await clientRead
+              .xAck(STREAM_KEY, ENGINE_GROUP, entry.id)
+              .catch(() => {});
             lastProcessedEntryId = entry.id;
           }
         }
       });
     } catch (err: unknown) {
+      if (isConsumerStopped) break;
+      drainingPending = true;
       console.error("[Engine Consumer Error]:", err);
+
       if (getErrorMessage(err).includes("NOGROUP")) {
         try {
           await clientRead.xGroupCreate(STREAM_KEY, ENGINE_GROUP, "0", {
@@ -118,6 +141,8 @@ export async function startEngineConsumer(clientRead: EngineStreamClient): Promi
           }
         }
       }
+
+      await Bun.sleep(STREAM_RETRY_BACKOFF_MS);
     }
   }
 }
@@ -129,12 +154,16 @@ export async function replayStreamCatchUp(
   if (!fromStreamId || fromStreamId === "0-0") return;
 
   try {
-    // this variable here tells us that the missing entries
-    // from the point of last stream id recoreded
-    const missedEntries = await clientRead.xRange("engine", `(${fromStreamId}`, "+");
+    const missedEntries = await clientRead.xRange(
+      STREAM_KEY,
+      `(${fromStreamId}`,
+      "+",
+    );
 
     if (missedEntries && missedEntries.length > 0) {
-      console.log(`[Stream Replay] Catching up ${missedEntries.length} un-snapshotted entries`);
+      console.log(
+        `[Stream Replay] Catching up ${missedEntries.length} un-snapshotted entries`,
+      );
 
       await withEngineLock(async () => {
         for (const entry of missedEntries) {
@@ -149,18 +178,20 @@ export async function replayStreamCatchUp(
             // pass empty loopbackId on replay so crash recovery doesnt publish stale replies to old backend instances
             await executeEngineCommand(command, "", entry.id, clientRead);
             lastProcessedEntryId = entry.id;
-          } 
-          catch (entryErr) {
-            console.error(`[Stream Replay Entry Error] (${entry.id}):`, entryErr);
+          } catch (entryErr) {
+            console.error(
+              `[Stream Replay Entry Error] (${entry.id}):`,
+              entryErr,
+            );
             lastProcessedEntryId = entry.id;
           }
         }
       });
-      console.log(`[Stream Replay] Catch up completed, state is fully updated`);
+      console.log(
+        "[Stream Replay] Catch up completed, state is fully updated",
+      );
     }
   } catch (err) {
     console.error("[Stream Replay Error]:", err);
   }
 }
-
-

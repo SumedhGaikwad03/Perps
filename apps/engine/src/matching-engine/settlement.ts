@@ -1,7 +1,10 @@
-import Decimal from "decimal.js";
-import { pushPositionUpdatedEvent, updatePositionFills } from "../positions";
-import { adjustBalance, getBalance, getPosition } from "../state";
-import { toDecimalOrZero } from "../utils/decimal";
+import { Decimal, toDecimalOrZero } from "common";
+import {
+  pushPositionUpdatedEvent,
+  updatePositionFills,
+} from "../positions/position.service";
+import { adjustBalance, getBalance } from "../state/balances";
+import { getPosition } from "../state/positions";
 import { collectTradeFee } from "./fees";
 import type { MatchedFill, MatchingRunContext } from "./types";
 
@@ -15,7 +18,10 @@ export function settleMatchedFills(
   const { command, book, isBid, dLeverage, dbEvents, snapshotUsers } = ctx;
   const { userId, marketId } = command;
 
-  book.lastTradedPrice = parseFloat(fills[fills.length - 1]!.price);
+  const lastFill = fills[fills.length - 1];
+  if (lastFill) {
+    book.lastTradedPrice = lastFill.price;
+  }
 
   const takerSide: "LONG" | "SHORT" = isBid ? "LONG" : "SHORT";
   const makerSide: "LONG" | "SHORT" = isBid ? "SHORT" : "LONG";

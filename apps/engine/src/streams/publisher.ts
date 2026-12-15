@@ -1,10 +1,14 @@
-import { createClient } from "redis";
 import { REDIS_HASH_DATA_FIELD, redisHashKeys } from "common";
-import { type DbEventEntry } from "../types";
+import { createClient } from "redis";
 import { registerBalanceFlushHook, takeDirtyBalances } from "../state/balances";
+import type { DbEventEntry } from "../types";
 
 // Redis client instance used by the engine to publish stream events and pub/sub messages
 export const publisher = createClient({ url: process.env.REDIS_URL });
+
+publisher.on("error", (err) => {
+  console.error("[Engine Redis Publisher Error]:", err);
+});
 
 let balanceFlushScheduled = false;
 
@@ -23,6 +27,7 @@ registerBalanceFlushHook(() => {
 // Flush any pending dirty user balance hashes in a single Redis multi() round-trip
 export async function flushDirtyBalances(): Promise<void> {
   if (!publisher.isOpen) return;
+
   const dirtyBalances = takeDirtyBalances();
   if (dirtyBalances.length === 0) return;
 

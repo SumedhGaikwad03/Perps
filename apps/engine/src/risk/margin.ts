@@ -1,6 +1,5 @@
-import Decimal from "decimal.js";
+import { type Decimal, toDecimalOrZero } from "common";
 import { DefaultMrr } from "../config";
-import { toDecimalOrZero } from "../utils/decimal";
 
 /**
  * Calculates maintenance margin required for an open position: qty * markPrice * mrr.

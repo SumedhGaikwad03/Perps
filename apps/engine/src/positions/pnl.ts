@@ -1,5 +1,4 @@
-import Decimal from "decimal.js";
-import { toDecimalOrZero } from "../utils/decimal";
+import { type Decimal, toDecimalOrZero } from "common";
 
 // Calculates realized PnL for closed position quantity
 // LONG:  (incomingPrice - existingPrice) * closedQty
@@ -34,4 +33,3 @@ export function calculateUnrealizedPnl(
     ? dMark.minus(dEntry).times(dQty)
     : dEntry.minus(dMark).times(dQty);
 }
-

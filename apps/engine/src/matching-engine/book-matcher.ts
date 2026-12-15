@@ -1,18 +1,14 @@
-import Decimal from "decimal.js";
 import {
+  Decimal,
   redisPubChannels,
+  safeDecimal,
   type UserOrderCancelledPayload,
   type UserOrderUpdatePayload,
 } from "common";
-import {
-  DeleteMirrordOpenOrder,
-  MirrorOpenOrder,
-  adjustBalance,
-  deleteBookPriceLevel,
-  getBalance,
-} from "../state";
+import { unlockRestingOrderMargin } from "../state/balances";
+import { deleteMirroredOpenOrder, MirrorOpenOrder } from "../state/openOrders";
+import { deleteBookPriceLevel } from "../state/orderbooks";
 import { publisher } from "../streams/publisher";
-import { toDecimalOrZero } from "../utils/decimal";
 import type { MatchedFill, MatchingRunContext } from "./types";
 
 // Matches taker quantity against crossing opposing levels with Cancel-Maker STP.
@@ -21,7 +17,7 @@ export function matchAgainstBook(
   sortedPrices: string[],
   canCrossBook: boolean,
 ): { fills: MatchedFill[]; dRemainingQty: Decimal } {
-  const { command, book, isBid, opposingSide, dQty, numPrice, dbEvents } = ctx;
+  const { command, book, isBid, opposingSide, dQty, dPrice, dbEvents } = ctx;
   const { userId, marketId, orderType } = command;
   const opposingBook = isBid ? book.asks : book.bids;
 
@@ -36,20 +32,25 @@ export function matchAgainstBook(
   for (const priceKey of [...sortedPrices]) {
     if (dRemainingQty.lte(0)) break;
 
-    const levelPrice = parseFloat(priceKey);
+    const dLevelPrice = safeDecimal(priceKey);
+    if (!dLevelPrice) continue;
     if (orderType === "LIMIT") {
-      if (isBid && levelPrice > numPrice) break;
-      if (!isBid && levelPrice < numPrice) break;
+      if (isBid && dLevelPrice.gt(dPrice)) break;
+      if (!isBid && dLevelPrice.lt(dPrice)) break;
     }
 
     const priceLevel = opposingBook.get(priceKey);
     if (!priceLevel) continue;
 
     while (priceLevel.orders.length > 0 && dRemainingQty.gt(0)) {
-      const restingOrder = priceLevel.orders[0]!;
+      const restingOrder = priceLevel.orders[0];
+      if (!restingOrder) break;
       const dRestingQty = new Decimal(restingOrder.qty);
       const dRestingFilled = new Decimal(restingOrder.filledQty || "0");
-      const dRestingRemaining = Decimal.max(0, dRestingQty.minus(dRestingFilled));
+      const dRestingRemaining = Decimal.max(
+        0,
+        dRestingQty.minus(dRestingFilled),
+      );
 
       // Self-Trade Prevention (Cancel-Maker): never let an account trade against its own resting order.
       if (restingOrder.userId === userId) {
@@ -59,24 +60,9 @@ export function matchAgainstBook(
           new Decimal(priceLevel.totalQty).minus(dRestingRemaining),
         ).toString();
 
-        const makerBal = getBalance(userId);
-        if (makerBal && !restingOrder.reduceOnly) {
-          const dMakerLev = toDecimalOrZero(restingOrder.leverage || "1");
-          const dProratedLocked = dRestingRemaining
-            .times(priceKey)
-            .dividedBy(dMakerLev.gt(0) ? dMakerLev : 1);
-          const dMakerLocked = toDecimalOrZero(makerBal.locked_bal);
-          const dUnlock = Decimal.min(dProratedLocked, dMakerLocked);
-          if (dUnlock.gt(0)) {
-            adjustBalance(
-              userId,
-              { availDelta: dUnlock, lockedDelta: dUnlock.neg() },
-              dbEvents,
-            );
-          }
-        }
+        unlockRestingOrderMargin(restingOrder, userId, dbEvents);
 
-        DeleteMirrordOpenOrder(userId, restingOrder.originalOrderId);
+        deleteMirroredOpenOrder(userId, restingOrder.originalOrderId);
         dbEvents.push({
           eventType: "ORDER_CANCELLED",
           payload: {
@@ -92,12 +78,14 @@ export function matchAgainstBook(
           marketId,
           status: "CANCELLED",
         };
-        publisher
-          .publish(
-            redisPubChannels.user(userId),
-            JSON.stringify(cancelledMsg),
-          )
-          .catch(() => {});
+        if (publisher.isOpen) {
+          publisher
+            .publish(
+              redisPubChannels.user(userId),
+              JSON.stringify(cancelledMsg),
+            )
+            .catch(() => {});
+        }
 
         if (priceLevel.orders.length === 0) {
           deleteBookPriceLevel(book, opposingSide, priceKey);
@@ -108,7 +96,9 @@ export function matchAgainstBook(
       const dMatchQty = Decimal.min(dRemainingQty, dRestingRemaining);
       if (dMatchQty.lte(0)) break;
 
-      const dMakerRemainingMargin = new Decimal(restingOrder.lockedMargin || "0");
+      const dMakerRemainingMargin = new Decimal(
+        restingOrder.lockedMargin || "0",
+      );
       const dMakerMarginToRelease = dRestingRemaining.gt(0)
         ? Decimal.min(
             dMakerRemainingMargin,
@@ -119,9 +109,9 @@ export function matchAgainstBook(
       fills.push({
         price: priceKey,
         qty: dMatchQty.toString(),
-        makerOrderId: restingOrder.originalOrderId!,
-        makerUserId: restingOrder.userId!,
-        makerUserLeverage: restingOrder.leverage! || "1",
+        makerOrderId: restingOrder.originalOrderId,
+        makerUserId: restingOrder.userId,
+        makerUserLeverage: restingOrder.leverage || "1",
         makerMarginToRealase: dMakerMarginToRelease.toString(),
       });
 
@@ -144,20 +134,25 @@ export function matchAgainstBook(
         orderId: restingOrder.originalOrderId,
         status: isMakerFullyFilled ? "FILLED" : "PARTIALLY_FILLED",
         executeQty: restingOrder.filledQty,
-        remaningQty: Decimal.max(0, dRestingQty.minus(newRestingFilled)).toString(),
+        remaningQty: Decimal.max(
+          0,
+          dRestingQty.minus(newRestingFilled),
+        ).toString(),
       };
-      publisher
-        .publish(
-          redisPubChannels.user(restingOrder.userId),
-          JSON.stringify(makerUpdateMsg),
-        )
-        .catch((err) =>
-          console.error("Error publishing maker order update:", err),
-        );
+      if (publisher.isOpen) {
+        publisher
+          .publish(
+            redisPubChannels.user(restingOrder.userId),
+            JSON.stringify(makerUpdateMsg),
+          )
+          .catch((err) =>
+            console.error("Error publishing maker order update:", err),
+          );
+      }
 
       if (isMakerFullyFilled) {
         priceLevel.orders.shift();
-        DeleteMirrordOpenOrder(
+        deleteMirroredOpenOrder(
           restingOrder.userId,
           restingOrder.originalOrderId,
         );
@@ -171,6 +166,7 @@ export function matchAgainstBook(
           price: priceKey,
           qty: restingOrder.qty,
           filledQty: restingOrder.filledQty,
+          leverage: restingOrder.leverage,
           status: "PARTIALLY_FILLED",
           lockedMargin: restingOrder.lockedMargin,
           reduceOnly: restingOrder.reduceOnly,

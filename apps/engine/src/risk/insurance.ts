@@ -1,42 +1,61 @@
-import Decimal from "decimal.js";
-import { prisma } from "db";
-import { INSURANCE_FUND_USER_ID } from "../config";
+import {
+  Decimal,
+  INSURANCE_FUND_USER_ID,
+  safeDecimal,
+} from "common";
+import { Prisma, prisma } from "db";
 import {
   adjustBalance,
   getOrCreateBalance,
   hasBalance,
   setBalance,
-} from "../state";
+} from "../state/balances";
 import { flushDirtyBalances } from "../streams/publisher";
 import type { DbEventEntry } from "../types";
-import { safeDecimal } from "../utils/decimal";
 
 /**
  * Ensures the exchange insurance fund account exists in Postgres, RAM, and Redis on startup,
  * even when booting from a Redis snapshot instead of hydrate.ts.
  */
 export async function ensureInsuranceFundAccount(): Promise<void> {
-  const existing = await prisma.user.findUnique({
+  let existing = await prisma.user.findUnique({
     where: { id: INSURANCE_FUND_USER_ID },
     include: { wallet: true },
   });
 
   if (!existing) {
     // User + wallet rows are required in Postgres so WALLET_UPDATE events satisfy foreign keys.
-    const dummyPassword = await Bun.password.hash("ExchangeInsuranceReserve123!");
-    await prisma.user.create({
-      data: {
-        id: INSURANCE_FUND_USER_ID,
-        username: INSURANCE_FUND_USER_ID,
-        password: dummyPassword,
-        wallet: {
-          create: {
-            amountAvail: "0",
-            amountLocked: "0",
+    const dummyPassword = await Bun.password.hash(
+      "ExchangeInsuranceReserve123!",
+    );
+    try {
+      existing = await prisma.user.create({
+        data: {
+          id: INSURANCE_FUND_USER_ID,
+          username: INSURANCE_FUND_USER_ID,
+          password: dummyPassword,
+          wallet: {
+            create: {
+              amountAvail: "0",
+              amountLocked: "0",
+            },
           },
         },
-      },
-    });
+        include: { wallet: true },
+      });
+    } catch (err: unknown) {
+      const isUniqueViolation =
+        (err instanceof Prisma.PrismaClientKnownRequestError ||
+          (typeof err === "object" && err !== null && "code" in err)) &&
+        (err as { code?: unknown }).code === "P2002";
+      if (!isUniqueViolation) throw err;
+
+      // Re-fetch cleanly if a concurrent instance inserted the insurance user first.
+      existing = await prisma.user.findUnique({
+        where: { id: INSURANCE_FUND_USER_ID },
+        include: { wallet: true },
+      });
+    }
   }
 
   if (!hasBalance(INSURANCE_FUND_USER_ID)) {
@@ -80,7 +99,11 @@ export function drawFromInsuranceFund(
   if (dAvail.lte(0)) return new Decimal(0);
 
   const dCovered = Decimal.min(dAvail, dNeeded);
-  adjustBalance(INSURANCE_FUND_USER_ID, { availDelta: dCovered.neg() }, dbEvents);
+  adjustBalance(
+    INSURANCE_FUND_USER_ID,
+    { availDelta: dCovered.neg() },
+    dbEvents,
+  );
 
   return dCovered;
 }

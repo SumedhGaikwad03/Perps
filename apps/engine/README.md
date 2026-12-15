@@ -29,6 +29,9 @@ bun install
 # Run matching engine daemon
 bun run index.ts
 
-# Type check
+# Type check & tests
+bun run typecheck
 bun run check-types
+bun run lint
+bun test
 ```
