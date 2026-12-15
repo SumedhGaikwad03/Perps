@@ -8,7 +8,7 @@ import type { OrderBook, PriceLevel } from "../types";
 // Master register for all active order books in RAM
 const orderBooks = new Map<string, OrderBook>();
 
-// Canonicalizes numeric price keys so "100.0" and "100" share one book level
+// normalize price strings ("100.0" -> "100") so equivalent prices share one resting level
 export function canonicalizePrice(price: Decimal.Value): string | null {
   const d = safeDecimal(price);
   return d?.gt(0) ? d.toString() : null;
@@ -158,6 +158,7 @@ export function getAllOrderBooks(): IterableIterator<[string, OrderBook]> {
   return orderBooks.entries();
 }
 
+// check against shared list from common instead of keeping a duplicate map here
 export function isBaseTokenSupported(baseToken: string): boolean {
   if (!baseToken) return false;
   return (SUPPORTED_BASE_TOKEN as readonly string[]).includes(

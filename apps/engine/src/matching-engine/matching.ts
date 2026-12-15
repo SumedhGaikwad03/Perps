@@ -26,6 +26,7 @@ export async function executeMatchingFunction(
     ? (safeDecimal(price) ?? new Decimal(0))
     : (safeDecimal(book.lastTradedPrice) ?? new Decimal(0));
 
+  // use caller-locked margin when available so MARKET orders lock exact sweep collateral instead of $0 lastTradedPrice
   const resolvedExpectedLockedMargin =
     dExpectedLockedMargin ??
     (command.reduceOnly
@@ -50,7 +51,7 @@ export async function executeMatchingFunction(
     snapshotUsers: new Set<string>([userId]),
   };
 
-  // Pull cached sorted price keys instead of sorting opposingBook.keys() on every order.
+  // pull cached sorted price keys instead of sorting opposingBook.keys() on every order bro
   const sortedPrices = getSortedBookPrices(book, opposingSide);
   const bestPriceDec =
     sortedPrices.length > 0 && sortedPrices[0] !== undefined

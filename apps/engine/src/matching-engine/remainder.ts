@@ -28,7 +28,7 @@ import type {
   MatchingRunContext,
 } from "./types";
 
-// Reconciles taker locked_bal against actual fills + resting margin, preventing unbacked credit.
+// unlocks taker's non-resting margin and reconciles actual fill cost vs locked margin so we never mint unbacked collateral
 export function reconcileTakerBalancesAndFees(
   ctx: MatchingRunContext,
   fills: MatchedFill[],

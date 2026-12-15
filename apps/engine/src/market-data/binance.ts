@@ -21,6 +21,7 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempt = 0;
 let isBinanceStopped = false;
 
+// exponential backoff with a 30s cap and single timer so flaky Wi-Fi never spawns duplicate sockets bro
 function scheduleReconnect(): void {
   if (isBinanceStopped) return;
   if (reconnectTimer) {

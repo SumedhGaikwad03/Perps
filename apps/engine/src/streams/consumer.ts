@@ -64,7 +64,7 @@ export async function startEngineConsumer(
   clientRead: EngineStreamClient,
 ): Promise<void> {
   isConsumerStopped = false;
-  // Drain un-acked PEL entries first on startup and after any error before consuming fresh '>' entries.
+  // drain un-acked PEL messages ("0") first on boot/error so crashed commands finish before new ">" traffic
   let drainingPending = true;
 
   while (!isConsumerStopped) {

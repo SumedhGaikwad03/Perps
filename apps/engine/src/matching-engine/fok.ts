@@ -7,7 +7,7 @@ import { flushDbEvents } from "../streams/publisher";
 import { replyToBackend } from "../streams/replies";
 import type { MatchingRunContext } from "./types";
 
-// Scans crossing opposing levels in price order, using level.totalQty in O(1) when no self-orders rest at that price.
+// checks if crossing opposing levels have enough qty for FOK before touching balances or fills
 export function hasSufficientFokLiquidity(
   ctx: MatchingRunContext,
   sortedPrices: string[],
@@ -80,6 +80,7 @@ export async function rejectFokOrder(ctx: MatchingRunContext): Promise<void> {
   } = ctx;
   const { userId } = command;
 
+  // unlock only what we actually locked on entry (MARKET orders may have locked 0 or multi-level estimate)
   const bal = getBalance(userId);
   const dLockedBal = bal ? toDecimalOrZero(bal.locked_bal) : new Decimal(0);
   const dMarginToUnlock = command.reduceOnly
