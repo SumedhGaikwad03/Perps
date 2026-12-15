@@ -19,6 +19,14 @@ export function safeDecimal(value: Decimal.Value | null | undefined): Decimal | 
   }
 }
 
+export function toDecimalOrZero(value: Decimal.Value | null | undefined): Decimal {
+  return safeDecimal(value) ?? new Decimal(0);
+}
+
+export function clampZero(value: Decimal): Decimal {
+  return value.gt(0) ? value : new Decimal(0);
+}
+
 
 
 
