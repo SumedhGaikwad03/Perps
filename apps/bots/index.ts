@@ -7,10 +7,14 @@ import {
 	type WsServerMessage,
 	wsChannels,
 } from "common";
-import { type BotMarket, ExchangeClient, fetchActiveMarkets } from "./client";
-import { getBotTokens, MM_USER_ID, TAKER_USER_ID, WS_URL } from "./config";
-import { MarketMakerBot } from "./marketMaker";
-import { TakerBot } from "./takerBot";
+import {
+	type BotMarket,
+	ExchangeClient,
+	fetchActiveMarkets,
+} from "./src/client";
+import { getBotTokens, MM_USER_ID, WS_URL } from "./src/config";
+import { MarketMakerBot } from "./src/marketMaker";
+import { TakerBot } from "./src/takerBot";
 
 async function main() {
 	console.log("==========================================");
@@ -18,8 +22,8 @@ async function main() {
 	console.log("==========================================");
 
 	const { mmToken, takerToken } = getBotTokens();
-	const mmClient = new ExchangeClient(mmToken, MM_USER_ID);
-	const takerClient = new ExchangeClient(takerToken, TAKER_USER_ID);
+	const mmClient = new ExchangeClient(mmToken);
+	const takerClient = new ExchangeClient(takerToken);
 
 	let markets: BotMarket[] = [];
 	try {
@@ -35,7 +39,7 @@ async function main() {
 		process.exit(0);
 	}
 
-	// Map baseToken -> MarketMakerBot[] so multiple markets sharing a baseToken all receive mark price updates
+	// map baseToken -> MarketMakerBot[] so markets sharing one base token all get mark updates
 	const mmBotsByToken = new Map<string, MarketMakerBot[]>();
 	const allMmBots: MarketMakerBot[] = [];
 	const takerBots: TakerBot[] = [];
@@ -75,12 +79,12 @@ async function main() {
 	function connectWebSocket() {
 		if (shuttingDown) return;
 
-		// Pass MM token on handshake so ws gateway routes pub:user:bot_market_maker fills straight here
+		// pass MM token on handshake so ws gateway routes pub:user:bot_market_maker fills here
 		const ws = new WebSocket(`${WS_URL}?token=${mmToken}`);
 		activeWs = ws;
 
 		ws.onopen = () => {
-			if (shuttingDown || activeWs !== ws) return;
+			if (shuttingDown || activeWs !== ws || ws.readyState !== 1) return;
 			console.log("[BOT Manager] Connected to Ws Gateway");
 
 			const channels = [
@@ -136,7 +140,7 @@ async function main() {
 				const token = msg.channel.replace("markPrice:", "").toUpperCase();
 				const price = Number.parseFloat(msg.data.markPrice || "0");
 				const bots = mmBotsByToken.get(token);
-				if (price > 0 && bots) {
+				if (Number.isFinite(price) && price > 0 && bots) {
 					for (const bot of bots) {
 						void bot.onMarkPriceUpdate(price);
 					}
@@ -165,7 +169,7 @@ async function main() {
 
 	connectWebSocket();
 
-	const shutdown = () => {
+	const shutdown = async () => {
 		if (shuttingDown) return;
 		shuttingDown = true;
 		console.log("\n[Bot Manager] Shutting down bots cleanly...");
@@ -181,11 +185,25 @@ async function main() {
 			taker.stop();
 		}
 		activeWs?.close();
+
+		// give active quote/order requests a brief window to finish before exiting
+		await Promise.race([
+			Promise.allSettled([
+				...allMmBots.map((mm) => mm.waitForIdle()),
+				...takerBots.map((taker) => taker.waitForIdle()),
+			]),
+			Bun.sleep(1500),
+		]);
+
 		process.exit(0);
 	};
 
-	process.on("SIGINT", shutdown);
-	process.on("SIGTERM", shutdown);
+	process.on("SIGINT", () => {
+		void shutdown();
+	});
+	process.on("SIGTERM", () => {
+		void shutdown();
+	});
 }
 
 main().catch((err) => {

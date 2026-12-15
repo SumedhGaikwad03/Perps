@@ -8,7 +8,7 @@
 		"check-types": "bun check",
 		"lint": "biome lint .",
 		"test": "bun test",
-		"seed": "bun run seed.ts"
+		"seed": "bun run src/seed.ts"
 	},
 	"dependencies": {
 		"axios": "^1.7.9",

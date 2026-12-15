@@ -7,7 +7,7 @@ export const WS_URL = process.env.WS_URL || "ws://localhost:3001";
 export const MM_USER_ID = "bot_market_maker";
 export const TAKER_USER_ID = "bot_retail_taker";
 
-// Validate lazily so unit tests can import modules before configuring JWT_SECRET
+// check lazily so unit tests can import this file without setting JWT_SECRET first
 export function getJwtSecret(): string {
 	const jwtSecret = process.env.JWT_SECRET;
 	if (!jwtSecret) {
@@ -30,8 +30,7 @@ export const MM_CONFIG = {
 	levels: 7,
 	baseSpreadPercent: 0.0008,
 	levelSpacing: 0.0004,
-	requoteDriftThreshold: 0.0006, // 6 bps drift threshold so tiny micro-wiggles don't churn Postgres
-	requoteIntervalMs: 3000,
+	requoteDriftThreshold: 0.0006, // 6 bps drift threshold so tiny wiggles dont churn postgres
 	healthCheckIntervalMs: 15_000,
 	reconcileIntervalMs: 60_000,
 	minAvailableBalances: 500_000,

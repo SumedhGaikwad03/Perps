@@ -2,9 +2,9 @@
 
 Simulated market-maker (`bot_market_maker`) and retail taker (`bot_retail_taker`) service for keeping order books populated and testing live matching/WebSocket flows.
 
-- **Market Maker (`marketMaker.ts`)**: Maintains a 7-level bid/ask ladder around live `markPrice:<baseToken>` ticks from `apps/ws`, cancels retreating quotes before posting replacements, reconciles resting orders via `/user/live`, and enforces collateral refills and `maxInventoryQty` skew flattening.
-- **Taker (`takerBot.ts`)**: Submits randomized `MARKET` orders with periodic balance checks.
-- **Seed (`seed.ts`)**: Creates the two bot accounts and initial wallets in Postgres.
+- **Market Maker (`src/marketMaker.ts`)**: Maintains a 7-level bid/ask ladder around live `markPrice:<baseToken>` ticks from `apps/ws`, cancels retreating quotes before posting replacements, reconciles resting orders via `/user/live`, and enforces collateral refills and `maxInventoryQty` skew flattening.
+- **Taker (`src/takerBot.ts`)**: Submits randomized `MARKET` orders with periodic balance checks.
+- **Seed (`src/seed.ts`)**: Creates the two bot accounts and initial wallets in Postgres.
 
 ## Environment Variables
 

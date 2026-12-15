@@ -1,4 +1,4 @@
-import { getErrorMessage } from "common";
+import { getErrorMessage, safeDecimal } from "common";
 import { type ExchangeClient, roundToIncrement } from "./client";
 import { TAKER_CONFIG } from "./config";
 
@@ -7,6 +7,7 @@ export class TakerBot {
 	private burstTimer: ReturnType<typeof setTimeout> | null = null;
 	private isRunning = false;
 	private tradeCount = 0;
+	private activeTrades = new Set<Promise<void>>();
 
 	constructor(
 		private client: ExchangeClient,
@@ -21,6 +22,18 @@ export class TakerBot {
 		this.scheduleNext();
 	}
 
+	private trackTrade(promise: Promise<void>): Promise<void> {
+		this.activeTrades.add(promise);
+		return promise.finally(() => {
+			this.activeTrades.delete(promise);
+		});
+	}
+
+	async waitForIdle(): Promise<void> {
+		if (this.activeTrades.size === 0) return;
+		await Promise.allSettled([...this.activeTrades]);
+	}
+
 	private scheduleNext(): void {
 		if (!this.isRunning) return;
 
@@ -31,14 +44,15 @@ export class TakerBot {
 		);
 
 		this.timer = setTimeout(async () => {
-			await this.executeTrade();
+			if (!this.isRunning) return;
+			await this.trackTrade(this.executeTrade());
 
 			if (this.isRunning && Math.random() < TAKER_CONFIG.burstProbability) {
 				if (this.burstTimer) clearTimeout(this.burstTimer);
 				this.burstTimer = setTimeout(() => {
 					this.burstTimer = null;
 					if (this.isRunning) {
-						void this.executeTrade();
+						void this.trackTrade(this.executeTrade());
 					}
 				}, 120);
 			}
@@ -80,14 +94,16 @@ export class TakerBot {
 		}
 	}
 
+	// check available balance safely so malformed strings never break the refill guard
 	private async selfHeal(): Promise<void> {
 		try {
 			const live = await this.client.getLiveState(
 				TAKER_CONFIG.healthCheckIntervalMs,
 			);
 			if (!live) return;
-			const avail = Number.parseFloat(live.balances?.available_bal || "0");
-			if (avail < 100_000) {
+			const dAvail = safeDecimal(live.balances?.available_bal ?? "0");
+			const avail = dAvail ? dAvail.toNumber() : Number.NaN;
+			if (Number.isFinite(avail) && avail < 100_000) {
 				await this.client.onRamp(1_000_000);
 			}
 		} catch (err) {

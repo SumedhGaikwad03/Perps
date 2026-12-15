@@ -1,4 +1,5 @@
 import axios, { type AxiosInstance } from "axios";
+import { Decimal, safeDecimal } from "common";
 import { API_BASE_URL } from "./config";
 
 export interface BotMarket {
@@ -41,18 +42,32 @@ export interface PlaceOrderResponse {
 	};
 }
 
-// Round a numeric price or quantity to the market's tickSize / stepSize decimal precision
+// round prices and quantities using Decimal so increments like "1e-4" keep exact precision
 export function roundToIncrement(
-	val: number,
+	val: Decimal.Value,
 	incrementStr: string,
-	fallbackIncrement: number,
+	fallbackIncrement: Decimal.Value,
 ): string {
-	const parsed = Number.parseFloat(incrementStr);
-	const increment =
-		Number.isFinite(parsed) && parsed > 0 ? parsed : fallbackIncrement;
-	const rounded = Math.round(val / increment) * increment;
-	const decimals = (incrementStr.split(".")[1] || "").length;
-	return (Math.abs(rounded) === 0 ? 0 : rounded).toFixed(decimals);
+	const parsedInc = safeDecimal(incrementStr);
+	const fallbackInc = safeDecimal(fallbackIncrement);
+	const dInc = parsedInc?.gt(0)
+		? parsedInc
+		: fallbackInc?.gt(0)
+			? fallbackInc
+			: new Decimal(1);
+	const decimals = dInc.decimalPlaces();
+
+	const dVal = safeDecimal(val);
+	if (!dVal) {
+		return new Decimal(0).toFixed(decimals);
+	}
+
+	const dRounded = dVal
+		.div(dInc)
+		.toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+		.times(dInc);
+
+	return (dRounded.isZero() ? new Decimal(0) : dRounded).toFixed(decimals);
 }
 
 export async function fetchActiveMarkets(): Promise<BotMarket[]> {
@@ -74,10 +89,7 @@ export class ExchangeClient {
 	private inflightLiveState: Promise<BotLiveState | undefined> | null = null;
 	private inflightOnRamp: Promise<unknown> | null = null;
 
-	constructor(
-		public token: string,
-		public userId: string,
-	) {
+	constructor(public token: string) {
 		this.api = axios.create({
 			baseURL: API_BASE_URL,
 			headers: {
@@ -99,21 +111,32 @@ export class ExchangeClient {
 		reduceOnly?: boolean;
 		timeInForce?: "GTC" | "IOC" | "FOK";
 	}) {
-		return this.api.post<PlaceOrderResponse>("/order", {
-			...params,
-			leverage: params.leverage || "10",
-			timeInForce: params.timeInForce || "GTC",
-			reduceOnly: params.reduceOnly || false,
-		});
+		// clear live cache whenever an order mutates account state so maxAgeMs stays fresh
+		this.cachedLiveState = null;
+		try {
+			return await this.api.post<PlaceOrderResponse>("/order", {
+				...params,
+				leverage: params.leverage || "10",
+				timeInForce: params.timeInForce || "GTC",
+				reduceOnly: params.reduceOnly || false,
+			});
+		} finally {
+			this.cachedLiveState = null;
+		}
 	}
 
 	async cancelOrder(orderId: string, marketId: string, side: "BID" | "ASK") {
-		return this.api.delete(`/order/${orderId}`, {
-			data: { marketId, side },
-		});
+		this.cachedLiveState = null;
+		try {
+			return await this.api.delete(`/order/${orderId}`, {
+				data: { marketId, side },
+			});
+		} finally {
+			this.cachedLiveState = null;
+		}
 	}
 
-	// Deduplicate concurrent /user/live polls and reuse recent snapshots across markets sharing one bot account
+	// deduplicate concurrent /user/live polls and share recent snapshots across markets
 	async getLiveState(maxAgeMs = 0): Promise<BotLiveState | undefined> {
 		if (
 			maxAgeMs > 0 &&
