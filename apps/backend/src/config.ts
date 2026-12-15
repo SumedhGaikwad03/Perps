@@ -1,11 +1,21 @@
-const parsedPort = Number(process.env.PORT);
-export const PORT =
-  Number.isInteger(parsedPort) && parsedPort > 0 ? parsedPort : 3000;
+export const DEFAULT_PORT = 3000;
+export const DEFAULT_REDIS_URL = "redis://localhost:6379";
 
 export const LOOPBACK_TIMEOUT_MS = 10_000;
 export const SHUTDOWN_DRAIN_TIMEOUT_MS = LOOPBACK_TIMEOUT_MS + 1_000;
 export const ENGINE_STREAM_KEY = "engine";
 export const TRADE_HISTORY_LIMIT = 50;
+
+export function getPort(): number {
+  const rawPort = process.env.PORT?.trim();
+  if (!rawPort) return DEFAULT_PORT;
+
+  const parsedPort = Number(rawPort);
+  if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+    throw new Error(`Invalid PORT environment variable: ${rawPort}`);
+  }
+  return parsedPort;
+}
 
 export function getCorsOrigins(): string[] {
   return process.env.CORS_ORIGIN
@@ -32,6 +42,6 @@ export function getAdminSecret(): string {
   return secret;
 }
 
-export function getRedisUrl(): string | undefined {
-  return process.env.REDIS_URL || undefined;
+export function getRedisUrl(): string {
+  return process.env.REDIS_URL?.trim() || DEFAULT_REDIS_URL;
 }

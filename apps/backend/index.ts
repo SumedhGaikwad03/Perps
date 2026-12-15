@@ -5,10 +5,10 @@ import express, {
 } from "express";
 import cors from "cors";
 import {
-  PORT,
   getAdminSecret,
   getCorsOrigins,
   getJwtSecret,
+  getPort,
 } from "./src/config";
 import {
   closeLoopback,
@@ -33,7 +33,10 @@ app.use(
       if (corsOrigins.length > 0) {
         return callback(null, corsOrigins.includes(origin));
       }
-      // allow localhost dev clients when CORS_ORIGIN is unset instead of reflecting any origin
+      if (process.env.NODE_ENV === "production") {
+        return callback(null, false);
+      }
+      // allow localhost dev clients in non-prod when CORS_ORIGIN is unset instead of reflecting any origin
       const isLocalDev = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(
         origin,
       );
@@ -70,13 +73,14 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 async function startServer(): Promise<void> {
-  // verify required auth secrets and wait for redis/pub-sub before accepting HTTP traffic
+  // verify required config/secrets and wait for redis/pub-sub before accepting HTTP traffic
+  const port = getPort();
   getJwtSecret();
   getAdminSecret();
   await Promise.all([connectRedis(), initLoopback()]);
 
-  const server = app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Backend server listening on http://0.0.0.0:${PORT}`);
+  const server = app.listen(port, "0.0.0.0", () => {
+    console.log(`Backend server listening on http://0.0.0.0:${port}`);
   });
 
   let shuttingDown = false;

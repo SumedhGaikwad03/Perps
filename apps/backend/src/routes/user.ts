@@ -43,7 +43,7 @@ userRouter.get("/live", authMiddleware, async (req, res) => {
   };
 
   // skip stale zero-qty positions so UI hydration matches engine RAM
-  const postions = rawPositions
+  const positions = rawPositions
     ? Object.values(rawPositions)
         .map((posStr) => safeJsonParse<Record<string, unknown>>(posStr))
         .filter((pos): pos is Record<string, unknown> => {
@@ -58,11 +58,11 @@ userRouter.get("/live", authMiddleware, async (req, res) => {
     : [];
 
   return res.status(200).json({
-    message: "The postions and balances for the user is as follows bro",
+    message: "The positions and balances for the user is as follows bro",
     // keep "SUCESSS" and "postions" wire keys for web and bot consumers
     status: "SUCESSS",
     data: {
-      postions,
+      postions: positions,
       balances,
       openOrders,
     },

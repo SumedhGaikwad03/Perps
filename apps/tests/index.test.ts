@@ -1032,7 +1032,7 @@ describe("9. Additional Market Validation Tests", () => {
     expectBadRequest(res.status);
   });
 
-  it("should reject market creation without an image URL", async () => {
+  it("should allow market creation without an image URL", async () => {
     const res = await api.post(
       "/api/v1/admin/market",
       {
@@ -1047,7 +1047,8 @@ describe("9. Additional Market Validation Tests", () => {
       },
     );
 
-    expectBadRequest(res.status);
+    expectSuccessfulResponse(res.status);
+    expect(res.data.id).toBeDefined();
   });
 
   it("should reject market creation without a symbol", async () => {

@@ -10,6 +10,14 @@ import {
 import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import {
+  DEFAULT_PORT,
+  DEFAULT_REDIS_URL,
+  getAdminSecret,
+  getJwtSecret,
+  getPort,
+  getRedisUrl,
+} from "../src/config";
+import {
   drainLoopback,
   getInstanceId,
   getPendingLoopbackCount,
@@ -57,6 +65,52 @@ function createMockResponse() {
     getBody: () => body,
   };
 }
+
+describe("apps/backend config guardrails", () => {
+  const originalPort = process.env.PORT;
+  const originalRedisUrl = process.env.REDIS_URL;
+  const originalJwt = process.env.JWT_SECRET;
+  const originalAdmin = process.env.ADMIN_SECRET;
+
+  afterEach(() => {
+    if (originalPort === undefined) delete process.env.PORT;
+    else process.env.PORT = originalPort;
+
+    if (originalRedisUrl === undefined) delete process.env.REDIS_URL;
+    else process.env.REDIS_URL = originalRedisUrl;
+
+    if (originalJwt === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = originalJwt;
+
+    if (originalAdmin === undefined) delete process.env.ADMIN_SECRET;
+    else process.env.ADMIN_SECRET = originalAdmin;
+  });
+
+  it("defaults PORT and REDIS_URL and fails fast on invalid PORT or missing secrets", () => {
+    delete process.env.PORT;
+    delete process.env.REDIS_URL;
+    expect(getPort()).toBe(DEFAULT_PORT);
+    expect(getRedisUrl()).toBe(DEFAULT_REDIS_URL);
+
+    process.env.PORT = "4000";
+    expect(getPort()).toBe(4000);
+
+    for (const badPort of ["abc", "0", "-1", "70000", "3.14"]) {
+      process.env.PORT = badPort;
+      expect(() => getPort()).toThrow("Invalid PORT environment variable");
+    }
+
+    delete process.env.JWT_SECRET;
+    expect(() => getJwtSecret()).toThrow(
+      "JWT_SECRET environment variable is required",
+    );
+
+    delete process.env.ADMIN_SECRET;
+    expect(() => getAdminSecret()).toThrow(
+      "ADMIN_SECRET environment variable is required",
+    );
+  });
+});
 
 describe("apps/backend validation", () => {
   it("trims order, cancel, and exit ids and handles numeric 0 market price", () => {

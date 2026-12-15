@@ -39,6 +39,19 @@ marketRouter.get("/insurance-fund", async (_req, res) => {
 
 // reads L2 depth directly from redis so orderbook polls never touch the matching stream
 marketRouter.get("/market/depth", async (req, res) => {
+  const hasInvalidQueryParam = [
+    req.query.marketId,
+    req.query.id,
+    req.query.symbol,
+  ].some((val) => val !== undefined && typeof val !== "string");
+
+  if (hasInvalidQueryParam) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid query parameter",
+    });
+  }
+
   let targetMarketId =
     parseQueryString(req.query.marketId) || parseQueryString(req.query.id);
   const symbol = parseQueryString(req.query.symbol);
