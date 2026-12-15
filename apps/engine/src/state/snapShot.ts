@@ -1,4 +1,4 @@
-import { safeDecimal } from "common";
+import { safeDecimal, toDecimalOrZero } from "common";
 import { flushDirtyBalances } from "../streams/publisher";
 import type {
   EngineSnapshotClient,
@@ -10,7 +10,7 @@ import type {
 import { getAllBalances, setBalance } from "./balances";
 import { mirrorOrderBookDepth } from "./depthPublisher";
 import { MirrorOpenOrder } from "./openOrders";
-import { getAllOrderBooks, setOrderBook } from "./orderbooks";
+import { canonicalizePrice, getAllOrderBooks, setOrderBook } from "./orderbooks";
 import { getAllPositions, setPosition } from "./positions";
 
 export const SNAPSHOT_KEY = "engine:snapshot:latest";
@@ -81,6 +81,29 @@ export async function takeEngineSnapShot(
   );
 }
 
+// merge older snapshot price keys that only differed by trailing zeros ("100" vs "100.0") so orders never overwrite
+export function restoreSideLevels(
+  entries: Array<[string, PriceLevel]>,
+): Map<string, PriceLevel> {
+  const sideMap = new Map<string, PriceLevel>();
+  for (const [rawPrice, level] of entries) {
+    const key = canonicalizePrice(rawPrice) ?? rawPrice;
+    const existing = sideMap.get(key);
+    if (existing) {
+      existing.orders.push(...level.orders);
+      existing.totalQty = toDecimalOrZero(existing.totalQty)
+        .plus(toDecimalOrZero(level.totalQty))
+        .toString();
+    } else {
+      sideMap.set(key, {
+        orders: [...level.orders],
+        totalQty: level.totalQty,
+      });
+    }
+  }
+  return sideMap;
+}
+
 export async function loadEngineSnapshot(
   redisClient: EngineSnapshotClient,
 ): Promise<string | null> {
@@ -122,15 +145,8 @@ export async function loadEngineSnapshot(
   }
 
   for (const ob of snapshot.orderbooks) {
-    const bidsMap = new Map<string, PriceLevel>();
-    for (const [rawPrice, level] of ob.bids) {
-      bidsMap.set(safeDecimal(rawPrice)?.toString() ?? rawPrice, level);
-    }
-
-    const asksMap = new Map<string, PriceLevel>();
-    for (const [rawPrice, level] of ob.asks) {
-      asksMap.set(safeDecimal(rawPrice)?.toString() ?? rawPrice, level);
-    }
+    const bidsMap = restoreSideLevels(ob.bids);
+    const asksMap = restoreSideLevels(ob.asks);
 
     const rawLtp = String(ob.lastTradedPrice ?? "0");
     const book: OrderBook = {

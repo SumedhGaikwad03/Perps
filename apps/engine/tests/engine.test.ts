@@ -38,6 +38,7 @@ import {
   getSortedBookPrices,
   isBaseTokenSupported,
 } from "../src/state/orderbooks";
+import { restoreSideLevels } from "../src/state/snapShot";
 import type { DbEventEntry, OrderBook, Position } from "../src/types";
 
 function makeTestBook(overrides: Partial<OrderBook> = {}): OrderBook {
@@ -95,6 +96,51 @@ describe("orderbooks: Decimal sorting, canonical keys, and baseToken", () => {
     expect(isBaseTokenSupported("ETH")).toBe(true);
     expect(isBaseTokenSupported("sol")).toBe(true);
     expect(isBaseTokenSupported("DOGE")).toBe(false);
+  });
+
+  test("restoreSideLevels merges duplicate un-canonicalized snapshot price keys without overwriting", () => {
+    const merged = restoreSideLevels([
+      [
+        "100",
+        {
+          totalQty: "2.5",
+          orders: [
+            {
+              userId: "u1",
+              originalOrderId: "o1",
+              qty: "2.5",
+              filledQty: "0",
+              leverage: "5",
+              lockedMargin: "50",
+              reduceOnly: false,
+            },
+          ],
+        },
+      ],
+      [
+        "100.0",
+        {
+          totalQty: "1.25",
+          orders: [
+            {
+              userId: "u2",
+              originalOrderId: "o2",
+              qty: "1.25",
+              filledQty: "0",
+              leverage: "5",
+              lockedMargin: "25",
+              reduceOnly: false,
+            },
+          ],
+        },
+      ],
+    ]);
+
+    expect(merged.size).toBe(1);
+    const level = merged.get("100");
+    expect(level).toBeDefined();
+    expect(level?.totalQty).toBe("3.75");
+    expect(level?.orders.map((o) => o.originalOrderId)).toEqual(["o1", "o2"]);
   });
 });
 
