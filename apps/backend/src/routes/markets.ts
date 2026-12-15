@@ -17,13 +17,40 @@ import {
 } from "../services/marketStats";
 import type { EngineLoopbackReply } from "../types";
 import {
+  type RawCandleRow,
+  formatRecentTradeRows,
   isPrismaUniqueError,
+  normalizeCandleRows,
   parseQueryString,
   sendError,
+  validateCandlesQuery,
   validateCreateMarketBody,
+  validateRecentTradesQuery,
 } from "../validation";
 
 export const marketRouter = Router();
+
+async function resolveMarketIdOrSendError(
+  res: Parameters<typeof sendError>[0],
+  marketId: string,
+  symbol: string,
+): Promise<string | null> {
+  if (marketId) return marketId;
+  if (!symbol) {
+    sendError(res, 400, "marketId or symbol is required");
+    return null;
+  }
+
+  const market = await prisma.market.findUnique({
+    where: { symbol },
+    select: { id: true },
+  });
+  if (!market) {
+    res.status(404).json({ success: false, message: "Market not found" });
+    return null;
+  }
+  return market.id;
+}
 
 // public dashboard endpoint showing live exchange reserve balance
 marketRouter.get("/insurance-fund", async (_req, res) => {
@@ -52,29 +79,12 @@ marketRouter.get("/market/depth", async (req, res) => {
     });
   }
 
-  let targetMarketId =
-    parseQueryString(req.query.marketId) || parseQueryString(req.query.id);
-  const symbol = parseQueryString(req.query.symbol);
-
-  if (!targetMarketId && symbol) {
-    const market = await prisma.market.findUnique({
-      where: { symbol },
-      select: { id: true },
-    });
-    if (!market) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Market not found" });
-    }
-    targetMarketId = market.id;
-  }
-
-  if (!targetMarketId) {
-    return res.status(400).json({
-      success: false,
-      message: "marketId or symbol is required",
-    });
-  }
+  const targetMarketId = await resolveMarketIdOrSendError(
+    res,
+    parseQueryString(req.query.marketId) || parseQueryString(req.query.id),
+    parseQueryString(req.query.symbol),
+  );
+  if (!targetMarketId) return;
 
   const rawDepth = await redisClient.hGet(
     redisHashKeys.marketDepth(targetMarketId),
@@ -98,6 +108,94 @@ marketRouter.get("/market/depth", async (req, res) => {
   return res.status(200).json({
     success: true,
     data: depth,
+  });
+});
+
+// public OHLCV candles aggregated directly from Fill table so charts load real history cleanly
+marketRouter.get("/market/candles", async (req, res) => {
+  const parsed = validateCandlesQuery(req.query);
+  if (!parsed.ok) {
+    return sendError(res, parsed.status, parsed.message);
+  }
+
+  const targetMarketId = await resolveMarketIdOrSendError(
+    res,
+    parsed.data.marketId,
+    parsed.data.symbol,
+  );
+  if (!targetMarketId) return;
+
+  const { bucketSeconds, limit } = parsed.data;
+
+  const rows = await prisma.$queryRaw<RawCandleRow[]>`
+    WITH valid_fills AS (
+      SELECT
+        (FLOOR(EXTRACT(EPOCH FROM "createdAt"))::bigint / ${bucketSeconds}::bigint) * ${bucketSeconds}::bigint AS bucket,
+        CASE WHEN price ~ '^[0-9]+(\\.[0-9]+)?$' THEN price::double precision ELSE NULL END AS p,
+        CASE WHEN qty ~ '^[0-9]+(\\.[0-9]+)?$' THEN qty::double precision ELSE NULL END AS q,
+        "createdAt",
+        id
+      FROM "Fill"
+      WHERE "marketId" = ${targetMarketId}
+        AND price ~ '^[0-9]+(\\.[0-9]+)?$'
+        AND qty ~ '^[0-9]+(\\.[0-9]+)?$'
+    ),
+    candles AS (
+      SELECT
+        bucket,
+        (ARRAY_AGG(p ORDER BY "createdAt" ASC, id ASC))[1] AS open,
+        MAX(p) AS high,
+        MIN(p) AS low,
+        (ARRAY_AGG(p ORDER BY "createdAt" DESC, id DESC))[1] AS close,
+        SUM(q) AS volume
+      FROM valid_fills
+      WHERE p > 0 AND q > 0
+      GROUP BY bucket
+      ORDER BY bucket DESC
+      LIMIT ${limit}
+    )
+    SELECT bucket AS time, open, high, low, close, volume
+    FROM candles
+    ORDER BY bucket ASC
+  `;
+
+  return res.status(200).json({
+    success: true,
+    data: normalizeCandleRows(rows),
+  });
+});
+
+// public recent matched fills endpoint so the trade tape initializes from Postgres on market load
+marketRouter.get("/market/trades", async (req, res) => {
+  const parsed = validateRecentTradesQuery(req.query);
+  if (!parsed.ok) {
+    return sendError(res, parsed.status, parsed.message);
+  }
+
+  const targetMarketId = await resolveMarketIdOrSendError(
+    res,
+    parsed.data.marketId,
+    parsed.data.symbol,
+  );
+  if (!targetMarketId) return;
+
+  const fills = await prisma.fill.findMany({
+    where: { marketId: targetMarketId },
+    orderBy: { createdAt: "desc" },
+    take: parsed.data.limit,
+    select: {
+      price: true,
+      qty: true,
+      createdAt: true,
+      maker_order_id: true,
+      taker_order_id: true,
+      taker_order: { select: { orderSide: true } },
+    },
+  });
+
+  return res.status(200).json({
+    success: true,
+    data: formatRecentTradeRows(fills),
   });
 });
 

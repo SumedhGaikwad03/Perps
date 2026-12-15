@@ -35,11 +35,16 @@ import { mapCancelRejectionStatus } from "../src/routes/orders";
 import { computeMarket24hStats } from "../src/services/marketStats";
 import {
   dispatchLoopback,
+  formatRecentTradeRows,
+  normalizeCandleRows,
   parseQueryString,
+  resolveMeSession,
   validateCancelOrderInput,
+  validateCandlesQuery,
   validateCreateMarketBody,
   validateCreateOrderBody,
   validateExitPositionBody,
+  validateRecentTradesQuery,
 } from "../src/validation";
 
 const TEST_JWT_SECRET = "backend-test-jwt-secret";
@@ -192,6 +197,97 @@ describe("apps/backend validation", () => {
     expect(parseQueryString(["BTC"])).toBe("");
     expect(parseQueryString("  BTC_USDC  ")).toBe("BTC_USDC");
   });
+
+  it("validates /market/candles and /market/trades query params and normalizes rows", () => {
+    expect(
+      validateCandlesQuery({ marketId: " mkt-1 ", interval: "15m", limit: "999" }),
+    ).toEqual({
+      ok: true,
+      data: {
+        marketId: "mkt-1",
+        symbol: "",
+        interval: "15m",
+        bucketSeconds: 900,
+        limit: 500,
+      },
+    });
+
+    expect(validateCandlesQuery({ symbol: "BTC_USDC" })).toEqual({
+      ok: true,
+      data: {
+        marketId: "",
+        symbol: "BTC_USDC",
+        interval: "1m",
+        bucketSeconds: 60,
+        limit: 300,
+      },
+    });
+
+    expect(
+      validateCandlesQuery({ marketId: "mkt-1", interval: "2m" }),
+    ).toMatchObject({ ok: false, status: 400 });
+    expect(
+      validateCandlesQuery({ marketId: "mkt-1", limit: "abc" }),
+    ).toMatchObject({ ok: false, status: 400 });
+    expect(
+      validateCandlesQuery({ marketId: ["mkt-1"] }),
+    ).toMatchObject({ ok: false, status: 400 });
+    expect(validateCandlesQuery({})).toMatchObject({ ok: false, status: 400 });
+
+    expect(
+      validateRecentTradesQuery({ symbol: "ETH_USDC", limit: "250" }),
+    ).toEqual({
+      ok: true,
+      data: { marketId: "", symbol: "ETH_USDC", limit: 100 },
+    });
+    expect(
+      validateRecentTradesQuery({ marketId: "m1", limit: "3.5" }),
+    ).toMatchObject({ ok: false, status: 400 });
+
+    expect(
+      normalizeCandleRows([
+        {
+          time: 1700000040n,
+          open: 89000,
+          high: 89100,
+          low: 88950,
+          close: 89050,
+          volume: 4.5,
+        },
+      ]),
+    ).toEqual([
+      {
+        time: 1700000040,
+        open: 89000,
+        high: 89100,
+        low: 88950,
+        close: 89050,
+        volume: 4.5,
+      },
+    ]);
+
+    expect(
+      formatRecentTradeRows([
+        {
+          price: "89050",
+          qty: "0.25",
+          createdAt: new Date(1700000040000),
+          maker_order_id: "m-1",
+          taker_order_id: "t-1",
+          taker_order: { orderSide: "ASK" },
+        },
+      ]),
+    ).toEqual([
+      {
+        price: "89050",
+        qty: "0.25",
+        timestamp: 1700000040000,
+        side: "SELL",
+        makerOrderId: "m-1",
+        takerOrderId: "t-1",
+      },
+    ]);
+  });
 });
 
 describe("apps/backend auth middleware", () => {
@@ -291,6 +387,24 @@ describe("apps/backend auth middleware", () => {
     expect(
       requireUserId({ userId: "user-1" } as Request, okMock.res),
     ).toBe("user-1");
+  });
+
+  it("resolveMeSession verifies user existence and rejects deleted/missing users with 401", async () => {
+    const missingMock = createMockResponse();
+    await resolveMeSession(undefined, missingMock.res, async () => null);
+    expect(missingMock.getStatus()).toBe(401);
+
+    const deletedMock = createMockResponse();
+    await resolveMeSession("ghost-user", deletedMock.res, async () => null);
+    expect(deletedMock.getStatus()).toBe(401);
+
+    const activeMock = createMockResponse();
+    await resolveMeSession("user-1", activeMock.res, async (id) => ({
+      id,
+      username: "alice",
+    }));
+    expect(activeMock.getStatus()).toBe(200);
+    expect(activeMock.getBody()).toEqual({ id: "user-1", username: "alice" });
   });
 });
 

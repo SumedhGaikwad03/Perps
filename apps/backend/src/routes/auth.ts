@@ -2,8 +2,10 @@ import { prisma } from "db";
 import { Router } from "express";
 import jwt from "jsonwebtoken";
 import { getJwtSecret } from "../config";
+import { authMiddleware } from "../middleware/auth";
 import {
   isPrismaUniqueError,
+  resolveMeSession,
   sendError,
   validateAuthBody,
 } from "../validation";
@@ -85,4 +87,14 @@ authRouter.post("/signin", async (req, res) => {
     id: user.id,
     token,
   });
+});
+
+// verifies JWT session against Postgres so client auto-logs out after DB resets or deleted users
+authRouter.get("/me", authMiddleware, async (req, res) => {
+  return resolveMeSession(req.userId, res, (id) =>
+    prisma.user.findUnique({
+      where: { id },
+      select: { id: true, username: true },
+    }),
+  );
 });

@@ -44,6 +44,190 @@ export function parseQueryString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+export const CANDLE_INTERVAL_SECONDS = {
+  "1m": 60,
+  "5m": 300,
+  "15m": 900,
+  "1h": 3600,
+  "4h": 14400,
+  "1D": 86400,
+} as const;
+
+export type CandleInterval = keyof typeof CANDLE_INTERVAL_SECONDS;
+
+export interface RawCandleRow {
+  time: bigint | number | string;
+  open: number | string;
+  high: number | string;
+  low: number | string;
+  close: number | string;
+  volume: number | string;
+}
+
+export interface NormalizedCandle {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+function parseClampedQueryLimit(
+  rawLimit: unknown,
+  defaultLimit: number,
+  maxLimit: number,
+): ValidationResult<number> {
+  if (rawLimit === undefined) {
+    return { ok: true, data: defaultLimit };
+  }
+  if (typeof rawLimit !== "string") {
+    return { ok: false, status: 400, message: "Invalid query parameter" };
+  }
+  const trimmed = rawLimit.trim();
+  if (!/^-?\d+$/.test(trimmed)) {
+    return { ok: false, status: 400, message: "Invalid limit" };
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed)) {
+    return { ok: false, status: 400, message: "Invalid limit" };
+  }
+  return { ok: true, data: Math.min(maxLimit, Math.max(1, parsed)) };
+}
+
+function validateMarketTargetQuery(
+  rawQuery: unknown,
+  extraKeys: ReadonlyArray<string>,
+): ValidationResult<{ marketId: string; symbol: string }> {
+  const query = isObjectRecord(rawQuery) ? rawQuery : {};
+  const keys = ["marketId", "id", "symbol", ...extraKeys];
+  if (keys.some((k) => query[k] !== undefined && typeof query[k] !== "string")) {
+    return { ok: false, status: 400, message: "Invalid query parameter" };
+  }
+
+  const marketId =
+    parseQueryString(query.marketId) || parseQueryString(query.id);
+  const symbol = parseQueryString(query.symbol);
+  if (!marketId && !symbol) {
+    return { ok: false, status: 400, message: "marketId or symbol is required" };
+  }
+
+  return { ok: true, data: { marketId, symbol } };
+}
+
+export function validateCandlesQuery(rawQuery: unknown): ValidationResult<{
+  marketId: string;
+  symbol: string;
+  interval: CandleInterval;
+  bucketSeconds: number;
+  limit: number;
+}> {
+  const target = validateMarketTargetQuery(rawQuery, ["interval", "limit"]);
+  if (!target.ok) return target;
+
+  const query = isObjectRecord(rawQuery) ? rawQuery : {};
+  const intervalStr =
+    query.interval === undefined ? "1m" : parseQueryString(query.interval);
+  if (!Object.hasOwn(CANDLE_INTERVAL_SECONDS, intervalStr)) {
+    return { ok: false, status: 400, message: "Invalid candle interval" };
+  }
+
+  const limitRes = parseClampedQueryLimit(query.limit, 300, 500);
+  if (!limitRes.ok) return limitRes;
+
+  const interval = intervalStr as CandleInterval;
+  return {
+    ok: true,
+    data: {
+      marketId: target.data.marketId,
+      symbol: target.data.symbol,
+      interval,
+      bucketSeconds: CANDLE_INTERVAL_SECONDS[interval],
+      limit: limitRes.data,
+    },
+  };
+}
+
+export function validateRecentTradesQuery(rawQuery: unknown): ValidationResult<{
+  marketId: string;
+  symbol: string;
+  limit: number;
+}> {
+  const target = validateMarketTargetQuery(rawQuery, ["limit"]);
+  if (!target.ok) return target;
+
+  const query = isObjectRecord(rawQuery) ? rawQuery : {};
+  const limitRes = parseClampedQueryLimit(query.limit, 50, 100);
+  if (!limitRes.ok) return limitRes;
+
+  return {
+    ok: true,
+    data: {
+      marketId: target.data.marketId,
+      symbol: target.data.symbol,
+      limit: limitRes.data,
+    },
+  };
+}
+
+export function normalizeCandleRows(
+  rows: ReadonlyArray<RawCandleRow>,
+): NormalizedCandle[] {
+  return rows.map((row) => ({
+    time: Number(row.time),
+    open: Number(row.open),
+    high: Number(row.high),
+    low: Number(row.low),
+    close: Number(row.close),
+    volume: Number(row.volume),
+  }));
+}
+
+export function formatRecentTradeRows(
+  fills: ReadonlyArray<{
+    price: string;
+    qty: string;
+    createdAt: Date;
+    maker_order_id: string;
+    taker_order_id: string;
+    taker_order: { orderSide: string } | null;
+  }>,
+): Array<{
+  price: string;
+  qty: string;
+  timestamp: number;
+  side: "BUY" | "SELL";
+  makerOrderId: string;
+  takerOrderId: string;
+}> {
+  return fills.map((fill) => ({
+    price: fill.price,
+    qty: fill.qty,
+    timestamp: fill.createdAt.getTime(),
+    side: fill.taker_order?.orderSide === "BID" ? "BUY" : "SELL",
+    makerOrderId: fill.maker_order_id,
+    takerOrderId: fill.taker_order_id,
+  }));
+}
+
+export async function resolveMeSession(
+  userId: string | undefined,
+  res: Response,
+  findUserById: (id: string) => Promise<{ id: string; username: string } | null>,
+) {
+  if (!userId) {
+    return sendError(res, 401, "Unauthorized");
+  }
+  const user = await findUserById(userId);
+  if (!user) {
+    return sendError(res, 401, "Session is no longer valid");
+  }
+  return res.status(200).json({
+    id: user.id,
+    username: user.username,
+  });
+}
+
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
