@@ -59,7 +59,7 @@ export type toEngine =  {
     // frequenct trades so we are making sure the number of jumps are limited and minimum
     // that is we would spicfy the order as much as we can here  
      marketId : string ,
-     side : string ,
+     side : orderSide ,
 }
 |
 {
@@ -108,7 +108,7 @@ export type toEngine =  {
 
     } | {
 
-        // this endpoint is also not in use we can use our existing end point here 
+        // actively used by reverse-close endpoint and forced liquidation close flow
         messageType : "EXIT_POSITION" , 
 
         marketId : string ,  
@@ -132,14 +132,7 @@ export type toEngine =  {
     }
 
 
-    export interface EngineStreamEntry { 
-
-        loopbackId : string ;
-        payload : string ;
-    
-    }
-
-    export type EngineResponseStatus = "SUCCESS" | "REJECTED" | "ERROR"
+    export type EngineResponseStatus = "SUCCESS" | "REJECTED"
 
 
     export interface EngineResponsePayload {
@@ -191,23 +184,13 @@ export interface PositionLiquidatedPayload {
 
 export interface PositionBankruptPayload {
 
-    status : string ;
+    status?: string ;
     marketId : string ;
     userId : string ; 
     side : "LONG" | "SHORT" ;
     qty : string ;
     badDebt : string ;
     reason : string 
-} 
-
-export interface OrderResult {
-
-    marketId : string  ,
-    orderId : string ,
-    status : "FILLED" | "PARTIALLY_FILLED" | "OPEN" | "CANCELLED" ;
-    executedQty : string ,
-    remainingQty : string ,
-    fills : Tradefill[]  // has all the info about the maker and the all the thingd he has 
 } 
 
  // this code exits to prevent the ts form accendently a 
@@ -278,45 +261,9 @@ export interface PositionUpdatePayload{
     marketId : string ,
     size : string ,
     entryPrice : string,
-    leverage : number ,
+    leverage : string | number ,
      liquidationPrice : string | null 
 }
-
-export interface MatchingResponse { 
-
-    toEngine : toEngine , // this will have the endpoint that will have the all the req 
-    
-
-
-}
-
-// this is used to create an open order in the market 
-export interface MirrorOpenOrder {
-
-    orderId : string ,
-    userId : string ,
-    marketId : string ,
-    price : string ,
-    qty : string ,
-    filledQty : string ,
-    orderSide : orderSide,
-    orderType : OrderType,
-    reduceOnly : boolean,
-    symbol?: string,
-    side?: orderSide,
-    status?: "OPEN" | "PARTIALLY_FILLED" | "FILLED" | "CANCELLED",
-    timeInForce?: TimeInForce,
-    initialMargin?: string,
-    lockedMargin?: string,
-    leverage?: string,
-    createdAt?: number,
-
-} 
-
-
-
-
-
 
 // all the values are now created 
 

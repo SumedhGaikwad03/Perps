@@ -1,3 +1,5 @@
+import type { OrderbookLevelTuple } from "common";
+
 export type CandleInterval = "1m" | "5m" | "15m" | "1h" | "4h" | "1D";
 
 export interface CandleBar {
@@ -41,7 +43,7 @@ export interface CreateMarketResponse {
   engineStatus?: unknown;
 }
 
-export type OrderbookLevel = [price: string, qty: string];
+export type OrderbookLevel = OrderbookLevelTuple;
 
 export interface OrderbookData {
   bids: OrderbookLevel[];

@@ -1,4 +1,4 @@
-import type { UserOpenOrderSnapshot } from "common";
+import type { DbEventMessage, UserOpenOrderSnapshot } from "common";
 
 export interface EngineAckClient {
   xAck: (key: string, group: string, id: string) => Promise<unknown>;
@@ -39,9 +39,7 @@ export interface EngineSnapshotClient {
   ) => Promise<unknown>;
 }
 
-export type MirroredOpenOrder = UserOpenOrderSnapshot & {
-  leverage?: string;
-};
+export type MirroredOpenOrder = UserOpenOrderSnapshot;
 
 export type MirroredOpenOrderInput = Omit<
   MirroredOpenOrder,
@@ -51,7 +49,7 @@ export type MirroredOpenOrderInput = Omit<
   status?: string;
 };
 
-export type DbEventEntry = { eventType: string; payload: unknown };
+export type DbEventEntry = DbEventMessage;
 
 export interface UserBalance {
   available_bal: string;

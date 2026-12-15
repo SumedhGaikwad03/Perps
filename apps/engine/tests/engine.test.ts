@@ -211,6 +211,7 @@ describe("matching & balances: repeating decimals, STP, MirrorOpenOrder leverage
 
     const fill = fills[0];
     if (!fill) throw new Error("Expected fill");
+    expect(fill.takerSide).toBe("BID");
     // Simulate maker margin release upon fill (done inside settleMatchedFills).
     adjustBalance(
       makerId,

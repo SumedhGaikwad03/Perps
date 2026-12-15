@@ -1,4 +1,4 @@
-import type { Decimal, toEngine } from "common";
+import type { Decimal, TradeTapeFill, toEngine } from "common";
 import type { DbEventEntry, OrderBook } from "../types";
 
 export type CreateOrderCommand = Extract<
@@ -12,16 +12,7 @@ export type FinalOrderStatus =
   | "OPEN"
   | "CANCELLED";
 
-export interface MatchedFill {
-  price: string;
-  qty: string;
-  makerOrderId: string;
-  makerUserId: string;
-  makerUserLeverage: string;
-  makerMarginToRealase: string;
-  makerFee?: string;
-  takerFee?: string;
-}
+export type MatchedFill = TradeTapeFill;
 
 export interface MatchingRunContext {
   command: CreateOrderCommand;

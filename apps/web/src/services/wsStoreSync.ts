@@ -246,13 +246,6 @@ export class WsStoreSync {
           useUserStore.getState().hydrateSnapshot(data);
           return;
         }
-        case "WALLET_UPDATE": {
-          useAuthStore.getState().setWallet({
-            amountAvail: String(data.amountAvail ?? data.available_bal ?? "0"),
-            amountLocked: String(data.amountLocked ?? data.locked_bal ?? "0"),
-          });
-          return;
-        }
         case "ORDER_UPDATE": {
           useUserStore.getState().updateOrder({
             orderId: data.orderId,

@@ -1,3 +1,5 @@
+import type { UserOpenOrderSnapshot } from "common";
+
 export type EngineLoopbackSuccess = Record<string, unknown> | string | null;
 
 export interface EngineLoopbackRejected {
@@ -13,9 +15,5 @@ export interface MarketLiveSnapshot {
   fundingRate: string;
 }
 
-export interface LiveOpenOrderRecord {
-  status?: string;
-  qty?: string;
-  filledQty?: string;
-  [key: string]: unknown;
-}
+export type LiveOpenOrderRecord = Partial<UserOpenOrderSnapshot> &
+  Record<string, unknown>;

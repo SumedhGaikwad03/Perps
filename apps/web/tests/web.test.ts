@@ -290,7 +290,7 @@ describe("apps/web WsStoreSync & persistent session guard", () => {
     useUserStore.getState().resetUserState();
   });
 
-  it("syncs depth, trades, markPrice, and USER_SNAPSHOT/WALLET_UPDATE/ORDER_UPDATE into stores", () => {
+  it("syncs depth, trades, markPrice, and USER_SNAPSHOT/ORDER_UPDATE into stores", () => {
     const sentMessages: WsClientMessage[] = [];
     let connected = true;
     const messageListeners = new Set<(m: WsServerMessage) => void>();

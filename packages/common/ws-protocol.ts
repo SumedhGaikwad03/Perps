@@ -1,4 +1,4 @@
-import type { OrderType, TimeInForce, orderSide } from "./index";
+import type { OrderType, TimeInForce, Tradefill, orderSide } from "./index";
 
 // Canonical WebSocket + Redis Pub/Sub & Snapshot contract shared across engine, ws, backend, web, and bots.
 
@@ -74,15 +74,8 @@ export interface DepthSnapshotPayload {
   timestamp: number;
 }
 
-export interface TradeTapeFill {
-  price: string;
-  qty: string;
-  makerOrderId: string;
-  makerUserId: string;
-  makerUserLeverage: string;
+export interface TradeTapeFill extends Tradefill {
   makerMarginToRealase: string;
-  makerFee?: string;
-  takerFee?: string;
   takerOrderId?: string;
   takerSide?: orderSide;
 }
@@ -137,6 +130,7 @@ export interface UserOpenOrderSnapshot {
   reduceOnly: boolean;
   initialMargin?: string;
   lockedMargin?: string;
+  leverage?: string;
   createdAt?: string | number;
 }
 
@@ -162,19 +156,10 @@ export interface UserSnapshotPayload {
   openOrders: UserOpenOrderSnapshot[];
 }
 
-export interface UserWalletUpdateWsPayload {
-  eventType: "WALLET_UPDATE";
-  amountAvail?: string;
-  amountLocked?: string;
-  available_bal?: string;
-  locked_bal?: string;
-}
-
 export type WsUserEventPayload =
   | UserOrderUpdatePayload
   | UserOrderCancelledPayload
-  | UserSnapshotPayload
-  | UserWalletUpdateWsPayload;
+  | UserSnapshotPayload;
 
 // Outbound Server -> Client envelopes
 export type WsMarketMessage =
@@ -193,7 +178,7 @@ export function isControlMessage(msg: WsServerMessage): msg is WsControlMessage 
   return "type" in msg;
 }
 
-export function isUserEventData(data: unknown): data is WsUserEventPayload {
+function isUserEventData(data: unknown): data is WsUserEventPayload {
   return (
     typeof data === "object" &&
     data !== null &&

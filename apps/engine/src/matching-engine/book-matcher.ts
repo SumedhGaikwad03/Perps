@@ -113,6 +113,7 @@ export function matchAgainstBook(
         makerUserId: restingOrder.userId,
         makerUserLeverage: restingOrder.leverage || "1",
         makerMarginToRealase: dMakerMarginToRelease.toString(),
+        takerSide: command.side,
       });
 
       const newRestingFilled = dRestingFilled.plus(dMatchQty);
