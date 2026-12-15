@@ -1,4 +1,5 @@
 import type * as Payloads from "common";
+import type { Prisma } from "db";
 import type { EventHandlerMap } from "../types";
 import { handleOrderAccepted, handleOrderCancelled } from "./orders";
 import {
@@ -19,15 +20,12 @@ export const eventHandlers: EventHandlerMap = {
   WALLET_UPDATE: handleWalletUpdate,
 };
 
-export function isDbEventType(eventType: string): eventType is Payloads.dbEvent {
-  return eventType in eventHandlers;
-}
-
 export async function processEvent<K extends Payloads.dbEvent>(
+  tx: Prisma.TransactionClient,
   eventType: K,
   payload: Payloads.DbEventPayloadMap[K],
 ): Promise<void> {
-  await eventHandlers[eventType](payload);
+  await eventHandlers[eventType](tx, payload);
 }
 
 export { handlePositionUpdated, handleWalletUpdate };

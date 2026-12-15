@@ -1,40 +1,44 @@
-import { prisma } from "db";
 import type * as Payloads from "common";
+import type { Prisma } from "db";
 
 async function closeUserPositionsAndOrders(
+  tx: Prisma.TransactionClient,
   userId: string,
   marketId: string,
 ): Promise<void> {
-  await prisma.$transaction([
-    prisma.position.updateMany({
-      where: { userId, marketId },
-      data: {
-        size: "0",
-        liquidationPrice: null,
+  await tx.position.updateMany({
+    where: { userId, marketId },
+    data: {
+      size: "0",
+      liquidationPrice: null,
+    },
+  });
+
+  await tx.order.updateMany({
+    where: {
+      userId,
+      marketId,
+      status: {
+        in: ["OPEN", "PARTIALLY_FILLED"],
       },
-    }),
-    prisma.order.updateMany({
-      where: {
-        userId,
-        marketId,
-        status: {
-          in: ["OPEN", "PARTIALLY_FILLED"],
-        },
-      },
-      data: {
-        status: "CANCELLED",
-      },
-    }),
-  ]);
+    },
+    data: {
+      status: "CANCELLED",
+      lockedMargin: "0",
+    },
+  });
 }
 
 export async function handlePositionUpdated(
+  tx: Prisma.TransactionClient,
   payload: Payloads.PositionUpdatePayload,
 ): Promise<void> {
   const { userId, marketId, size, entryPrice, leverage, liquidationPrice } =
     payload;
+  const parsedLev = Number(leverage);
+  const safeLeverage = Number.isFinite(parsedLev) ? Math.trunc(parsedLev) : 0;
 
-  await prisma.position.upsert({
+  await tx.position.upsert({
     where: {
       userId_marketId: {
         userId,
@@ -44,7 +48,7 @@ export async function handlePositionUpdated(
     update: {
       size: String(size ?? "0"),
       entryPrice: String(entryPrice ?? "0"),
-      leverage: Number(leverage) || 0,
+      leverage: safeLeverage,
       liquidationPrice: liquidationPrice ?? null,
     },
     create: {
@@ -52,24 +56,26 @@ export async function handlePositionUpdated(
       marketId,
       size: String(size ?? "0"),
       entryPrice: String(entryPrice ?? "0"),
-      leverage: Number(leverage) || 0,
+      leverage: safeLeverage,
       liquidationPrice: liquidationPrice ?? null,
     },
   });
 }
 
 export async function handlePositionLiquidated(
+  tx: Prisma.TransactionClient,
   payload: Payloads.PositionLiquidatedPayload,
 ): Promise<void> {
   const { marketId, userId } = payload;
-  await closeUserPositionsAndOrders(userId, marketId);
-  console.log("The users postions and orders are wiped out bro ");
+  await closeUserPositionsAndOrders(tx, userId, marketId);
+  console.log(`[db-worker] Closed liquidated position & orders: ${userId}:${marketId}`);
 }
 
 export async function handlePositionBankrupt(
+  tx: Prisma.TransactionClient,
   payload: Payloads.PositionBankruptPayload,
 ): Promise<void> {
   const { marketId, userId } = payload;
-  await closeUserPositionsAndOrders(userId, marketId);
-  console.log("The users position is liquadated broo ");
+  await closeUserPositionsAndOrders(tx, userId, marketId);
+  console.log(`[db-worker] Closed bankrupt position & orders: ${userId}:${marketId}`);
 }

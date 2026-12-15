@@ -1,7 +1,8 @@
-import { prisma } from "db";
 import type * as Payloads from "common";
+import type { Prisma } from "db";
 
 export async function handleOrderAccepted(
+  tx: Prisma.TransactionClient,
   payload: Payloads.OrderAcceptedPayload,
 ): Promise<void> {
   const {
@@ -19,7 +20,7 @@ export async function handleOrderAccepted(
     status,
   } = payload;
 
-  await prisma.order.upsert({
+  await tx.order.upsert({
     where: { id: orderId },
     update: {},
     create: {
@@ -38,18 +39,23 @@ export async function handleOrderAccepted(
     },
   });
 
-  console.log(`the order is persistaed as ${orderId}`);
+  if (process.env.DEBUG_DB_EVENTS) {
+    console.log(`[db-worker] Order persisted: ${orderId}`);
+  }
 }
 
 export async function handleOrderCancelled(
+  tx: Prisma.TransactionClient,
   payload: Payloads.OrderCancelledPayload,
 ): Promise<void> {
   const { orderId } = payload;
 
-  await prisma.order.update({
+  // updateMany is safe if the order row was never created (avoids P2025) and clears lockedMargin
+  await tx.order.updateMany({
     where: { id: orderId },
     data: {
       status: "CANCELLED",
+      lockedMargin: "0",
     },
   });
 }

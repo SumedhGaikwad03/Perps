@@ -1,7 +1,21 @@
-import { prisma } from "db";
 import type * as Payloads from "common";
+import type { Prisma } from "db";
+import {
+  buildCandidateFills,
+  filterNewTradeFills,
+  planOrderFillUpdates,
+} from "./tradePlan";
+
+export {
+  buildCandidateFills,
+  filterNewTradeFills,
+  planOrderFillUpdates,
+  type CandidateFillRow,
+  type OrderFillUpdate,
+} from "./tradePlan";
 
 export async function handleTradeExecuted(
+  tx: Prisma.TransactionClient,
   payload: Payloads.TradeExecutedPayload,
 ): Promise<void> {
   const { takerOrderId, takerUserId, marketId, fills } = payload;
@@ -10,69 +24,52 @@ export async function handleTradeExecuted(
     return;
   }
 
-  // Sum filled qty per orderId up front so multi-fill sweeps update each order once.
-  const fillIncrements = new Map<string, number>();
-  let totalTakerFillQty = 0;
-
-  for (const fill of fills) {
-    const fillQtyNum = parseFloat(fill.qty);
-
-    if (!Number.isFinite(fillQtyNum) || fillQtyNum <= 0) {
-      throw new Error(`invaild fill quantity :${fill.qty}`);
-    }
-
-    totalTakerFillQty += fillQtyNum;
-    fillIncrements.set(
-      fill.makerOrderId,
-      (fillIncrements.get(fill.makerOrderId) ?? 0) + fillQtyNum,
-    );
-  }
-  fillIncrements.set(
+  const candidates = buildCandidateFills(
+    marketId,
+    takerUserId,
     takerOrderId,
-    (fillIncrements.get(takerOrderId) ?? 0) + totalTakerFillQty,
+    fills,
+  );
+  const existing = await tx.fill.findMany({
+    where: { id: { in: candidates.map((c) => c.id) } },
+    select: { id: true },
+  });
+  const existingIds = new Set(existing.map((row) => row.id));
+  const newFills = filterNewTradeFills(candidates, existingIds);
+
+  // already persisted on a prior attempt before xAck
+  if (newFills.length === 0) {
+    return;
+  }
+
+  await tx.fill.createMany({
+    data: newFills,
+    skipDuplicates: true,
+  });
+
+  const orderIds = new Set<string>();
+  for (const fill of newFills) {
+    orderIds.add(fill.maker_order_id);
+    orderIds.add(fill.taker_order_id);
+  }
+
+  const orders = await tx.order.findMany({
+    where: { id: { in: Array.from(orderIds) } },
+    select: { id: true, qty: true, filledQty: true },
+  });
+
+  const updates = planOrderFillUpdates(orders, newFills).sort((a, b) =>
+    a.id.localeCompare(b.id),
   );
 
-  await prisma.$transaction(async (tx) => {
-    await tx.fill.createMany({
-      data: fills.map((fill) => ({
-        marketId,
-        price: fill.price,
-        qty: fill.qty,
-        maker_id: fill.makerUserId,
-        taker_id: takerUserId,
-        maker_order_id: fill.makerOrderId,
-        taker_order_id: takerOrderId,
-        makerFee: fill.makerFee ?? "0",
-        takerFee: fill.takerFee ?? "0",
-      })),
+  // update sequentially on the single transaction client in deterministic order
+  for (const upd of updates) {
+    await tx.order.update({
+      where: { id: upd.id },
+      data: {
+        filledQty: upd.filledQty,
+        status: upd.status,
+      },
     });
-
-    const orderIds = Array.from(fillIncrements.keys());
-    const orders = await tx.order.findMany({
-      where: { id: { in: orderIds } },
-    });
-
-    const orderMap = new Map(orders.map((o) => [o.id, o]));
-    for (const id of orderIds) {
-      if (!orderMap.has(id)) {
-        throw new Error(`Order ${id} not found for fill update`);
-      }
-    }
-
-    await Promise.all(
-      orders.map((order) => {
-        const addedQty = fillIncrements.get(order.id) ?? 0;
-        const updatedFilledQty = Number(order.filledQty) + addedQty;
-        const isFullfilled = updatedFilledQty >= Number(order.qty);
-
-        return tx.order.update({
-          where: { id: order.id },
-          data: {
-            filledQty: updatedFilledQty.toString(),
-            status: isFullfilled ? "FILLED" : "PARTIALLY_FILLED",
-          },
-        });
-      }),
-    );
-  });
+  }
 }

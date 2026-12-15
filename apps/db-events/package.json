@@ -4,11 +4,14 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "typecheck": "bun check"
+    "typecheck": "bun check",
+    "check-types": "bun check",
+    "lint": "biome lint .",
+    "test": "bun test"
   },
   "dependencies": {
-    "redis" : "^4.7.0" ,
-    "db" : "workspace:*",
+    "redis": "^4.7.0",
+    "db": "workspace:*",
     "common": "workspace:*"
   },
   "devDependencies": {

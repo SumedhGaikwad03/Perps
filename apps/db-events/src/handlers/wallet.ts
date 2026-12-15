@@ -1,12 +1,13 @@
-import { prisma } from "db";
 import type * as Payloads from "common";
+import type { Prisma } from "db";
 
 export async function handleWalletUpdate(
+  tx: Prisma.TransactionClient,
   payload: Payloads.WalletTransactionPayload,
 ): Promise<void> {
   const { userId, amountAvail, amountLocked } = payload;
 
-  await prisma.wallet.upsert({
+  await tx.wallet.upsert({
     where: { userId },
     update: {
       amountAvail: String(amountAvail),
