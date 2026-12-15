@@ -1,3 +1,4 @@
+import { safeDecimal } from "common";
 import type * as Payloads from "common";
 import type { Prisma } from "db";
 
@@ -35,8 +36,8 @@ export async function handlePositionUpdated(
 ): Promise<void> {
   const { userId, marketId, size, entryPrice, leverage, liquidationPrice } =
     payload;
-  const parsedLev = Number(leverage);
-  const safeLeverage = Number.isFinite(parsedLev) ? Math.trunc(parsedLev) : 0;
+  const dLeverage = safeDecimal(leverage);
+  const safeLeverage = dLeverage?.gte(0) ? dLeverage.toString() : "0";
 
   await tx.position.upsert({
     where: {

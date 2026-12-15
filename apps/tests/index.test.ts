@@ -853,7 +853,7 @@ describe("7. Database Persistence Tests", () => {
     expect(position?.marketId).toBe(marketId);
     expectDecimal(position?.size, "4");
     expectDecimal(position?.entryPrice, "100");
-    expect(position?.leverage).toBe(5);
+    expectDecimal(position?.leverage, "5");
     expect(position?.liquidationPrice).toBeNull();
   },15000);
 
@@ -874,7 +874,7 @@ describe("7. Database Persistence Tests", () => {
     expect(position?.marketId).toBe(marketId);
     expectDecimal(position?.size, "-4");
     expectDecimal(position?.entryPrice, "100");
-    expect(position?.leverage).toBe(5);
+    expectDecimal(position?.leverage, "5");
     expect(position?.liquidationPrice).toBeNull();
   },15000);
 
@@ -2044,7 +2044,7 @@ describe("18. Position Accounting Integrity Tests", () => {
     expect(positions).toHaveLength(2);
 
     for (const position of positions) {
-      expect(position.leverage).toBe(5);
+      expectDecimal(position.leverage, "5");
     }
   });
 

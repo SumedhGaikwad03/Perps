@@ -4,6 +4,7 @@ import express, {
   type Response,
 } from "express";
 import cors from "cors";
+import { requireDb } from "db";
 import {
   getAdminSecret,
   getCorsOrigins,
@@ -73,10 +74,11 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 async function startServer(): Promise<void> {
-  // verify required config/secrets and wait for redis/pub-sub before accepting HTTP traffic
+  // verify required config/secrets/db and wait for redis/pub-sub before accepting HTTP traffic
   const port = getPort();
   getJwtSecret();
   getAdminSecret();
+  requireDb();
   await Promise.all([connectRedis(), initLoopback()]);
 
   const server = await new Promise<ReturnType<typeof app.listen>>(

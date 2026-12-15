@@ -384,13 +384,26 @@ describe("apps/db-events transactional batcher & handlers", () => {
       marketId: "m1",
       size: "5",
       entryPrice: "100",
-      leverage: Number.NaN,
+      leverage: "invalid",
       liquidationPrice: null,
     });
 
     expect(
-      (positionUpsertArgs as { create: { leverage: number } }).create.leverage,
-    ).toBe(0);
+      (positionUpsertArgs as { create: { leverage: string } }).create.leverage,
+    ).toBe("0");
+
+    await handlePositionUpdated(mockTx, {
+      userId: "u1",
+      marketId: "m1",
+      size: "5",
+      entryPrice: "100",
+      leverage: "12.34",
+      liquidationPrice: null,
+    });
+
+    expect(
+      (positionUpsertArgs as { create: { leverage: string } }).create.leverage,
+    ).toBe("12.34");
     expect(getRedisUrl()).toBeTruthy();
   });
 });

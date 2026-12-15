@@ -1,6 +1,6 @@
 // Redis stream consumer for persisting batched engine events into PostgreSQL.
 import { getErrorMessage } from "common";
-import { disconnectDb, prisma } from "db";
+import { disconnectDb, prisma, requireDb } from "db";
 import { createClient } from "redis";
 import { processStreamBatch } from "./src/batcher";
 import {
@@ -132,6 +132,7 @@ async function runWorkerLoop(): Promise<void> {
 }
 
 async function startWorker(): Promise<void> {
+  requireDb();
   await redis.connect();
   await ensureConsumerGroup();
   console.log(

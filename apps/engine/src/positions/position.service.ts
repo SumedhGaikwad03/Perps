@@ -35,7 +35,7 @@ export function pushPositionUpdatedEvent(
         marketId,
         size: position.side === "LONG" ? position.qty : `-${position.qty}`,
         entryPrice: position.entryPrice,
-        leverage: Number(position.leverage),
+        leverage: position.leverage,
         liquidationPrice: computeLiquidationPrice(
           position.side,
           position.entryPrice,
@@ -47,7 +47,7 @@ export function pushPositionUpdatedEvent(
         marketId,
         size: "0",
         entryPrice: "0",
-        leverage: 0,
+        leverage: "0",
         liquidationPrice: null,
       };
 

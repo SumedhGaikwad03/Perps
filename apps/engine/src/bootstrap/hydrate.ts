@@ -67,9 +67,10 @@ export async function bootstrapEngine(): Promise<void> {
 
     const side = dSize.gt(0) ? "LONG" : "SHORT";
     const dAbsQty = dSize.abs();
-    const lev = p.leverage > 0 ? p.leverage : 1;
+    const dParsedLev = safeDecimal(p.leverage);
+    const dLev = dParsedLev?.gt(0) ? dParsedLev : new Decimal(1);
     const dNotional = dAbsQty.times(toDecimalOrZero(p.entryPrice));
-    const margin = dNotional.dividedBy(lev).toString();
+    const margin = dNotional.dividedBy(dLev).toString();
 
     const positionObj: Position = {
       userId: p.userId,
@@ -79,7 +80,7 @@ export async function bootstrapEngine(): Promise<void> {
       baseToken: p.market.baseToken,
       entryPrice: p.entryPrice,
       margin,
-      leverage: lev.toString(),
+      leverage: dLev.toString(),
     };
 
     const posKey = getPositionKey(p.userId, p.marketId);

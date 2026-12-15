@@ -1,4 +1,4 @@
-import { disconnectDb } from "db";
+import { disconnectDb, requireDb } from "db";
 import { createClient } from "redis";
 import { bootstrapEngine } from "./src/bootstrap/hydrate";
 import { ENGINE_GROUP, SNAPSHOT_INTERVAL_MS, STREAM_KEY } from "./src/config";
@@ -31,6 +31,9 @@ const clientRead = createClient({ url: process.env.REDIS_URL });
 clientRead.on("error", (err) => {
   console.error("[Engine Redis Read Error]:", err);
 });
+
+// fail fast if DATABASE_URL is missing before opening Redis streams
+requireDb();
 
 await Promise.all([clientRead.connect(), publisher.connect()]);
 

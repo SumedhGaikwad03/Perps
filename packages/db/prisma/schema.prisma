@@ -84,9 +84,9 @@ model Position {
   id               String   @id @default(uuid())
   userId           String
   marketId         String
-  size             String   @default("0") // Signed integer string: >0 Long, <0 Short
+  size             String   @default("0") // Signed decimal string: >0 Long, <0 Short
   entryPrice       String   @default("0")
-  leverage         Int      @default(0)
+  leverage         String   @default("0")
   liquidationPrice String?
 
   user             User     @relation(fields: [userId], references: [id])
@@ -150,6 +150,6 @@ model Fill {
 
   @@index([marketId, createdAt])
   @@index([createdAt])
-  @@index([maker_id])
-  @@index([taker_id])
+  @@index([maker_id, createdAt])
+  @@index([taker_id, createdAt])
 }
