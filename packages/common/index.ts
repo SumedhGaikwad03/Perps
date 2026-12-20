@@ -130,6 +130,31 @@ export type toEngine =  {
         
         amount : string ,
     }
+    |
+    {
+        // Internal Binance mark-price tick routed through the engine stream so liquidations stay deterministic on replay
+        messageType: "MARK_PRICE_UPDATE",
+
+        baseToken: string,
+
+        markPrice: string,
+
+        timestamp: number,
+    }
+    |
+    {
+        // Internal 10s TWAP sample trigger routed through the engine stream
+        messageType: "FUNDING_SAMPLE",
+
+        timestamp: number,
+    }
+    |
+    {
+        // Internal hourly funding settlement trigger routed through the engine stream
+        messageType: "SETTLE_FUNDING",
+
+        timestamp: number,
+    }
 
 
     export type EngineResponseStatus = "SUCCESS" | "REJECTED"
