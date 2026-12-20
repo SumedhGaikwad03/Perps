@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Decimal } from "common";
+import { ENGINE_GROUP, INSURANCE_FUND_USER_ID, STREAM_KEY } from "../src/config";
 import { matchAgainstBook } from "../src/matching-engine/book-matcher";
 import type { MatchingRunContext } from "../src/matching-engine/types";
 import {
@@ -10,6 +11,7 @@ import {
   validateReduceOnlyOrder,
 } from "../src/orders/order-validation";
 import { calculateRealizedPnl, calculateUnrealizedPnl } from "../src/positions/pnl";
+import { clearPremiumSamples, exportPremiumSamples } from "../src/risk/funding";
 import {
   calculateFundingPayment,
   clampFundingRate,
@@ -25,21 +27,64 @@ import {
 import { calculateEquity, calculateMaintenanceMargin } from "../src/risk/margin";
 import {
   adjustBalance,
+  clearBalances,
   getBalance,
   prorateRestoredOrderMargin,
   setBalance,
   unlockRestingOrderMargin,
 } from "../src/state/balances";
-import { getUserOpenOrder, MirrorOpenOrder } from "../src/state/openOrders";
+import {
+  clearOpenOrders,
+  getUserOpenOrder,
+  MirrorOpenOrder,
+} from "../src/state/openOrders";
 import {
   canonicalizePrice,
+  clearOrderBooks,
   deleteBookPriceLevel,
   getOrCreateBookPriceLevel,
+  getOrderBook,
   getSortedBookPrices,
   isBaseTokenSupported,
+  setOrderBook,
 } from "../src/state/orderbooks";
-import { restoreSideLevels } from "../src/state/snapShot";
-import type { DbEventEntry, OrderBook, Position } from "../src/types";
+import {
+  clearPositions,
+  getPosition,
+  getPositionKey,
+  setPosition,
+} from "../src/state/positions";
+import {
+  clearMarkPrices,
+  clearPredictedFundingRates,
+  getMarkPrice,
+  getPredictedFundingRate,
+  setMarkPrice,
+  setPredictedFundingRate,
+} from "../src/state/prices";
+import {
+  loadEngineSnapshot,
+  restoreSideLevels,
+  takeEngineSnapShot,
+} from "../src/state/snapShot";
+import {
+  compareStreamIds,
+  executeEngineCommand,
+  lastProcessedEntryId,
+  replayStreamCatchUp,
+  resetConsumerState,
+  startEngineConsumer,
+  stopEngineConsumer,
+} from "../src/streams/consumer";
+import type {
+  DbEventEntry,
+  EngineSnapshotClient,
+  EngineStreamClient,
+  EngineStreamEntryRecord,
+  OrderBook,
+  Position,
+} from "../src/types";
+import { isEngineReplayMode } from "../src/utils/engineMode";
 
 function makeTestBook(overrides: Partial<OrderBook> = {}): OrderBook {
   return {
@@ -566,5 +611,456 @@ describe("risk/fundingMath: TWAP clamping, payer split, bankruptcy recovery, and
     // If owed = 0.5 and collected + reserve = 0.45, scale = 0.9 so total payouts <= 0.45
     const scale = computeFundingPayoutScale(new Decimal("0.5"), rec.collected);
     expect(scale.toString()).toBe("0.9");
+  });
+});
+
+function resetEngineMemory(): void {
+  stopEngineConsumer();
+  resetConsumerState();
+  clearBalances();
+  clearPositions();
+  clearOpenOrders();
+  clearOrderBooks();
+  clearMarkPrices();
+  clearPredictedFundingRates();
+  clearPremiumSamples();
+}
+
+function makeMockRedisHarness(entries: EngineStreamEntryRecord[]) {
+  const kv = new Map<string, string>();
+  const ackedIds: string[] = [];
+  let replayModeObservedDuringCommand: boolean | null = null;
+  let lastDeliveredId = "0-0";
+  let pendingFirstId: string | null = null;
+  const pelQueue: EngineStreamEntryRecord[] = [];
+
+  const snapshotClient: EngineSnapshotClient = {
+    get: async (key) => kv.get(key) ?? null,
+    set: async (key, value) => {
+      kv.set(key, value);
+    },
+    xTrim: async () => 0,
+  };
+
+  const streamClient: EngineStreamClient = {
+    xAck: async (_key, _group, id) => {
+      ackedIds.push(id);
+      if (id === pendingFirstId) {
+        stopEngineConsumer();
+      }
+      return 1;
+    },
+    xGroupCreate: async () => "OK",
+    xInfoGroups: async () => [
+      {
+        name: ENGINE_GROUP,
+        "last-delivered-id": lastDeliveredId,
+      },
+    ],
+    xPending: async () => ({
+      pending: pendingFirstId ? pelQueue.length : 0,
+      firstId: pendingFirstId,
+      lastId: pendingFirstId,
+    }),
+    xRange: async (_key, start, _end) => {
+      const exclusiveStart = start.startsWith("(") ? start.slice(1) : "";
+      return entries.filter((entry) =>
+        exclusiveStart ? compareStreamIds(entry.id, exclusiveStart) > 0 : true,
+      );
+    },
+    xReadGroup: async (_group, _consumer, streams) => {
+      const streamReq = streams[0];
+      if (!streamReq) return null;
+      if (streamReq.id === "0") {
+        if (pelQueue.length === 0) return [];
+        const batch = pelQueue.splice(0, pelQueue.length);
+        return [{ name: STREAM_KEY, messages: batch }];
+      }
+      stopEngineConsumer();
+      return null;
+    },
+  };
+
+  return {
+    kv,
+    ackedIds,
+    setGroupCursor(deliveredId: string, pendingEntry?: EngineStreamEntryRecord) {
+      lastDeliveredId = deliveredId;
+      pelQueue.length = 0;
+      if (pendingEntry) {
+        pendingFirstId = pendingEntry.id;
+        pelQueue.push(pendingEntry);
+      } else {
+        pendingFirstId = null;
+      }
+    },
+    recordReplayFlagSnapshot() {
+      replayModeObservedDuringCommand = isEngineReplayMode();
+    },
+    getReplayFlagSnapshot() {
+      return replayModeObservedDuringCommand;
+    },
+    snapshotClient,
+    streamClient,
+  };
+}
+
+describe("deterministic stream & crash-safe replay", () => {
+  test("compareStreamIds compares <ms>-<seq> numerically rather than lexicographically", () => {
+    expect(compareStreamIds("99-0", "100-0")).toBe(-1);
+    expect(compareStreamIds("100-2", "100-10")).toBe(-1);
+    expect(compareStreamIds("100-10", "100-2")).toBe(1);
+    expect(compareStreamIds("100-5", "100-5")).toBe(0);
+  });
+
+  test("MARK_PRICE_UPDATE triggers deterministic liquidation with liq:<entryId>:<posKey>", async () => {
+    resetEngineMemory();
+    try {
+      const book = makeTestBook({
+        marketId: "mkt-btc",
+        lastTradedPrice: "100",
+      });
+      // Liquidator counterparty resting BID @ 85 absorbs Alice's bankruptcy close cleanly
+      const liqLevel = getOrCreateBookPriceLevel(book, "BID", "85");
+      liqLevel.orders.push({
+        userId: "bob-liq",
+        originalOrderId: "ord-liq-maker",
+        qty: "1",
+        filledQty: "0",
+        leverage: "5",
+        lockedMargin: "17",
+        reduceOnly: false,
+      });
+      liqLevel.totalQty = "1";
+
+      // Alice resting BID @ 95 must be purged before close so she never self-trades
+      const aliceRestLevel = getOrCreateBookPriceLevel(book, "BID", "95");
+      aliceRestLevel.orders.push({
+        userId: "alice",
+        originalOrderId: "ord-alice-rest",
+        qty: "1",
+        filledQty: "0",
+        leverage: "5",
+        lockedMargin: "10",
+        reduceOnly: false,
+      });
+      aliceRestLevel.totalQty = "1";
+      setOrderBook("mkt-btc", book);
+
+      MirrorOpenOrder({
+        orderId: "ord-alice-rest",
+        userId: "alice",
+        marketId: "mkt-btc",
+        orderType: "LIMIT",
+        orderSide: "BID",
+        price: "95",
+        qty: "1",
+        leverage: "5",
+        lockedMargin: "10",
+        reduceOnly: false,
+      });
+      setBalance("alice", { available_bal: "80", locked_bal: "10" });
+      setBalance("bob-liq", { available_bal: "500", locked_bal: "17" });
+      setBalance(INSURANCE_FUND_USER_ID, { available_bal: "0", locked_bal: "0" });
+      setPosition(getPositionKey("alice", "mkt-btc"), {
+        userId: "alice",
+        marketId: "mkt-btc",
+        baseToken: "BTC",
+        side: "LONG",
+        qty: "1",
+        entryPrice: "100",
+        margin: "20",
+        leverage: "5",
+        liquidationPrice: "82.05",
+      });
+
+      const harness = makeMockRedisHarness([]);
+      await executeEngineCommand(
+        {
+          messageType: "MARK_PRICE_UPDATE",
+          baseToken: "BTC",
+          markPrice: "82.00",
+          timestamp: 1000,
+        },
+        "",
+        "101-0",
+        harness.streamClient,
+      );
+
+      expect(getMarkPrice("BTC")).toBe("82.00");
+      expect(getPosition(getPositionKey("alice", "mkt-btc"))).toBeUndefined();
+      expect(getUserOpenOrder("alice", "ord-alice-rest")).toBeUndefined();
+      expect(getBalance("alice")?.locked_bal).toBe("0");
+      expect(getBalance("alice")?.available_bal).toBe("90");
+      // Surplus above Alice's $80 bankruptcy price ($5) + bob-liq maker fee ($85 * 0.0002 = $0.017)
+      expect(getBalance(INSURANCE_FUND_USER_ID)?.available_bal).toBe("5.017");
+      expect(harness.ackedIds).toEqual(["101-0"]);
+    } finally {
+      resetEngineMemory();
+    }
+  });
+
+  test("replays MARK_PRICE_UPDATE liquidation in exact order before subsequent orders, keeps taker fees, and hands PEL tail to consumer", async () => {
+    resetEngineMemory();
+    try {
+      const book = makeTestBook({
+        marketId: "mkt-btc",
+        lastTradedPrice: "100",
+      });
+      // Alice holds LONG 1 @ 100 plus a resting BID @ 95
+      const aliceLevel = getOrCreateBookPriceLevel(book, "BID", "95");
+      aliceLevel.orders.push({
+        userId: "alice",
+        originalOrderId: "ord-alice",
+        qty: "1",
+        filledQty: "0",
+        leverage: "5",
+        lockedMargin: "10",
+        reduceOnly: false,
+      });
+      aliceLevel.totalQty = "1";
+
+      // Bob2 rests BID @ 85 so Alice's reverse liquidation close fills above bankruptcy ($80)
+      const absorbLevel = getOrCreateBookPriceLevel(book, "BID", "85");
+      absorbLevel.orders.push({
+        userId: "bob-absorb",
+        originalOrderId: "ord-absorb",
+        qty: "1",
+        filledQty: "0",
+        leverage: "5",
+        lockedMargin: "17",
+        reduceOnly: false,
+      });
+      absorbLevel.totalQty = "1";
+
+      // Charlie rests ASK @ 96 for T2 Bob order
+      const charlieLevel = getOrCreateBookPriceLevel(book, "ASK", "96");
+      charlieLevel.orders.push({
+        userId: "charlie",
+        originalOrderId: "ord-charlie",
+        qty: "1",
+        filledQty: "0",
+        leverage: "5",
+        lockedMargin: "19.2",
+        reduceOnly: false,
+      });
+      charlieLevel.totalQty = "1";
+
+      setOrderBook("mkt-btc", book);
+      setMarkPrice("BTC", "100");
+      setPredictedFundingRate("mkt-btc", "0.000100");
+      setBalance("alice", { available_bal: "100", locked_bal: "10" });
+      setBalance("bob", { available_bal: "100", locked_bal: "0" });
+      setBalance("bob-absorb", { available_bal: "500", locked_bal: "17" });
+      setBalance("charlie", { available_bal: "200", locked_bal: "19.2" });
+      setBalance("dave", { available_bal: "200", locked_bal: "0" });
+      setBalance(INSURANCE_FUND_USER_ID, { available_bal: "0", locked_bal: "0" });
+      setPosition(getPositionKey("alice", "mkt-btc"), {
+        userId: "alice",
+        marketId: "mkt-btc",
+        baseToken: "BTC",
+        side: "LONG",
+        qty: "1",
+        entryPrice: "100",
+        margin: "20",
+        leverage: "5",
+        liquidationPrice: "82.05",
+      });
+
+      const pelEntry: EngineStreamEntryRecord = {
+        id: "104-0",
+        message: {
+          loopbackId: "",
+          payload: JSON.stringify({
+            messageType: "ON_RAMP",
+            userId: "eve",
+            amount: "50",
+          }),
+        },
+      };
+
+      const entries: EngineStreamEntryRecord[] = [
+        {
+          id: "101-0",
+          message: {
+            loopbackId: "backend-1:req-1",
+            payload: JSON.stringify({
+              messageType: "CREATE_ORDER",
+              userId: "bob",
+              orderId: "ord-bob",
+              marketId: "mkt-btc",
+              qty: "1",
+              price: "96",
+              orderType: "LIMIT",
+              leverage: "5",
+              timeInForce: "GTC",
+              side: "BID",
+              reduceOnly: false,
+            }),
+          },
+        },
+        {
+          id: "102-0",
+          message: {
+            loopbackId: "",
+            payload: JSON.stringify({
+              messageType: "MARK_PRICE_UPDATE",
+              baseToken: "BTC",
+              markPrice: "82.00",
+              timestamp: 2000,
+            }),
+          },
+        },
+        {
+          id: "103-0",
+          message: {
+            loopbackId: "backend-1:req-2",
+            payload: JSON.stringify({
+              messageType: "CREATE_ORDER",
+              userId: "dave",
+              orderId: "ord-dave",
+              marketId: "mkt-btc",
+              qty: "1",
+              price: "95",
+              orderType: "LIMIT",
+              leverage: "5",
+              timeInForce: "GTC",
+              side: "ASK",
+              reduceOnly: false,
+            }),
+          },
+        },
+        pelEntry,
+      ];
+
+      const harness = makeMockRedisHarness(entries);
+      // T1: Save snapshot at "100-0"
+      await takeEngineSnapShot(harness.snapshotClient, "100-0");
+
+      // Simulate total RAM loss on process crash
+      resetEngineMemory();
+
+      // T5 reboot: load snapshot ("100-0") + mark tail "104-0" as crashed in PEL
+      harness.setGroupCursor("104-0", pelEntry);
+      const restoredId = await loadEngineSnapshot(harness.snapshotClient);
+      expect(restoredId).toBe("100-0");
+      expect(getMarkPrice("BTC")).toBe("100");
+      expect(getPredictedFundingRate("mkt-btc")).toBe("0.000100");
+
+      await replayStreamCatchUp(harness.streamClient, restoredId ?? "");
+
+      // Replay mode must cleanly exit back to false and must NOT emit xAck during committed prefix
+      expect(isEngineReplayMode()).toBe(false);
+      expect(harness.ackedIds).toEqual([]);
+      expect(lastProcessedEntryId).toBe("103-0");
+
+      // Historical mark price tick restored
+      expect(getMarkPrice("BTC")).toBe("82.00");
+      // T3 liquidation occurred BEFORE T4 Dave ASK@95 -> Alice gone, Dave rests on book instead of matching Alice
+      expect(getPosition(getPositionKey("alice", "mkt-btc"))).toBeUndefined();
+      expect(getUserOpenOrder("alice", "ord-alice")).toBeUndefined();
+      const restoredBook = getOrderBook("mkt-btc");
+      expect(restoredBook?.asks.get("95")?.orders[0]?.originalOrderId).toBe(
+        "ord-dave",
+      );
+      expect(getUserOpenOrder("dave", "ord-dave")?.status).toBe("OPEN");
+
+      // T2 Bob paid initial lock (19.2) + taker fee (0.0192) -> 80.7808 even during replay (no loopbackId === "" bypass)
+      expect(getBalance("bob")?.available_bal).toBe("80.7808");
+      // Insurance received Bob taker (0.0192) + Charlie maker (0.0192) + Alice surplus (5) + bob-absorb maker (0.017)
+      expect(getBalance(INSURANCE_FUND_USER_ID)?.available_bal).toBe("5.0554");
+
+      // PEL entry "104-0" was not run during committed catch-up; consumer draining "0" executes and acks it
+      expect(getBalance("eve")).toBeUndefined();
+      await startEngineConsumer(harness.streamClient);
+      expect(getBalance("eve")?.available_bal).toBe("50");
+      expect(harness.ackedIds).toEqual(["104-0"]);
+    } finally {
+      resetEngineMemory();
+    }
+  });
+
+  test("persists TWAP premiumSamples across snapshot and runs liquidation sweep after SETTLE_FUNDING margin debit", async () => {
+    resetEngineMemory();
+    try {
+      const book = makeTestBook({
+        marketId: "mkt-btc",
+        lastTradedPrice: "105",
+      });
+      // Liquidator BID @ 98 absorbs payer close once funding deduction leaves payer below MRR
+      const liqLevel = getOrCreateBookPriceLevel(book, "BID", "98");
+      liqLevel.orders.push({
+        userId: "liq-mm",
+        originalOrderId: "ord-liq-mm",
+        qty: "10",
+        filledQty: "0",
+        leverage: "5",
+        lockedMargin: "196",
+        reduceOnly: false,
+      });
+      liqLevel.totalQty = "10";
+      setOrderBook("mkt-btc", book);
+      setMarkPrice("BTC", "100");
+
+      const harness = makeMockRedisHarness([]);
+      // Enqueue TWAP sample through stream dispatcher
+      await executeEngineCommand(
+        { messageType: "FUNDING_SAMPLE", timestamp: 1000 },
+        "",
+        "201-0",
+        harness.streamClient,
+      );
+      expect(getPredictedFundingRate("mkt-btc")).toBe("0.000500");
+
+      // Round-trip snapshot to verify premiumSamples & predictedFundingRates survive reboot
+      await takeEngineSnapShot(harness.snapshotClient, "201-0");
+      resetEngineMemory();
+      await loadEngineSnapshot(harness.snapshotClient);
+
+      expect(getPredictedFundingRate("mkt-btc")).toBe("0.000500");
+      expect(exportPremiumSamples()).toEqual([["mkt-btc", ["0.05"]]]);
+
+      // Set up payer right above 2.5% MRR ($25 on 10 BTC @ $100) so 0.0005 * $1000 = $0.50 funding fee triggers liquidation
+      setBalance("payer", { available_bal: "0", locked_bal: "0" });
+      setBalance("receiver", { available_bal: "100", locked_bal: "0" });
+      setBalance("liq-mm", { available_bal: "1000", locked_bal: "196" });
+      setBalance(INSURANCE_FUND_USER_ID, { available_bal: "0", locked_bal: "0" });
+      setPosition(getPositionKey("payer", "mkt-btc"), {
+        userId: "payer",
+        marketId: "mkt-btc",
+        baseToken: "BTC",
+        side: "LONG",
+        qty: "10",
+        entryPrice: "100",
+        margin: "25.3",
+        leverage: "10",
+      });
+      setPosition(getPositionKey("receiver", "mkt-btc"), {
+        userId: "receiver",
+        marketId: "mkt-btc",
+        baseToken: "BTC",
+        side: "SHORT",
+        qty: "10",
+        entryPrice: "100",
+        margin: "200",
+        leverage: "5",
+      });
+
+      await executeEngineCommand(
+        { messageType: "SETTLE_FUNDING", timestamp: 2000 },
+        "",
+        "202-0",
+        harness.streamClient,
+      );
+
+      // Receiver received full $0.50 funding credit
+      expect(getBalance("receiver")?.available_bal).toBe("100.5");
+      // Payer margin dropped from 25.3 -> 24.8 <= $25 MRR, so post-funding liquidation sweep closed payer cleanly
+      expect(getPosition(getPositionKey("payer", "mkt-btc"))).toBeUndefined();
+      expect(getPredictedFundingRate("mkt-btc")).toBe("0");
+      expect(harness.ackedIds).toEqual(["201-0", "202-0"]);
+    } finally {
+      resetEngineMemory();
+    }
   });
 });
