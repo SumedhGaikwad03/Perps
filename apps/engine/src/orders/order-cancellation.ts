@@ -13,7 +13,7 @@ import {
   getOrderBook,
 } from "../state/orderbooks";
 import { publishUserSnapshot } from "../state/userSnapshot";
-import { flushDbEvents, publisher } from "../streams/publisher";
+import { flushDbEvents, publishChannelMessage } from "../streams/publisher";
 import { rejectAndAck, replyAndAck } from "../streams/replies";
 import type {
   DbEventEntry,
@@ -137,9 +137,11 @@ export async function handleCancelOrder(
     marketId,
     status: "CANCELLED",
   };
-  publisher
-    .publish(redisPubChannels.user(userId), JSON.stringify(cancelledMsg))
-    .catch((err) => console.error("Error publishing order cancellation:", err));
+  publishChannelMessage(
+    redisPubChannels.user(userId),
+    JSON.stringify(cancelledMsg),
+    "order cancellation",
+  );
 
   publishUserSnapshot(userId);
 

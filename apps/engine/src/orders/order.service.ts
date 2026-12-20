@@ -1,10 +1,9 @@
 import { Decimal, safeDecimal, toDecimalOrZero, type toEngine } from "common";
-import { ENGINE_GROUP, STREAM_KEY } from "../config";
 import { executeMatchingFunction } from "../matching-engine/matching";
 import { adjustBalance, getOrCreateBalance } from "../state/balances";
 import { canonicalizePrice, getOrderBook } from "../state/orderbooks";
 import { getPositionByUserMarket } from "../state/positions";
-import { rejectAndAck } from "../streams/replies";
+import { ackStreamEntry, rejectAndAck } from "../streams/replies";
 import type { EngineAckClient } from "../types";
 import {
   calculateRequiredMargin,
@@ -160,5 +159,5 @@ export async function handleCreateOrder(
     dReqMargin,
   );
 
-  await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+  await ackStreamEntry(clientRead, streamEntryId);
 }

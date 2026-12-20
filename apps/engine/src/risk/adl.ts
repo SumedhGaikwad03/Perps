@@ -125,20 +125,31 @@ export async function forceCloseOrAdlPosition(params: {
   userId: string;
   marketId: string;
   posKey: string;
+  orderId?: string;
   qty: string;
   limitPrice: string;
   adlPrice: Decimal.Value;
   dbEvents: DbEventEntry[];
 }): Promise<void> {
-  const { userId, marketId, posKey, qty, limitPrice, adlPrice, dbEvents } =
-    params;
+  const {
+    userId,
+    marketId,
+    posKey,
+    orderId,
+    qty,
+    limitPrice,
+    adlPrice,
+    dbEvents,
+  } = params;
 
   await executeReverseCloseOrder({
     userId,
     marketId,
+    orderId,
     qty,
     limitPrice,
     dbEvents,
+    isInternalRiskClose: true,
   });
 
   const remainingPosition = getPosition(posKey);

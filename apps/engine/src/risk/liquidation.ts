@@ -1,5 +1,5 @@
 import { Decimal, safeDecimal } from "common";
-import { DefaultMrr, liquidationIntervalMs } from "../config";
+import { DefaultMrr } from "../config";
 import { purgeUserOrderFromBook } from "../orders/order-cancellation";
 import { calculateUnrealizedPnl } from "../positions/pnl";
 import { adjustBalance, getOrCreateBalance } from "../state/balances";
@@ -13,7 +13,6 @@ import { getMarkPrice, getMarkPricesCount } from "../state/prices";
 import { publishUserSnapshot } from "../state/userSnapshot";
 import { flushDbEvents } from "../streams/publisher";
 import type { DbEventEntry, OrderBook, Position } from "../types";
-import { withEngineLock } from "../utils/engineLock";
 import { forceCloseOrAdlPosition } from "./adl";
 import { creditInsuranceFund } from "./insurance";
 import { calculateEquity, calculateMaintenanceMargin } from "./margin";
@@ -57,6 +56,7 @@ async function liquidatePosition(
   rawPrice: string,
   metrics: LiquidationMetrics,
   dbEvents: DbEventEntry[],
+  liqOrderId?: string,
 ): Promise<void> {
   const { equity, maintenanceMargin } = metrics;
 
@@ -100,6 +100,7 @@ async function liquidatePosition(
     userId: pos.userId,
     marketId: pos.marketId,
     posKey,
+    orderId: liqOrderId,
     qty: pos.qty,
     limitPrice: dBankruptcyPrice.toString(),
     adlPrice: dBankruptcyPrice,
@@ -125,7 +126,7 @@ async function liquidatePosition(
   }
 
   // 5. Emit liquidation event so Postgres cancels any leftover orders and closes the position.
-  dbEvents.push({
+    dbEvents.push({
     eventType: "POSITION_LIQUIDATED",
     payload: {
       // Preserved as "SUCESSS" for downstream consumer compatibility.
@@ -134,7 +135,7 @@ async function liquidatePosition(
       marketId: pos.marketId,
       equity: equity.toString(),
       mrr: maintenanceMargin.toString(),
-      markPrice: getMarkPrice(book.baseToken),
+      markPrice: rawPrice,
     },
   });
 
@@ -145,64 +146,63 @@ async function liquidatePosition(
   publishUserSnapshot(pos.userId);
 }
 
-// scans all open positions under engine lock and liquidates anyone below maintenance margin
-export async function sweepLiquidations(): Promise<void> {
+export interface SweepLiquidationsOptions {
+  baseToken?: string;
+  marketId?: string;
+  streamEntryId?: string;
+  dbEvents?: DbEventEntry[];
+}
+
+// scans open positions inside the stream consumer lock and liquidates anyone below maintenance margin
+export async function sweepLiquidations(
+  options?: SweepLiquidationsOptions,
+): Promise<void> {
   if (getPositionsCount() === 0 || getMarkPricesCount() === 0) return;
 
-  await withEngineLock(async () => {
-    const dbEvents: DbEventEntry[] = [];
+  const dbEvents = options?.dbEvents ?? [];
+  const targetBaseToken = options?.baseToken?.toUpperCase();
+  const targetMarketId = options?.marketId;
 
-    if (getPositionsCount() === 0 || getMarkPricesCount() === 0) return;
+  // Snapshot keys first because ADL may mutate other positions in memory during iteration.
+  const positionEntries = Array.from(getAllPositions());
 
-    // Snapshot keys first because ADL may mutate other positions in memory during iteration.
-    const positionEntries = Array.from(getAllPositions());
+  for (const [posKey] of positionEntries) {
+    // Re-read live position in case an earlier ADL in this sweep already reduced or closed it.
+    const pos = getPosition(posKey);
+    if (!pos) continue;
+    if (targetMarketId && pos.marketId !== targetMarketId) continue;
 
-    for (const [posKey] of positionEntries) {
-      // Re-read live position in case an earlier ADL in this sweep already reduced or closed it.
-      const pos = getPosition(posKey);
-      if (!pos) continue;
-
-      const book = getOrderBook(pos.marketId);
-      if (!book) continue;
-
-      const rawPrice = getMarkPrice(book.baseToken);
-      if (!rawPrice) continue;
-
-      const dMarkPrice = safeDecimal(rawPrice);
-      if (!dMarkPrice || dMarkPrice.lte(0)) continue;
-
-      const metrics = getLiquidationMetrics(pos, dMarkPrice);
-      if (!metrics) continue;
-
-      await liquidatePosition(posKey, pos, book, rawPrice, metrics, dbEvents);
+    const book = getOrderBook(pos.marketId);
+    if (!book) continue;
+    if (targetBaseToken && book.baseToken.toUpperCase() !== targetBaseToken) {
+      continue;
     }
 
+    const rawPrice = getMarkPrice(book.baseToken);
+    if (!rawPrice) continue;
+
+    const dMarkPrice = safeDecimal(rawPrice);
+    if (!dMarkPrice || dMarkPrice.lte(0)) continue;
+
+    const metrics = getLiquidationMetrics(pos, dMarkPrice);
+    if (!metrics) continue;
+
+    const liqOrderId = options?.streamEntryId
+      ? `liq:${options.streamEntryId}:${posKey}`
+      : undefined;
+
+    await liquidatePosition(
+      posKey,
+      pos,
+      book,
+      rawPrice,
+      metrics,
+      dbEvents,
+      liqOrderId,
+    );
+  }
+
+  if (!options?.dbEvents) {
     await flushDbEvents(dbEvents);
-  });
-}
-
-let isLiquidationSweeping = false;
-let liquidationInterval: ReturnType<typeof setInterval> | null = null;
-
-// starts the 1s liquidation sweeper with an overlap guard so sweeps never stack up
-export function startLiquidationPoller(): void {
-  if (liquidationInterval) return;
-  liquidationInterval = setInterval(async () => {
-    if (isLiquidationSweeping) return;
-    isLiquidationSweeping = true;
-    try {
-      await sweepLiquidations();
-    } catch (err) {
-      console.error("[LIQUIDATION] sweep error:", err);
-    } finally {
-      isLiquidationSweeping = false;
-    }
-  }, liquidationIntervalMs);
-}
-
-export function stopLiquidationPoller(): void {
-  if (liquidationInterval) {
-    clearInterval(liquidationInterval);
-    liquidationInterval = null;
   }
 }

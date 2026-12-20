@@ -1,6 +1,7 @@
 import { redisPubChannels, type EngineResponsePayload } from "common";
 import { ENGINE_GROUP, STREAM_KEY } from "../config";
 import type { EngineAckClient } from "../types";
+import { isEngineReplayMode } from "../utils/engineMode";
 import { publisher } from "./publisher";
 
 // route engine reply back to the exact backend instance via pub/sub (skips internal/replay actions with empty loopbackId)
@@ -10,7 +11,7 @@ export async function replyToBackend(
   data: unknown = "",
   error = "",
 ): Promise<void> {
-  if (!loopbackId) return;
+  if (isEngineReplayMode() || !loopbackId || !publisher.isOpen) return;
   const sepIdx = loopbackId.indexOf(":");
   const instanceId = sepIdx > 0 ? loopbackId.slice(0, sepIdx) : "";
   if (!instanceId) return;
@@ -20,6 +21,15 @@ export async function replyToBackend(
     redisPubChannels.backend(instanceId),
     JSON.stringify(payload),
   );
+}
+
+// Central xAck helper so committed replay entries never double-ack in Redis
+export async function ackStreamEntry(
+  clientRead: EngineAckClient,
+  streamEntryId: string,
+): Promise<void> {
+  if (isEngineReplayMode() || !streamEntryId) return;
+  await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
 }
 
 // Replies to `to-backend` and acknowledges the consumed engine stream entry together.
@@ -32,7 +42,7 @@ export async function replyAndAck(
   error = "",
 ): Promise<void> {
   await replyToBackend(loopbackId, status, data, error);
-  await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+  await ackStreamEntry(clientRead, streamEntryId);
 }
 
 // Rejects an invalid engine command and acknowledges the stream entry so it never loops.

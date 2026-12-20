@@ -1,4 +1,10 @@
 import { safeDecimal, toDecimalOrZero } from "common";
+import { syncAllMarkPricesToRedis } from "../market-data/mark-price.service";
+import {
+  clearPremiumSamples,
+  exportPremiumSamples,
+  restorePremiumSamples,
+} from "../risk/funding";
 import { flushDirtyBalances } from "../streams/publisher";
 import type {
   EngineSnapshotClient,
@@ -12,6 +18,14 @@ import { mirrorOrderBookDepth } from "./depthPublisher";
 import { MirrorOpenOrder } from "./openOrders";
 import { canonicalizePrice, getAllOrderBooks, setOrderBook } from "./orderbooks";
 import { getAllPositions, setPosition } from "./positions";
+import {
+  clearMarkPrices,
+  clearPredictedFundingRates,
+  getAllMarkPrices,
+  getAllPredictedFundingRates,
+  setMarkPrice,
+  setPredictedFundingRate,
+} from "./prices";
 
 export const SNAPSHOT_KEY = "engine:snapshot:latest";
 
@@ -32,6 +46,9 @@ export interface EngineSnapShot {
     bids: [string, PriceLevel][];
     asks: [string, PriceLevel][];
   }[];
+  markPrices?: [string, string][];
+  predictedFundingRates?: [string, string][];
+  premiumSamples?: [string, string[]][];
 }
 
 export async function takeEngineSnapShot(
@@ -60,6 +77,9 @@ export async function takeEngineSnapShot(
     balances,
     positions,
     orderbooks,
+    markPrices: getAllMarkPrices(),
+    predictedFundingRates: getAllPredictedFundingRates(),
+    premiumSamples: exportPremiumSamples(),
   };
 
   await redisClient.set(SNAPSHOT_KEY, JSON.stringify(snapshot));
@@ -136,6 +156,29 @@ export async function loadEngineSnapshot(
     return null;
   }
 
+  clearMarkPrices();
+  if (Array.isArray(snapshot.markPrices)) {
+    for (const [baseToken, markPrice] of snapshot.markPrices) {
+      if (baseToken && markPrice) {
+        setMarkPrice(baseToken, markPrice);
+      }
+    }
+  }
+
+  clearPredictedFundingRates();
+  if (Array.isArray(snapshot.predictedFundingRates)) {
+    for (const [marketId, rate] of snapshot.predictedFundingRates) {
+      if (marketId && typeof rate === "string") {
+        setPredictedFundingRate(marketId, rate);
+      }
+    }
+  }
+
+  clearPremiumSamples();
+  if (Array.isArray(snapshot.premiumSamples)) {
+    restorePremiumSamples(snapshot.premiumSamples);
+  }
+
   for (const [userId, bal] of snapshot.balances) {
     setBalance(userId, bal);
   }
@@ -191,6 +234,7 @@ export async function loadEngineSnapshot(
   }
 
   await flushDirtyBalances();
+  syncAllMarkPricesToRedis();
 
   const elapsed = (performance.now() - startTime).toFixed(2);
   console.log(`[Engine Bootstrap] Snapshot restored in ${elapsed}ms.`);

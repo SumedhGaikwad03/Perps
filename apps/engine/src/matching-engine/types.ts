@@ -24,6 +24,7 @@ export interface MatchingRunContext {
   dLeverage: Decimal;
   dExpectedLockedMargin: Decimal;
   loopbackId: string;
+  isInternalRiskClose?: boolean;
   externalDbEvents?: DbEventEntry[];
   dbEvents: DbEventEntry[];
   snapshotUsers: Set<string>;

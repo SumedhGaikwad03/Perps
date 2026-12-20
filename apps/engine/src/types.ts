@@ -27,6 +27,17 @@ export interface EngineStreamClient extends EngineAckClient {
     start: string,
     end: string,
   ) => Promise<EngineStreamEntryRecord[] | null>;
+  xInfoGroups?: (
+    key: string,
+  ) => Promise<Array<{ name: string; "last-delivered-id": string }>>;
+  xPending?: (
+    key: string,
+    group: string,
+  ) => Promise<{
+    pending: number;
+    firstId: string | null;
+    lastId: string | null;
+  }>;
 }
 
 export interface EngineSnapshotClient {

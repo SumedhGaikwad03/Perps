@@ -19,7 +19,10 @@ import {
   getOrCreateBookPriceLevel,
 } from "../state/orderbooks";
 import { publishUserSnapshot } from "../state/userSnapshot";
-import { flushDbEvents, publisher } from "../streams/publisher";
+import {
+  flushDbEvents,
+  publishChannelMessage,
+} from "../streams/publisher";
 import { replyToBackend } from "../streams/replies";
 import { collectTradeFee } from "./fees";
 import type {
@@ -34,7 +37,7 @@ export function reconcileTakerBalancesAndFees(
   fills: MatchedFill[],
   dRestingMarginKept: Decimal,
 ): void {
-  const { command, dLeverage, dExpectedLockedMargin, loopbackId, dbEvents } =
+  const { command, dLeverage, dExpectedLockedMargin, dbEvents } =
     ctx;
   const { userId } = command;
 
@@ -67,7 +70,7 @@ export function reconcileTakerBalancesAndFees(
     }
   }
 
-  const isInternalRiskClose = loopbackId === "";
+  const isInternalRiskClose = Boolean(ctx.isInternalRiskClose);
   if (fills.length > 0 && !isInternalRiskClose) {
     for (const fill of fills) {
       const dFillNotional = new Decimal(fill.qty).times(fill.price);
@@ -170,9 +173,11 @@ export async function finalizeOrderRemainder(
     executeQty: executedQtyStr,
     remaningQty: remainingQtyStr,
   };
-  publisher
-    .publish(redisPubChannels.user(userId), JSON.stringify(takerUpdateMsg))
-    .catch((err) => console.error("Error publishing taker order update:", err));
+  publishChannelMessage(
+    redisPubChannels.user(userId),
+    JSON.stringify(takerUpdateMsg),
+    "taker order update",
+  );
 
   dbEvents.push({
     eventType: "ORDER_ACCEPTED",
@@ -207,14 +212,16 @@ export async function finalizeOrderRemainder(
       timestamp: Date.now(),
     };
     const tradePayload = JSON.stringify(tradeTapeObj);
-    publisher
-      .publish(redisPubChannels.trades(marketId), tradePayload)
-      .catch((err) =>
-        console.error("Error publishing trades by marketId:", err),
-      );
-    publisher
-      .publish(redisPubChannels.trades(book.symbol), tradePayload)
-      .catch((err) => console.error("Error publishing trades by symbol:", err));
+    publishChannelMessage(
+      redisPubChannels.trades(marketId),
+      tradePayload,
+      "trades by marketId",
+    );
+    publishChannelMessage(
+      redisPubChannels.trades(book.symbol),
+      tradePayload,
+      "trades by symbol",
+    );
   }
 
   mirrorOrderBookDepth(marketId);

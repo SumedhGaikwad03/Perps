@@ -148,3 +148,8 @@ export function hasBalance(userId: string): boolean {
 export function getAllBalances(): IterableIterator<[string, UserBalance]> {
   return Balances.entries();
 }
+
+export function clearBalances(): void {
+  Balances.clear();
+  dirtyBalanceUsers.clear();
+}

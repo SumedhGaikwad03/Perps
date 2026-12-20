@@ -1,9 +1,8 @@
 import { Decimal, safeDecimal, type toEngine } from "common";
-import { ENGINE_GROUP, STREAM_KEY } from "../config";
 import { executeMatchingFunction } from "../matching-engine/matching";
 import { getOrderBook } from "../state/orderbooks";
 import { getPosition } from "../state/positions";
-import { rejectAndAck } from "../streams/replies";
+import { ackStreamEntry, rejectAndAck } from "../streams/replies";
 import type { DbEventEntry, EngineAckClient } from "../types";
 
 export async function executeReverseCloseOrder(params: {
@@ -15,6 +14,7 @@ export async function executeReverseCloseOrder(params: {
   loopbackId?: string;
   streamEntryId?: string;
   dbEvents?: DbEventEntry[];
+  isInternalRiskClose?: boolean;
 }): Promise<{ executed: boolean; error?: string }> {
   const {
     userId,
@@ -23,6 +23,7 @@ export async function executeReverseCloseOrder(params: {
     limitPrice,
     loopbackId = "",
     dbEvents,
+    isInternalRiskClose = false,
   } = params;
 
   const book = getOrderBook(marketId);
@@ -68,6 +69,7 @@ export async function executeReverseCloseOrder(params: {
     loopbackId,
     dbEvents,
     new Decimal(0),
+    isInternalRiskClose,
   );
 
   return { executed: true };
@@ -100,5 +102,5 @@ export async function handleExitPosition(
     return;
   }
 
-  await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
+  await ackStreamEntry(clientRead, streamEntryId);
 }

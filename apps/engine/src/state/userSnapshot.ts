@@ -1,6 +1,7 @@
 import { redisPubChannels, type UserSnapshotPayload } from "common";
 import { INSURANCE_FUND_USER_ID } from "../config";
 import { publisher } from "../streams/publisher";
+import { isEngineReplayMode } from "../utils/engineMode";
 import { getOrCreateBalance } from "./balances";
 import { getUserOpenOrdersSnapshot } from "./openOrders";
 import { getOrderBook } from "./orderbooks";
@@ -8,7 +9,7 @@ import { getUserPositionsSnapshot } from "./positions";
 
 // push full user state from engine RAM straight to the user's ws channel so frontend doesnt need to poll /user/live
 export function publishUserSnapshot(userId: string): void {
-  if (!publisher.isOpen || !userId) return;
+  if (isEngineReplayMode() || !publisher.isOpen || !userId) return;
 
   // bots and exchange reserve have no frontend dashboard listening on ws
   if (userId.startsWith("bot_") || userId === INSURANCE_FUND_USER_ID) return;

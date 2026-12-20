@@ -14,6 +14,14 @@ export function getPredictedFundingRate(marketId: string): string | undefined {
   return predictedFundingRates.get(marketId);
 }
 
+export function getAllPredictedFundingRates(): Array<[string, string]> {
+  return Array.from(predictedFundingRates.entries());
+}
+
+export function clearPredictedFundingRates(): void {
+  predictedFundingRates.clear();
+}
+
 const binanceFeedMap: Record<string, string> = { ...DEFAULT_BINANCE_FEED_MAP };
 
 export function getMarkPrice(baseToken: string): string | undefined {
@@ -23,6 +31,14 @@ export function getMarkPrice(baseToken: string): string | undefined {
 
 export function setMarkPrice(baseToken: string, price: string): void {
   markPrices.set(baseToken, price);
+}
+
+export function getAllMarkPrices(): Array<[string, string]> {
+  return Array.from(markPrices.entries());
+}
+
+export function clearMarkPrices(): void {
+  markPrices.clear();
 }
 
 export function getMarkPricesCount(): number {

@@ -8,7 +8,7 @@ import {
 import { unlockRestingOrderMargin } from "../state/balances";
 import { deleteMirroredOpenOrder, MirrorOpenOrder } from "../state/openOrders";
 import { deleteBookPriceLevel } from "../state/orderbooks";
-import { publisher } from "../streams/publisher";
+import { publishChannelMessage } from "../streams/publisher";
 import type { MatchedFill, MatchingRunContext } from "./types";
 
 // Matches taker quantity against crossing opposing levels with Cancel-Maker STP.
@@ -78,14 +78,11 @@ export function matchAgainstBook(
           marketId,
           status: "CANCELLED",
         };
-        if (publisher.isOpen) {
-          publisher
-            .publish(
-              redisPubChannels.user(userId),
-              JSON.stringify(cancelledMsg),
-            )
-            .catch(() => {});
-        }
+        publishChannelMessage(
+          redisPubChannels.user(userId),
+          JSON.stringify(cancelledMsg),
+          "STP cancelled order",
+        );
 
         if (priceLevel.orders.length === 0) {
           deleteBookPriceLevel(book, opposingSide, priceKey);
@@ -140,16 +137,11 @@ export function matchAgainstBook(
           dRestingQty.minus(newRestingFilled),
         ).toString(),
       };
-      if (publisher.isOpen) {
-        publisher
-          .publish(
-            redisPubChannels.user(restingOrder.userId),
-            JSON.stringify(makerUpdateMsg),
-          )
-          .catch((err) =>
-            console.error("Error publishing maker order update:", err),
-          );
-      }
+      publishChannelMessage(
+        redisPubChannels.user(restingOrder.userId),
+        JSON.stringify(makerUpdateMsg),
+        "maker order update",
+      );
 
       if (isMakerFullyFilled) {
         priceLevel.orders.shift();

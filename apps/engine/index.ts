@@ -11,10 +11,6 @@ import {
   stopFundingRatePoller,
 } from "./src/risk/funding";
 import { ensureInsuranceFundAccount } from "./src/risk/insurance";
-import {
-  startLiquidationPoller,
-  stopLiquidationPoller,
-} from "./src/risk/liquidation";
 import { clearPendingDepthTimers } from "./src/state/depthPublisher";
 import { loadEngineSnapshot, takeEngineSnapShot } from "./src/state/snapShot";
 import {
@@ -67,7 +63,6 @@ console.log("Engine state ready.");
 console.log("starting background daemons :");
 
 startFundingRatePoller();
-startLiquidationPoller();
 startBinanceWebSocket();
 console.log("all the backgrouund daemons are now working here ");
 
@@ -100,7 +95,6 @@ const handleShutDown = async () => {
 
   clearInterval(snapshotInterval);
   stopFundingRatePoller();
-  stopLiquidationPoller();
   stopBinanceWebSocket();
   stopEngineConsumer();
   clearPendingDepthTimers();

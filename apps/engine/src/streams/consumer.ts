@@ -5,21 +5,72 @@ import {
   STREAM_RETRY_BACKOFF_MS,
   WORKER_NAME,
 } from "../config";
+import {
+  handleMarkPriceUpdate,
+  syncAllMarkPricesToRedis,
+} from "../market-data/mark-price.service";
 import { handleOffRamp, handleOnRamp } from "../orders/collateral.service";
 import { handleExitPosition } from "../orders/exit-position.service";
 import { handleCreateMarket } from "../orders/market.service";
 import { handleCancelOrder } from "../orders/order-cancellation";
 import { handleCreateOrder } from "../orders/order.service";
+import {
+  handleFundingSample,
+  handleSettleFunding,
+} from "../risk/funding";
+import { mirrorOrderBookDepth } from "../state/depthPublisher";
+import { flushDirtyOpenOrders } from "../state/openOrders";
+import { getAllOrderBooks } from "../state/orderbooks";
+import { flushDirtyPositions } from "../state/positions";
 import type { EngineStreamClient } from "../types";
 import { withEngineLock } from "../utils/engineLock";
+import { setEngineReplayMode } from "../utils/engineMode";
+import { flushDirtyBalances } from "./publisher";
+import { ackStreamEntry } from "./replies";
 
 // this variable keeps track of the last processed entry id in the stream so we know where we left off broo
 export let lastProcessedEntryId: string = "0-0";
 
+let lastSnapshotBookmarkId: string = "0-0";
 let isConsumerStopped = false;
 
 export function stopEngineConsumer(): void {
   isConsumerStopped = true;
+}
+
+export function resetConsumerState(): void {
+  lastProcessedEntryId = "0-0";
+  lastSnapshotBookmarkId = "0-0";
+}
+
+function parseStreamTuple(id: string): [bigint, bigint] {
+  const [msRaw = "0", seqRaw = "0"] = id.split("-");
+  try {
+    return [BigInt(msRaw), BigInt(seqRaw)];
+  } catch {
+    return [0n, 0n];
+  }
+}
+
+// Numeric "<ms>-<seq>" comparison so Redis stream ordering never falls back to string sort ("99-0" > "100-0")
+export function compareStreamIds(a: string, b: string): number {
+  if (a === b) return 0;
+  const [aMs, aSeq] = parseStreamTuple(a);
+  const [bMs, bSeq] = parseStreamTuple(b);
+  if (aMs !== bMs) return aMs < bMs ? -1 : 1;
+  if (aSeq === bSeq) return 0;
+  return aSeq < bSeq ? -1 : 1;
+}
+
+// Sync RAM changes accumulated silently during replay out to Redis mirrors once catch-up finishes
+export async function syncMirrorsAfterReplay(): Promise<void> {
+  await flushDirtyBalances();
+  flushDirtyPositions();
+  flushDirtyOpenOrders();
+  syncAllMarkPricesToRedis();
+  for (const [marketId] of getAllOrderBooks()) {
+    mirrorOrderBookDepth(marketId);
+  }
 }
 
 // central command dispatcher shared by live stream consumption and crash-recovery replay
@@ -56,6 +107,21 @@ export async function executeEngineCommand(
 
   if (command.messageType === "EXIT_POSITION") {
     await handleExitPosition(command, loopbackId, entryId, clientRead);
+    return;
+  }
+
+  if (command.messageType === "MARK_PRICE_UPDATE") {
+    await handleMarkPriceUpdate(command, entryId, clientRead);
+    return;
+  }
+
+  if (command.messageType === "FUNDING_SAMPLE") {
+    await handleFundingSample(entryId, clientRead);
+    return;
+  }
+
+  if (command.messageType === "SETTLE_FUNDING") {
+    await handleSettleFunding(entryId, clientRead);
     return;
   }
 }
@@ -99,12 +165,18 @@ export async function startEngineConsumer(
         for (const entry of messages) {
           if (!entry) continue;
 
+          if (
+            lastSnapshotBookmarkId !== "0-0" &&
+            compareStreamIds(entry.id, lastSnapshotBookmarkId) <= 0
+          ) {
+            await ackStreamEntry(clientRead, entry.id).catch(() => {});
+            continue;
+          }
+
           const loopbackId = entry.message.loopbackId ?? "";
           const payload = entry.message.payload;
           if (!payload) {
-            await clientRead
-              .xAck(STREAM_KEY, ENGINE_GROUP, entry.id)
-              .catch(() => {});
+            await ackStreamEntry(clientRead, entry.id).catch(() => {});
             lastProcessedEntryId = entry.id;
             continue;
           }
@@ -117,9 +189,7 @@ export async function startEngineConsumer(
           } catch (entryErr) {
             console.error(`[Engine Entry Error] (${entry.id}):`, entryErr);
             // ack malformed payloads so one bad message doesnt poison-loop the whole queue bro
-            await clientRead
-              .xAck(STREAM_KEY, ENGINE_GROUP, entry.id)
-              .catch(() => {});
+            await ackStreamEntry(clientRead, entry.id).catch(() => {});
             lastProcessedEntryId = entry.id;
           }
         }
@@ -153,39 +223,90 @@ export async function replayStreamCatchUp(
 ): Promise<void> {
   if (!fromStreamId || fromStreamId === "0-0") return;
 
+  lastSnapshotBookmarkId = fromStreamId;
+  if (compareStreamIds(fromStreamId, lastProcessedEntryId) > 0) {
+    lastProcessedEntryId = fromStreamId;
+  }
+
   try {
+    let lastDeliveredId = "0-0";
+    let firstPendingId: string | null = null;
+
+    if (clientRead.xInfoGroups) {
+      try {
+        const groups = await clientRead.xInfoGroups(STREAM_KEY);
+        const engineGroup = groups.find((g) => g.name === ENGINE_GROUP);
+        if (engineGroup?.["last-delivered-id"]) {
+          lastDeliveredId = engineGroup["last-delivered-id"];
+        }
+      } catch (err) {
+        console.warn("[Stream Replay] Failed to query XINFO GROUPS:", err);
+      }
+    }
+
+    if (clientRead.xPending) {
+      try {
+        const pending = await clientRead.xPending(STREAM_KEY, ENGINE_GROUP);
+        firstPendingId = pending.firstId;
+      } catch (err) {
+        console.warn("[Stream Replay] Failed to query XPENDING:", err);
+      }
+    }
+
     const missedEntries = await clientRead.xRange(
       STREAM_KEY,
       `(${fromStreamId}`,
       "+",
     );
 
-    if (missedEntries && missedEntries.length > 0) {
+    if (!missedEntries || missedEntries.length === 0) return;
+
+    // Only replay the prefix already delivered & xAcked before crash; un-acked PEL entries and unread entries run normally in startEngineConsumer.
+    const committedEntries =
+      lastDeliveredId !== "0-0"
+        ? missedEntries.filter((entry) => {
+            if (!entry) return false;
+            if (compareStreamIds(entry.id, lastDeliveredId) > 0) return false;
+            if (firstPendingId && compareStreamIds(entry.id, firstPendingId) >= 0) {
+              return false;
+            }
+            return true;
+          })
+        : [];
+
+    if (committedEntries.length > 0) {
       console.log(
-        `[Stream Replay] Catching up ${missedEntries.length} un-snapshotted entries`,
+        `[Stream Replay] Catching up ${committedEntries.length} committed un-snapshotted entries`,
       );
 
       await withEngineLock(async () => {
-        for (const entry of missedEntries) {
-          if (!entry) continue;
-          const payload = entry.message.payload;
-          if (!payload) {
-            lastProcessedEntryId = entry.id;
-            continue;
+        setEngineReplayMode(true);
+        try {
+          for (const entry of committedEntries) {
+            if (!entry) continue;
+            const payload = entry.message.payload;
+            if (!payload) {
+              lastProcessedEntryId = entry.id;
+              continue;
+            }
+            try {
+              const command: toEngine = JSON.parse(payload);
+              // Replay already-committed entries in RAM only so db-events and WS broadcasts are never duplicated
+              await executeEngineCommand(command, "", entry.id, clientRead);
+              lastProcessedEntryId = entry.id;
+            } catch (entryErr) {
+              console.error(
+                `[Stream Replay Entry Error] (${entry.id}):`,
+                entryErr,
+              );
+              lastProcessedEntryId = entry.id;
+            }
           }
-          try {
-            const command: toEngine = JSON.parse(payload);
-            // pass empty loopbackId on replay so crash recovery doesnt publish stale replies to old backend instances
-            await executeEngineCommand(command, "", entry.id, clientRead);
-            lastProcessedEntryId = entry.id;
-          } catch (entryErr) {
-            console.error(
-              `[Stream Replay Entry Error] (${entry.id}):`,
-              entryErr,
-            );
-            lastProcessedEntryId = entry.id;
-          }
+        } finally {
+          setEngineReplayMode(false);
         }
+
+        await syncMirrorsAfterReplay();
       });
       console.log(
         "[Stream Replay] Catch up completed, state is fully updated",

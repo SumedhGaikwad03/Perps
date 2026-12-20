@@ -6,6 +6,7 @@ import {
   type DepthSnapshotPayload,
 } from "common";
 import { publisher } from "../streams/publisher";
+import { isEngineReplayMode } from "../utils/engineMode";
 import { getOrderBook, getSortedBookPrices } from "./orderbooks";
 import { getMarkPrice, getPredictedFundingRate } from "./prices";
 
@@ -13,7 +14,7 @@ import { getMarkPrice, getPredictedFundingRate } from "./prices";
 const pendingDepthTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function mirrorOrderBookDepth(marketId: string, depth = 50): void {
-  if (!publisher.isOpen) return;
+  if (isEngineReplayMode() || !publisher.isOpen) return;
 
   if (pendingDepthTimers.has(marketId)) return;
 

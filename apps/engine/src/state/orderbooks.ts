@@ -158,6 +158,10 @@ export function getAllOrderBooks(): IterableIterator<[string, OrderBook]> {
   return orderBooks.entries();
 }
 
+export function clearOrderBooks(): void {
+  orderBooks.clear();
+}
+
 // check against shared list from common instead of keeping a duplicate map here
 export function isBaseTokenSupported(baseToken: string): boolean {
   if (!baseToken) return false;

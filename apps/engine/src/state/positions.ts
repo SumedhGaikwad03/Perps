@@ -1,12 +1,16 @@
 import { redisHashKeys, safeDecimal } from "common";
 import { publisher } from "../streams/publisher";
 import type { Position } from "../types";
+import { isEngineReplayMode } from "../utils/engineMode";
 
 // Master map for all active positions in the engine (key: userId:marketId)
 const Positions: Map<string, Position> = new Map();
 
+// Tracks positions modified or closed during replay so Redis hashes sync once at the end
+const dirtyPositions = new Set<string>();
+
 export function mirrorPositionsToRedis(position: Position): void {
-  if (!publisher.isOpen) return;
+  if (isEngineReplayMode() || !publisher.isOpen) return;
 
   publisher
     .hSet(
@@ -23,7 +27,7 @@ export function mirrorPositionsToRedis(position: Position): void {
 }
 
 export function deleteMirroredPosition(posKey: string): void {
-  if (!publisher.isOpen) return;
+  if (isEngineReplayMode() || !publisher.isOpen) return;
 
   const [userId, marketId] = posKey.split(":");
   if (!userId || !marketId) return;
@@ -55,12 +59,42 @@ export function getPositionByUserMarket(
 
 export function setPosition(posKey: string, position: Position): void {
   Positions.set(posKey, position);
+  if (isEngineReplayMode()) {
+    dirtyPositions.add(posKey);
+    return;
+  }
   mirrorPositionsToRedis(position);
 }
 
 export function deletePosition(posKey: string): boolean {
-  deleteMirroredPosition(posKey);
+  if (isEngineReplayMode()) {
+    dirtyPositions.add(posKey);
+  } else {
+    deleteMirroredPosition(posKey);
+  }
   return Positions.delete(posKey);
+}
+
+// Push all position creates, updates, and deletions accumulated during replay to Redis hashes
+export function flushDirtyPositions(): void {
+  if (isEngineReplayMode() || dirtyPositions.size === 0) return;
+
+  const keys = Array.from(dirtyPositions);
+  dirtyPositions.clear();
+
+  for (const posKey of keys) {
+    const pos = Positions.get(posKey);
+    if (pos) {
+      mirrorPositionsToRedis(pos);
+    } else {
+      deleteMirroredPosition(posKey);
+    }
+  }
+}
+
+export function clearPositions(): void {
+  Positions.clear();
+  dirtyPositions.clear();
 }
 
 export function hasPosition(posKey: string): boolean {

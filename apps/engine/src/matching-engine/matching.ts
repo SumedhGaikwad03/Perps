@@ -12,6 +12,7 @@ export async function executeMatchingFunction(
   loopbackId: string,
   externalDbEvents?: DbEventEntry[],
   dExpectedLockedMargin?: Decimal,
+  isInternalRiskClose = false,
 ) {
   const { userId, marketId, side, qty, price, orderType, leverage } = command;
 
@@ -46,6 +47,7 @@ export async function executeMatchingFunction(
     dLeverage,
     dExpectedLockedMargin: resolvedExpectedLockedMargin,
     loopbackId,
+    isInternalRiskClose,
     externalDbEvents,
     dbEvents: externalDbEvents ?? [],
     snapshotUsers: new Set<string>([userId]),

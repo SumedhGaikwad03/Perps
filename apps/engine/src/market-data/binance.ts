@@ -1,17 +1,9 @@
-import {
-  type MarkPricePayload,
-  REDIS_HASH_DATA_FIELD,
-  redisHashKeys,
-  redisPubChannels,
-} from "common";
-import { getAllOrderBooks } from "../state/orderbooks";
+import { safeDecimal } from "common";
 import {
   getBinanceBaseToken,
   getBinanceStreams,
-  getMarkPrice,
-  setMarkPrice,
 } from "../state/prices";
-import { publisher } from "../streams/publisher";
+import { enqueueInternalEngineCommand, publisher } from "../streams/publisher";
 
 const BASE_RECONNECT_DELAY_MS = 1000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
@@ -20,6 +12,7 @@ let activeSocket: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempt = 0;
 let isBinanceStopped = false;
+const lastQueuedMarkPrices = new Map<string, string>();
 
 // exponential backoff with a 30s cap and single timer so flaky Wi-Fi never spawns duplicate sockets bro
 function scheduleReconnect(): void {
@@ -84,8 +77,13 @@ function connectBinanceWebSocket(): void {
         return;
       }
 
-      // skip identical price ticks so we dont spam redis or logs when mark price didnt move bro
-      if (getMarkPrice(baseToken) === tick.c) {
+      // skip identical price ticks so we dont spam the engine stream when mark price didnt move bro
+      if (lastQueuedMarkPrices.get(baseToken) === tick.c) {
+        return;
+      }
+
+      const dTickPrice = safeDecimal(tick.c);
+      if (!dTickPrice || dTickPrice.lte(0)) {
         return;
       }
 
@@ -95,71 +93,22 @@ function connectBinanceWebSocket(): void {
         );
       }
 
-      setMarkPrice(baseToken, tick.c);
+      lastQueuedMarkPrices.set(baseToken, tick.c);
 
-      if (publisher.isOpen) {
-        publisher
-          .hSet(redisHashKeys.marketMarkPrices, baseToken, tick.c)
-          .catch(() => {});
-
-        const markPayloadObj: MarkPricePayload = {
+      if (publisher.isOpen && !isBinanceStopped) {
+        void enqueueInternalEngineCommand({
+          messageType: "MARK_PRICE_UPDATE",
           baseToken,
           markPrice: tick.c,
           timestamp: Date.now(),
-        };
-        const markPayload = JSON.stringify(markPayloadObj);
-
-        publisher
-          .publish(redisPubChannels.markPrice(baseToken), markPayload)
-          .catch(() => {});
-
-        try {
-          for (const [mid, book] of getAllOrderBooks()) {
-            if (
-              book.baseToken &&
-              book.baseToken.toUpperCase() === baseToken.toUpperCase()
-            ) {
-              const symbolPayloadObj: MarkPricePayload = {
-                marketId: mid,
-                symbol: book.symbol,
-                baseToken,
-                markPrice: tick.c,
-                timestamp: Date.now(),
-              };
-              const symbolPayload = JSON.stringify(symbolPayloadObj);
-              publisher
-                .publish(redisPubChannels.markPrice(book.symbol), symbolPayload)
-                .catch(() => {});
-              publisher
-                .publish(redisPubChannels.markPrice(mid), symbolPayload)
-                .catch(() => {});
-              publisher
-                .hSet(
-                  redisHashKeys.marketMarkPrice(mid),
-                  REDIS_HASH_DATA_FIELD,
-                  tick.c,
-                )
-                .catch(() => {});
-              publisher
-                .hSet(
-                  redisHashKeys.marketMarkPrice(book.symbol),
-                  REDIS_HASH_DATA_FIELD,
-                  tick.c,
-                )
-                .catch(() => {});
-            }
-          }
-        } catch (err) {
-          console.error("[Binance] Error publishing market mark price:", err);
-        }
+        }).catch((err) => {
+          console.error("[Binance] Failed to enqueue mark price update:", err);
+        });
       }
 
       if (process.env.DEBUG_TICKS) {
         console.log(
-          `  ${GREEN}➔ [STATE UPDATE]${RESET} markPrices ➔ ${MAGENTA}${baseToken}${RESET}: ${GREEN}${tick.c}${RESET}`,
-        );
-        console.log(
-          `The current markPrices is as follows :  ${getMarkPrice(baseToken)}`,
+          `  ${GREEN}➔ [ENQUEUED]${RESET} markPrices ➔ ${MAGENTA}${baseToken}${RESET}: ${GREEN}${tick.c}${RESET}`,
         );
         console.log(
           "---------------------------------------------------------------------------------------------------------------",
@@ -191,6 +140,7 @@ export function startBinanceWebSocket(): void {
 
 export function stopBinanceWebSocket(): void {
   isBinanceStopped = true;
+  lastQueuedMarkPrices.clear();
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;

@@ -3,7 +3,6 @@ export const ENGINE_GROUP = "engine-consumer-group";
 export const WORKER_NAME = "engine-worker-1";
 
 export const DefaultMrr = 0.025;
-export const liquidationIntervalMs = 1000;
 export const fundingRate_poller = 60 * 60 * 1000;
 export const SNAPSHOT_INTERVAL_MS = 5 * 60 * 1000;
 export const STREAM_RETRY_BACKOFF_MS = 1000;

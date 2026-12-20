@@ -12,9 +12,9 @@ import {
   setPredictedFundingRate,
 } from "../state/prices";
 import { publishUserSnapshot } from "../state/userSnapshot";
-import { flushDbEvents } from "../streams/publisher";
-import type { DbEventEntry, OrderBook, Position } from "../types";
-import { withEngineLock } from "../utils/engineLock";
+import { enqueueInternalEngineCommand, flushDbEvents } from "../streams/publisher";
+import { ackStreamEntry } from "../streams/replies";
+import type { DbEventEntry, EngineAckClient, OrderBook, Position } from "../types";
 import { forceCloseOrAdlPosition } from "./adl";
 import {
   calculateFundingPayment,
@@ -31,6 +31,7 @@ import {
   SAMPLE_INTERVAL_MS,
 } from "./fundingMath";
 import { drawFromInsuranceFund } from "./insurance";
+import { sweepLiquidations } from "./liquidation";
 
 interface BankruptPosition {
   posKey: string;
@@ -47,39 +48,69 @@ const premiumSamples = new Map<string, PremiumBucket>();
 let fundingSamplerInterval: ReturnType<typeof setInterval> | null = null;
 let fundingHourlyTimeout: ReturnType<typeof setTimeout> | null = null;
 let isFundingPollerStopped = false;
-let isSamplingFunding = false;
+let isQueuingFundingSample = false;
 
-async function recordFundingSample(): Promise<void> {
-  if (getOrderBooksCount() === 0) return;
+export function exportPremiumSamples(): Array<[string, string[]]> {
+  const entries: Array<[string, string[]]> = [];
+  for (const [marketId, bucket] of premiumSamples.entries()) {
+    entries.push([
+      marketId,
+      bucket.samples.map((sample) => sample.toString()),
+    ]);
+  }
+  return entries;
+}
 
-  await withEngineLock(async () => {
-    if (getOrderBooksCount() === 0) return;
-
-    for (const [marketKey, orderbook] of getAllOrderBooks()) {
-      const rawMarkPrice = getMarkPrice(orderbook.baseToken);
-      if (!rawMarkPrice) continue;
-
-      const dSpotPremium = computeSpotPremium(
-        orderbook.lastTradedPrice,
-        rawMarkPrice,
-      );
-      if (!dSpotPremium) continue;
-
-      let bucket = premiumSamples.get(marketKey);
-      if (!bucket) {
-        bucket = createPremiumBucket();
-        premiumSamples.set(marketKey, bucket);
-      }
-
-      const dClamped = pushPremiumSample(bucket, dSpotPremium);
-      // only push depth snapshot to redis if the displayed funding rate actually changed bro
-      const nextRate = dClamped.toFixed(6);
-      if (getPredictedFundingRate(marketKey) !== nextRate) {
-        setPredictedFundingRate(marketKey, nextRate);
-        mirrorOrderBookDepth(marketKey);
+export function restorePremiumSamples(
+  entries: Array<[string, string[]]>,
+): void {
+  premiumSamples.clear();
+  for (const [marketId, rawSamples] of entries) {
+    if (!Array.isArray(rawSamples)) continue;
+    const bucket = createPremiumBucket();
+    for (const raw of rawSamples) {
+      const dSample = safeDecimal(raw);
+      if (dSample) {
+        pushPremiumSample(bucket, dSample);
       }
     }
-  });
+    if (bucket.samples.length > 0) {
+      premiumSamples.set(marketId, bucket);
+    }
+  }
+}
+
+export function clearPremiumSamples(): void {
+  premiumSamples.clear();
+}
+
+export function applyFundingSample(): void {
+  if (getOrderBooksCount() === 0) return;
+
+  for (const [marketKey, orderbook] of getAllOrderBooks()) {
+    const rawMarkPrice = getMarkPrice(orderbook.baseToken);
+    if (!rawMarkPrice) continue;
+
+    const dSpotPremium = computeSpotPremium(
+      orderbook.lastTradedPrice,
+      rawMarkPrice,
+    );
+    if (!dSpotPremium) continue;
+
+    let bucket = premiumSamples.get(marketKey);
+    if (!bucket) {
+      bucket = createPremiumBucket();
+      premiumSamples.set(marketKey, bucket);
+    }
+
+    const dClamped = pushPremiumSample(bucket, dSpotPremium);
+    // only push depth snapshot to redis if the displayed funding rate actually changed bro
+    const nextRate = dClamped.toFixed(6);
+    if (getPredictedFundingRate(marketKey) !== nextRate) {
+      setPredictedFundingRate(marketKey, nextRate);
+      mirrorOrderBookDepth(marketKey);
+    }
+  }
 }
 
 function resolveMarketPremiumRate(
@@ -247,12 +278,17 @@ async function closeBankruptPositions(
   dMarkPrice: Decimal,
   rawPrice: string,
   dbEvents: DbEventEntry[],
+  streamEntryId?: string,
 ): Promise<void> {
   for (const item of bankruptQueue) {
+    const orderId = streamEntryId
+      ? `fund:${streamEntryId}:${item.posKey}`
+      : undefined;
     await forceCloseOrAdlPosition({
       userId: item.userId,
       marketId: item.marketId,
       posKey: item.posKey,
+      orderId,
       qty: item.qty,
       limitPrice: rawPrice,
       adlPrice: dMarkPrice,
@@ -278,102 +314,127 @@ async function closeBankruptPositions(
   }
 }
 
-// runs hourly funding rate settlement across all markets using TWAP samples under the engine lock bro
-export async function fundingRate(): Promise<void> {
+// runs hourly funding rate settlement across all markets inside the engine consumer lock
+export async function runFundingSettlementStep(
+  streamEntryId?: string,
+): Promise<void> {
   if (getOrderBooksCount() === 0) return;
 
-  await withEngineLock(async () => {
-    if (getOrderBooksCount() === 0) return;
+  const dbEvents: DbEventEntry[] = [];
+  let settledAnyMarket = false;
 
-    const dbEvents: DbEventEntry[] = [];
+  // group all positions by marketId once so M markets x P positions stays O(M + P) instead of O(M * P) bro
+  const positionsByMarket = new Map<string, Array<[string, Position]>>();
+  for (const entry of getAllPositions()) {
+    const list = positionsByMarket.get(entry[1].marketId);
+    if (list) {
+      list.push(entry);
+    } else {
+      positionsByMarket.set(entry[1].marketId, [entry]);
+    }
+  }
 
-    // group all positions by marketId once so M markets x P positions stays O(M + P) instead of O(M * P) bro
-    const positionsByMarket = new Map<string, Array<[string, Position]>>();
-    for (const entry of getAllPositions()) {
-      const list = positionsByMarket.get(entry[1].marketId);
-      if (list) {
-        list.push(entry);
-      } else {
-        positionsByMarket.set(entry[1].marketId, [entry]);
-      }
+  for (const [marketKey, orderbook] of getAllOrderBooks()) {
+    const rawPrice = getMarkPrice(orderbook.baseToken);
+    if (!rawPrice) continue;
+
+    const dPerpPrice = safeDecimal(orderbook.lastTradedPrice);
+    const dMarkPrice = safeDecimal(rawPrice);
+    if (!dPerpPrice || dPerpPrice.lte(0) || !dMarkPrice || dMarkPrice.lte(0)) {
+      continue;
     }
 
-    for (const [marketKey, orderbook] of getAllOrderBooks()) {
-      const rawPrice = getMarkPrice(orderbook.baseToken);
-      if (!rawPrice) continue;
+    const dPremiumRate = resolveMarketPremiumRate(
+      marketKey,
+      dPerpPrice,
+      dMarkPrice,
+    );
+    const marketPositions = positionsByMarket.get(marketKey);
+    if (
+      dPremiumRate.eq(0) ||
+      !marketPositions ||
+      marketPositions.length === 0
+    ) {
+      continue;
+    }
 
-      const dPerpPrice = safeDecimal(orderbook.lastTradedPrice);
-      const dMarkPrice = safeDecimal(rawPrice);
-      if (!dPerpPrice || dPerpPrice.lte(0) || !dMarkPrice || dMarkPrice.lte(0)) {
-        continue;
-      }
+    settledAnyMarket = true;
+    const affectedFundingUsers = new Set<string>();
 
-      const dPremiumRate = resolveMarketPremiumRate(
+    const { dTotalCollected, receivers, bankruptQueue } =
+      collectFundingFromPayers(
         marketKey,
-        dPerpPrice,
+        orderbook,
         dMarkPrice,
-      );
-      const marketPositions = positionsByMarket.get(marketKey);
-      if (
-        dPremiumRate.eq(0) ||
-        !marketPositions ||
-        marketPositions.length === 0
-      ) {
-        continue;
-      }
-
-      const affectedFundingUsers = new Set<string>();
-
-      const { dTotalCollected, receivers, bankruptQueue } =
-        collectFundingFromPayers(
-          marketKey,
-          orderbook,
-          dMarkPrice,
-          dPremiumRate,
-          marketPositions,
-          affectedFundingUsers,
-          dbEvents,
-        );
-
-      distributeFundingToReceivers(
-        marketKey,
-        dTotalCollected,
-        receivers,
+        dPremiumRate,
+        marketPositions,
         affectedFundingUsers,
         dbEvents,
       );
 
-      await closeBankruptPositions(
-        bankruptQueue,
-        dMarkPrice,
-        rawPrice,
-        dbEvents,
-      );
+    distributeFundingToReceivers(
+      marketKey,
+      dTotalCollected,
+      receivers,
+      affectedFundingUsers,
+      dbEvents,
+    );
 
-      for (const uid of affectedFundingUsers) {
-        publishUserSnapshot(uid);
-      }
+    await closeBankruptPositions(
+      bankruptQueue,
+      dMarkPrice,
+      rawPrice,
+      dbEvents,
+      streamEntryId,
+    );
+
+    for (const uid of affectedFundingUsers) {
+      publishUserSnapshot(uid);
     }
+  }
 
-    // Flush the entire funding settlement across all markets in one atomic Redis multi() batch.
-    await flushDbEvents(dbEvents);
-  });
+  // Funding debiting pos.margin can push payers below maintenance margin immediately.
+  if (settledAnyMarket) {
+    await sweepLiquidations({ streamEntryId, dbEvents });
+  }
+
+  // Flush the entire funding settlement across all markets in one atomic Redis multi() batch.
+  await flushDbEvents(dbEvents);
 }
 
-// starts the 10s TWAP sampler and hourly UTC-aligned funding settlement poller
+export async function handleFundingSample(
+  streamEntryId: string,
+  clientRead: EngineAckClient,
+): Promise<void> {
+  applyFundingSample();
+  await ackStreamEntry(clientRead, streamEntryId);
+}
+
+export async function handleSettleFunding(
+  streamEntryId: string,
+  clientRead: EngineAckClient,
+): Promise<void> {
+  await runFundingSettlementStep(streamEntryId);
+  await ackStreamEntry(clientRead, streamEntryId);
+}
+
+// schedules 10s TWAP sample and hourly UTC-aligned funding triggers into the engine stream
 export function startFundingRatePoller(): void {
   isFundingPollerStopped = false;
 
   if (!fundingSamplerInterval) {
     fundingSamplerInterval = setInterval(async () => {
-      if (isSamplingFunding || isFundingPollerStopped) return;
-      isSamplingFunding = true;
+      if (isQueuingFundingSample || isFundingPollerStopped) return;
+      isQueuingFundingSample = true;
       try {
-        await recordFundingSample();
+        await enqueueInternalEngineCommand({
+          messageType: "FUNDING_SAMPLE",
+          timestamp: Date.now(),
+        });
       } catch (err) {
-        console.error("[FUNDING] sampler error:", err);
+        console.error("[FUNDING] sampler enqueue error:", err);
       } finally {
-        isSamplingFunding = false;
+        isQueuingFundingSample = false;
       }
     }, SAMPLE_INTERVAL_MS);
   }
@@ -386,9 +447,14 @@ export function startFundingRatePoller(): void {
 
     fundingHourlyTimeout = setTimeout(async () => {
       try {
-        await fundingRate();
+        if (!isFundingPollerStopped) {
+          await enqueueInternalEngineCommand({
+            messageType: "SETTLE_FUNDING",
+            timestamp: Date.now(),
+          });
+        }
       } catch (err) {
-        console.error("[FUNDING] poller error:", err);
+        console.error("[FUNDING] settle enqueue error:", err);
       } finally {
         if (!isFundingPollerStopped) {
           scheduleNextHour();
