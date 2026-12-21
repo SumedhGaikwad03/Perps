@@ -1325,6 +1325,23 @@ describe("10. Additional Order Validation Tests", () => {
 
     expectBadRequest(res.status);
   });
+
+  it("should reject leverage exceeding 20x", async () => {
+    const res = await api.post(
+      "/api/v1/order",
+      {
+        price: "100",
+        qty: "1",
+        side: "BID",
+        marketId,
+        orderType: "LIMIT",
+        leverage: "25",
+      },
+      auth(token1),
+    );
+
+    expectBadRequest(res.status);
+  });
 });
 
 // =====================================================

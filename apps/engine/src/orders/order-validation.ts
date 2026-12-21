@@ -1,4 +1,10 @@
-import { Decimal, clampZero, toDecimalOrZero, type toEngine } from "common";
+import {
+  Decimal,
+  MAX_LEVERAGE,
+  clampZero,
+  toDecimalOrZero,
+  type toEngine,
+} from "common";
 import { getSortedBookPrices } from "../state/orderbooks";
 import type { OrderBook, Position } from "../types";
 
@@ -43,7 +49,8 @@ export function validateOrderParams(
     };
   }
 
-  if (!dLeverage || dLeverage.lte(0)) {
+  // Keep leverage bounded to MAX_LEVERAGE (20x => 5% initial margin > 2.5% DefaultMrr).
+  if (!dLeverage || dLeverage.lte(0) || dLeverage.gt(MAX_LEVERAGE)) {
     return {
       isValid: false,
       error: "INVAILD_LEVERAGE_BRO",

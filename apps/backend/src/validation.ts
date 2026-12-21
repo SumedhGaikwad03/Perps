@@ -1,5 +1,6 @@
 import type { Response } from "express";
 import {
+  MAX_LEVERAGE,
   SUPPORTED_BASE_TOKEN,
   safeDecimal,
   type BaseToken,
@@ -312,6 +313,14 @@ export function validateCreateOrderBody(
   const leverageStr = parsePositiveScalar(leverage);
   if (!leverageStr) {
     return { ok: false, status: 400, message: "Invalid leverage" };
+  }
+  const dLeverage = safeDecimal(leverageStr);
+  if (!dLeverage || dLeverage.gt(MAX_LEVERAGE)) {
+    return {
+      ok: false,
+      status: 400,
+      message: `Leverage cannot exceed ${MAX_LEVERAGE}x`,
+    };
   }
 
   let priceStr: string | undefined;

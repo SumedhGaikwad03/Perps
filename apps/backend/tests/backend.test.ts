@@ -155,6 +155,30 @@ describe("apps/backend validation", () => {
       message: "Invalid price",
     });
 
+    const maxAllowedLev = validateCreateOrderBody({
+      marketId: "mkt-1",
+      qty: "1",
+      side: "BID",
+      orderType: "MARKET",
+      leverage: 20,
+    });
+    expect(maxAllowedLev.ok).toBe(true);
+
+    for (const overLev of [20.01, "21", 50]) {
+      const overMaxLev = validateCreateOrderBody({
+        marketId: "mkt-1",
+        qty: "1",
+        side: "BID",
+        orderType: "MARKET",
+        leverage: overLev,
+      });
+      expect(overMaxLev).toEqual({
+        ok: false,
+        status: 400,
+        message: "Leverage cannot exceed 20x",
+      });
+    }
+
     const cancel = validateCancelOrderInput(
       { orderId: " ord-1 " },
       { marketId: " mkt-1 ", side: "ASK" },

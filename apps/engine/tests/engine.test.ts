@@ -411,6 +411,50 @@ describe("order-validation: params, MARKET multi-level sweeps on $0 lastTradedPr
       new Decimal("2"),
     );
     expect(zeroPriceMarket.isValid).toBe(false);
+
+    const maxLevAllowed = validateOrderParams(
+      {
+        messageType: "CREATE_ORDER",
+        userId: "u1",
+        orderId: "o3",
+        marketId: book.marketId,
+        side: "BID",
+        orderType: "MARKET",
+        timeInForce: "IOC",
+        qty: "1",
+        leverage: "20",
+        reduceOnly: false,
+      },
+      book,
+      new Decimal("1"),
+      null,
+      new Decimal("20"),
+    );
+    expect(maxLevAllowed.isValid).toBe(true);
+
+    const overMaxLev = validateOrderParams(
+      {
+        messageType: "CREATE_ORDER",
+        userId: "u1",
+        orderId: "o4",
+        marketId: book.marketId,
+        side: "BID",
+        orderType: "MARKET",
+        timeInForce: "IOC",
+        qty: "1",
+        leverage: "21",
+        reduceOnly: false,
+      },
+      book,
+      new Decimal("1"),
+      null,
+      new Decimal("21"),
+    );
+    expect(overMaxLev).toEqual({
+      isValid: false,
+      error: "INVAILD_LEVERAGE_BRO",
+      data: " ",
+    });
   });
 
   test("estimates MARKET order sweep margin on $0 lastTradedPrice while skipping self-orders", () => {
