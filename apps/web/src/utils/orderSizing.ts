@@ -1,4 +1,4 @@
-import { Decimal, safeDecimal } from "common";
+import { Decimal, MAX_LEVERAGE, safeDecimal } from "common";
 import type { Market, Position } from "../types";
 
 // shared market filter matching strictly by marketId, falling back to exact symbol only when marketId is missing
@@ -71,7 +71,9 @@ export function calculatePercentageOrderQty(params: {
   if (!dAvail || dAvail.lte(0) || !dPrice || dPrice.lte(0)) return null;
 
   const dLevRaw = safeDecimal(leverage);
-  const dLev = dLevRaw?.gt(1) ? dLevRaw : new Decimal(1);
+  const dLev = dLevRaw?.gt(1)
+    ? Decimal.min(dLevRaw, MAX_LEVERAGE)
+    : new Decimal(1);
   const dCalcQty = dAvail.times(dPct).times(dLev).dividedBy(dPrice);
   return floorToStep(dCalcQty);
 }

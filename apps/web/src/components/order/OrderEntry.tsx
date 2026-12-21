@@ -1,4 +1,4 @@
-import { safeDecimal } from "common";
+import { MAX_LEVERAGE, safeDecimal } from "common";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 import type React from "react";
 import { snapToStep, snapToTick } from "../../utils/format";
@@ -216,7 +216,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
               id="order-leverage-slider"
               type="range"
               min="1"
-              max="50"
+              max={MAX_LEVERAGE}
               step="1"
               disabled={reduceOnly}
               value={leverage}
@@ -225,9 +225,10 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
             />
             <div className="mt-1 flex justify-between text-[10px] text-slate-500 font-mono">
               <span>1x</span>
+              <span>5x</span>
               <span>10x</span>
-              <span>25x</span>
-              <span>50x</span>
+              <span>15x</span>
+              <span>{MAX_LEVERAGE}x</span>
             </div>
           </div>
 

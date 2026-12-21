@@ -185,6 +185,18 @@ describe("apps/web orderSizing & market matching", () => {
     });
     expect(reduceQty).toBe("0.61");
 
+    // Leverage > 20x is capped to MAX_LEVERAGE (20x) during percentage sizing
+    const cappedQty = calculatePercentageOrderQty({
+      pct: 1,
+      stepSize: "0.001",
+      reduceOnly: false,
+      availableBalance: "100",
+      leverage: "50",
+      effectivePrice: 2000,
+    });
+    // 100 * 1 * 20 / 2000 = 1.000
+    expect(cappedQty).toBe("1.000");
+
     const check = getReduceOnlyValidationState({
       reduceOnly: true,
       side: "BID",

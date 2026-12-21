@@ -1,4 +1,4 @@
-import { Decimal, safeDecimal, toDecimalOrZero } from "common";
+import { Decimal, MAX_LEVERAGE, safeDecimal, toDecimalOrZero } from "common";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { getApiErrorMessage, orderService } from "../../services/api";
@@ -112,7 +112,9 @@ export function useOrderForm(selectedPrice?: string | null) {
 
   const dQty = safeDecimal(qty) ?? new Decimal(0);
   const dRawLev = safeDecimal(leverage);
-  const dLev = dRawLev?.gt(0) ? dRawLev : new Decimal(1);
+  const dLev = dRawLev?.gt(0)
+    ? Decimal.min(dRawLev, MAX_LEVERAGE)
+    : new Decimal(1);
 
   const dNotional = dEffectivePrice.times(dQty);
   const dInitialMargin = reduceOnly
@@ -187,6 +189,10 @@ export function useOrderForm(selectedPrice?: string | null) {
     }
     if (!dQty.gt(0)) {
       setError("Quantity must be greater than 0.");
+      return;
+    }
+    if (!dRawLev || dRawLev.lte(0) || dRawLev.gt(MAX_LEVERAGE)) {
+      setError(`Leverage must be between 1x and ${MAX_LEVERAGE}x.`);
       return;
     }
     if (orderType === "LIMIT" && !dInputPrice?.gt(0)) {
