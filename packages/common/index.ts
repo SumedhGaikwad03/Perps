@@ -5,6 +5,9 @@ import Decimal from "decimal.js";
 // own internal reserve account id shared across backend and engine
 export const INSURANCE_FUND_USER_ID = "exchange_insurance_fund" as const;
 
+// 20x leverage = 5% initial margin, staying 2x above DefaultMrr (2.5%) so new positions cannot open underwater
+export const MAX_LEVERAGE = 20 as const;
+
 export { Decimal };
 
 // Parses numeric input into a finite Decimal, returning null on empty or malformed values.
