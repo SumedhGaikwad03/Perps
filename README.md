@@ -1,8 +1,8 @@
 # Perps Trading Platform
 
-A high-performance, event-driven decentralized perpetual futures exchange built with **TypeScript**, **Bun**, **Turborepo**, **Express**, **Redis Streams**, **PostgreSQL** ([Prisma ORM](https://www.prisma.io)), and **React** (Vite + Tailwind CSS).
+A high-performance, event-driven perpetual futures exchange built with **TypeScript**, **Bun**, **Turborepo**, **Express**, **Redis Streams**, **PostgreSQL** ([Prisma ORM](https://www.prisma.io)), and **React** (Vite + Tailwind CSS).
 
-For complete, production-grade technical and architectural documentation, refer to the [docs/](file:///c:/Users/777su/Desktop/Perps_Project/Perps/docs/README.md) directory.
+For complete technical and architectural documentation, refer to the [docs/](docs/README.md) directory.
 
 ---
 
@@ -24,9 +24,9 @@ For complete, production-grade technical and architectural documentation, refer 
             ▼                                           │
 ┌───────────────────────────────────────────────────────┴───────────┐
 │                           Redis 7 Server                          │
-│   Streams: 'engine' | 'to-backend' | 'db-events'                  │
+│   Streams: 'engine' | 'db-events'                                 │
 │   Hashes:  market:*:depth | user:*:balances | user:*:open_orders  │
-│   PubSub:  pub:depth:* | pub:trades:* | pub:user:*                │
+│   PubSub:  pub:depth:* | pub:trades:* | pub:user:* | pub:backend:*│
 └───────────▲───────────────────────────────────────────▲───────────┘
             │ xReadGroup                                │ xAdd
             ▼                                           │
@@ -46,20 +46,18 @@ For complete, production-grade technical and architectural documentation, refer 
 ## Applications & Packages
 
 ### Applications (`apps/`)
-* **[apps/backend](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/backend/README.md)**: Express REST API server providing user authentication, order submission via Redis loopback, collateral on-ramp/off-ramp, and cached orderbook queries.
-* **[apps/engine](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/engine/README.md)**: Deterministic in-memory matching engine, risk manager, liquidation sweeper (1s interval), hourly funding settlements, and Binance mark price oracle.
-* **[apps/ws](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/ws/README.md)**: Real-time WebSocket streaming gateway bridging Redis Pub/Sub channels (`depth`, `trades`, `user`) to browsers.
-* **[apps/db-events](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/db-events/README.md)**: Background consumer group worker persisting trade fills, orders, positions, and balances to PostgreSQL.
-* **[apps/web](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/web/README.md)**: Vite + React institutional trading terminal with multi-page navigation (`/live`, `/markets`, `/portfolio`), TradingView candlestick charts driven by perpetual trade fills, smart Reduce Only position exit controls, real-time portfolio risk utilization meter, and L2 orderbook ladders.
-* **[apps/tests](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/tests/README.md)**: 24-suite integration test harness executing end-to-end multi-party trading simulations.
-* **[apps/docs](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/docs/README.md)**: Next.js documentation portal scaffold.
+* **[apps/backend](apps/backend/README.md)**: Express REST API server providing user authentication, order submission via per-instance Redis Pub/Sub loopback, collateral on-ramp/off-ramp, and cached orderbook/candle/trade queries.
+* **[apps/engine](apps/engine/README.md)**: Deterministic in-memory matching engine, risk manager, liquidation sweeper (1s interval), hourly funding settlements, and Binance mark price oracle.
+* **[apps/ws](apps/ws/README.md)**: Real-time WebSocket streaming gateway bridging Redis Pub/Sub channels (`depth`, `trades`, `markPrice`, `user`) to browsers.
+* **[apps/db-events](apps/db-events/README.md)**: Background consumer group worker persisting trade fills, orders, positions, and balances to PostgreSQL.
+* **[apps/web](apps/web/README.md)**: Vite + React trading terminal with multi-page navigation (`/live`, `/markets`, `/portfolio`), TradingView candlestick charts backed by historical fills, Reduce Only position exit controls, real-time portfolio risk metrics, and L2 orderbook ladders.
+* **[apps/bots](apps/bots/README.md)**: Automated market-maker and retail taker liquidity bots for local trading simulation.
+* **[apps/tests](apps/tests/README.md)**: End-to-end integration test harness executing multi-party trading simulations.
 
 ### Shared Packages (`packages/`)
-* **[packages/common](file:///c:/Users/777su/Desktop/Perps_Project/Perps/packages/common/README.md)**: Shared TypeScript types, domain models, and Redis event payload contracts.
-* **[packages/db](file:///c:/Users/777su/Desktop/Perps_Project/Perps/packages/db/README.md)**: PostgreSQL Prisma 7 schema, migrations, and `@prisma/adapter-pg` client.
-* **[packages/eslint-config](file:///c:/Users/777su/Desktop/Perps_Project/Perps/packages/eslint-config/README.md)**: Monorepo ESLint configurations.
-* **[packages/typescript-config](file:///c:/Users/777su/Desktop/Perps_Project/Perps/packages/typescript-config/package.json)**: Shared tsconfig presets.
-* **[packages/ui](file:///c:/Users/777su/Desktop/Perps_Project/Perps/packages/ui/package.json)**: Shared React UI components.
+* **[packages/common](packages/common/README.md)**: Shared TypeScript domain types, Decimal helpers, Redis/WS channel helpers, and event/stream contracts.
+* **[packages/db](packages/db/README.md)**: PostgreSQL Prisma 7 schema, lazy client initialization (`requireDb()`), and `@prisma/adapter-pg` client.
+* **[packages/typescript-config](packages/typescript-config/package.json)**: Shared Bun `tsconfig` preset (`@repo/typescript-config/bun.json`).
 
 ---
 
@@ -67,44 +65,47 @@ For complete, production-grade technical and architectural documentation, refer 
 
 ### 1. Prerequisites
 * [Bun v1.4.3+](https://bun.com)
-* PostgreSQL 16 (Port 5432)
-* Redis 7 (Port 6379)
+* PostgreSQL 16 (`localhost:5435` for local Docker setup)
+* Redis 7 (`localhost:6379`)
 
-### 2. Installation & Migrations
+### 2. Installation & Schema Sync
 ```bash
 # Install dependencies across all workspaces
 bun install
 
-# Apply database migrations
-cd packages/db
-bunx prisma migrate dev --name init
-bunx prisma generate
-cd ../..
+# Push Prisma schema to PostgreSQL and generate client
+bun run --cwd packages/db db:push
+bun run --cwd packages/db db:generate
+
+# Optionally seed local bot accounts
+bun run --cwd apps/bots seed
 ```
 
 ### 3. Launching Services
-Run the following in separate terminals:
+Start the full stack together with the monorepo runner (`scripts/start-all.ts`), which starts `perps-redis`/`perps-postgres` if needed and launches all services:
 ```bash
-# 1. Matching Engine
-cd apps/engine && bun run index.ts
+# Single terminal runner (supports --verbose or --no-bots)
+bun run start
 
-# 2. DB Events Worker
-cd apps/db-events && bun run index.ts
+# Or open each service in its own Windows Terminal tab
+bun run start:tabs
+```
 
-# 3. REST Backend
-cd apps/backend && bun run index.ts
-
-# 4. WebSocket Gateway
-cd apps/ws && bun run index.ts
-
-# 5. Web Frontend
-cd apps/web && bun run dev
+Or run services individually in separate terminals:
+```bash
+bun run --cwd apps/engine index.ts
+bun run --cwd apps/db-events index.ts
+bun run --cwd apps/backend index.ts
+bun run --cwd apps/ws index.ts
+bun run --cwd apps/web dev
+bun run --cwd apps/bots index.ts
 ```
 
 ---
 
 ## Monorepo Commands
 
+* **Start all services**: `bun run start` (`scripts/start-all.ts`)
 * **Build all**: `bun run build`
 * **Type check all**: `bun run check-types`
 * **Lint all**: `bun run lint`
@@ -114,11 +115,11 @@ cd apps/web && bun run dev
 
 ## Detailed Documentation Directory
 
-For complete guides, schemas, and specifications, explore [docs/](file:///c:/Users/777su/Desktop/Perps_Project/Perps/docs/README.md):
-* [Architecture & Request Lifecycle](file:///c:/Users/777su/Desktop/Perps_Project/Perps/docs/architecture/SYSTEM_OVERVIEW.md)
-* [REST API Reference](file:///c:/Users/777su/Desktop/Perps_Project/Perps/docs/api/REST_API_REFERENCE.md)
-* [WebSocket Protocol](file:///c:/Users/777su/Desktop/Perps_Project/Perps/docs/api/WEBSOCKET_API.md)
-* [Trading Lifecycle & Risk Engine](file:///c:/Users/777su/Desktop/Perps_Project/Perps/docs/trading/TRADING_LIFECYCLE.md)
-* [Redis Topology & Events](file:///c:/Users/777su/Desktop/Perps_Project/Perps/docs/infrastructure/REDIS_ARCHITECTURE.md)
-* [Database Schema & Models](file:///c:/Users/777su/Desktop/Perps_Project/Perps/docs/infrastructure/DATABASE_SCHEMA.md)
-* [Local Setup & Deployment](file:///c:/Users/777su/Desktop/Perps_Project/Perps/docs/development/SETUP.md)
+For guides, schemas, and specifications, explore [docs/](docs/README.md):
+* [Architecture & Request Lifecycle](docs/architecture/SYSTEM_OVERVIEW.md)
+* [REST API Reference](docs/api/REST_API_REFERENCE.md)
+* [WebSocket Protocol](docs/api/WEBSOCKET_API.md)
+* [Trading Lifecycle & Risk Engine](docs/trading/TRADING_LIFECYCLE.md)
+* [Redis Topology & Events](docs/infrastructure/REDIS_ARCHITECTURE.md)
+* [Database Schema & Models](docs/infrastructure/DATABASE_SCHEMA.md)
+* [Local Setup & Deployment](docs/development/SETUP.md)

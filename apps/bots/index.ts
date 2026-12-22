@@ -32,7 +32,7 @@ async function main() {
 	} catch (err) {
 		console.error("Failed to fetch markets:", getErrorMessage(err));
 		process.exit(1);
-	}
+	} 
 
 	if (markets.length === 0) {
 		console.log("No markets found in database, exiting.");
@@ -44,6 +44,7 @@ async function main() {
 	const allMmBots: MarketMakerBot[] = [];
 	const takerBots: TakerBot[] = [];
 
+	// this gives an marketMakerBot for each market here 
 	for (const m of markets) {
 		const mm = new MarketMakerBot(
 			mmClient,

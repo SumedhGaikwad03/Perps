@@ -61,7 +61,6 @@ export function roundToIncrement(
 	if (!dVal) {
 		return new Decimal(0).toFixed(decimals);
 	}
-
 	const dRounded = dVal
 		.div(dInc)
 		.toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
@@ -71,12 +70,15 @@ export function roundToIncrement(
 }
 
 export async function fetchActiveMarkets(): Promise<BotMarket[]> {
+
 	const res = await axios.get<{ data?: BotMarket[] }>(
+
 		`${API_BASE_URL}/markets`,
 		{
 			timeout: 8000,
 		},
 	);
+
 	return res.data?.data ?? [];
 }
 
@@ -90,6 +92,7 @@ export class ExchangeClient {
 	private inflightOnRamp: Promise<unknown> | null = null;
 
 	constructor(public token: string) {
+
 		this.api = axios.create({
 			baseURL: API_BASE_URL,
 			headers: {
@@ -99,6 +102,7 @@ export class ExchangeClient {
 			},
 			timeout: 8000,
 		});
+
 	}
 
 	async placeOrder(params: {
@@ -114,14 +118,19 @@ export class ExchangeClient {
 		// clear live cache whenever an order mutates account state so maxAgeMs stays fresh
 		this.cachedLiveState = null;
 		try {
+
 			return await this.api.post<PlaceOrderResponse>("/order", {
 				...params,
-				leverage: params.leverage || "10",
-				timeInForce: params.timeInForce || "GTC",
-				reduceOnly: params.reduceOnly || false,
+				leverage: params.leverage || "10" ,
+				timeInForce: params.timeInForce || "GTC" ,
+				reduceOnly: params.reduceOnly || false ,
+
 			});
-		} finally {
+		} 
+		finally {
+
 			this.cachedLiveState = null;
+
 		}
 	}
 

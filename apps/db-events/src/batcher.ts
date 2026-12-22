@@ -50,20 +50,24 @@ export function isTransientDbError(error: unknown): boolean {
   return TRANSIENT_NETWORK_PATTERNS.some((pattern) => msg.includes(pattern));
 }
 
+// this part pushes the ack for the commits 
 function collectCommittedAckIds(plan: CoalescedBatchPlan): string[] {
   const ackIds = [...plan.malformedIds];
 
   for (const item of plan.structuralEvents) {
     ackIds.push(item.id, ...item.supersededIds);
   }
+
   for (const pos of plan.positionLatest.values()) {
     ackIds.push(pos.id, ...pos.supersededIds);
   }
+
   for (const wallet of plan.walletLatest.values()) {
     ackIds.push(wallet.id, ...wallet.supersededIds);
   }
 
   return ackIds;
+
 }
 
 // executes structural events first, then final coalesced position and wallet snapshots inside one tx

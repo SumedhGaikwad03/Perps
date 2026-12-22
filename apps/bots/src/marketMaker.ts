@@ -7,11 +7,13 @@ import {
 } from "./client";
 import { MM_CONFIG } from "./config";
 
+// minimal resting quote tracked per ladder level
 export interface ActiveQuote {
 	id: string;
 	price: string;
 }
 
+// one planned level update (target order params plus optional old quote to cancel)
 export interface QuoteTask {
 	level: number;
 	side: "BID" | "ASK";
@@ -49,9 +51,9 @@ export function buildQuoteTasks(params: {
 	for (let i = 1; i <= levels; i++) {
 		const offset = baseSpreadPercent / 2 + (i - 1) * levelSpacing;
 		const targetBidPrice = roundToIncrement(
-			centerPrice * (1 - offset),
-			tickSize,
-			1,
+			centerPrice * (1 - offset) ,
+			tickSize ,
+			1 ,
 		);
 		const targetAskPrice = roundToIncrement(
 			centerPrice * (1 + offset),
@@ -91,28 +93,38 @@ export function buildQuoteTasks(params: {
 }
 
 export class MarketMakerBot {
+	// remember the last mark price we quoted at so we skip tiny noise under 6 bps
 	private lastQuotePrice = 0;
+	// timestamp of the last /user/live open-order sync so we reconcile every 60s
 	private lastReconcileTime = 0;
+	// simple lock so rapid ws mark ticks dont run overlapping quote updates
 	private isProcessing = false;
+	// store only the newest tick while busy so sharp moves still catch up right after
 	private pendingPrice: number | null = null;
+	// hold the active quote run promise so shutdown can wait for it to finish
 	private inflightPromise: Promise<void> | null = null;
 
-	// track active resting quotes per level (1..N) so both sides stay populated
+	// track active resting bid quotes per level (1..N) in RAM so both sides stay populated
 	private activeBids = new Map<number, ActiveQuote>();
+	// track active resting ask quotes per level (1..N) in RAM alongside bids
 	private activeAsks = new Map<number, ActiveQuote>();
 
 	constructor(
+		// shared http client holding the bot jwt and throttled /user/live cache
 		private client: ExchangeClient,
 		public marketId: string,
 		public symbol: string,
 		public baseToken: string,
 		public tickSize = "1",
 		public stepSize = "0.001",
+		// starting size at level 1 before scaling deeper levels by 1.25x
 		private baseQty = 0.15,
 	) {}
 
+	// shared helper to delete matching quotes across both bid and ask maps without repeating loops
 	private removeQuotesWhere(
 		predicate: (quote: ActiveQuote) => boolean,
+		// set true when removing one specific orderId so we stop right away instead of scanning everything
 		stopOnFirst = false,
 	): void {
 		for (const activeMap of [this.activeBids, this.activeAsks]) {
@@ -125,6 +137,7 @@ export class MarketMakerBot {
 		}
 	}
 
+	// skip small 1-tick noise unless we have missing ladder levels or price moved >= 6 bps
 	private shouldRequote(markPrice: number): boolean {
 		const hasMissingLevels =
 			this.activeBids.size < MM_CONFIG.levels ||
@@ -146,13 +159,14 @@ export class MarketMakerBot {
 	getActiveQuoteCounts(): { bids: number; asks: number } {
 		return { bids: this.activeBids.size, asks: this.activeAsks.size };
 	}
-
+	// wait until any active quote pass (and queued pendingPrice replay) finishes before shutdown
 	async waitForIdle(): Promise<void> {
 		while (this.inflightPromise) {
 			await this.inflightPromise;
 		}
 	}
 
+	// handles incoming ws mark-price ticks, prevents concurrent runs, and replays the newest queued tick
 	async onMarkPriceUpdate(markPrice: number): Promise<void> {
 		if (!Number.isFinite(markPrice) || markPrice <= 0) return;
 
