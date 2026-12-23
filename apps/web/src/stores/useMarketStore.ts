@@ -10,11 +10,13 @@ interface MarketState {
   trades: TradeFill[];
   markPrice: string;
   insuranceFundBalance: string;
+  wsConnected: boolean;
   setMarkets: (markets: Market[], initialMarketSymbolOrId?: string) => void;
   setActiveMarket: (market: Market) => void;
   setOrderbook: (data: Partial<OrderbookData>) => void;
   addTrades: (trades: TradeFill[]) => void;
   setMarkPrice: (price: string) => void;
+  setWsConnected: (connected: boolean) => void;
   addMarket: (market: Market) => void;
   fetchMarkets: () => Promise<Market[]>;
   fetchDepth: (marketId: string) => Promise<void>;
@@ -29,6 +31,7 @@ export const useMarketStore = create<MarketState>((set, get) => ({
   trades: [],
   markPrice: "0",
   insuranceFundBalance: "0",
+  wsConnected: false,
 
   setMarkets: (markets, initialMarketSymbolOrId) => {
     let marketToLoad: Market | null = null;
@@ -254,6 +257,11 @@ export const useMarketStore = create<MarketState>((set, get) => ({
   // skip no-op re-renders if price didn't move
   setMarkPrice: (price) =>
     set((state) => (state.markPrice === price ? state : { markPrice: price })),
+
+  setWsConnected: (connected) =>
+    set((state) =>
+      state.wsConnected === connected ? state : { wsConnected: connected },
+    ),
 
   fetchInsuranceFund: async () => {
     try {

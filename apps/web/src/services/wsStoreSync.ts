@@ -49,24 +49,24 @@ export class WsStoreSync {
     this.client.onOpen(() => {
       const isReconnect = this.hasOpenedOnce;
       this.hasOpenedOnce = true;
+      useMarketStore.getState().setWsConnected(true);
 
       const token = useAuthStore.getState().user?.token;
       if (token) {
         this.client.send({ action: "auth", token });
+        // hydrate on initial open as well so persisted reloads recover wallet/positions immediately
+        void useUserStore.getState().fetchLiveUser();
       }
       if (this.currentSymbol) {
         this.subscribeToMarket(this.currentSymbol);
       }
 
-      // reconcile missed snapshots via REST whenever the socket recovers after a disconnect
+      // reconcile missed market snapshots via REST whenever the socket recovers after a disconnect
       if (isReconnect) {
         const activeMarket = useMarketStore.getState().activeMarket;
         if (activeMarket) {
           void useMarketStore.getState().fetchDepth(activeMarket.id);
           void useMarketStore.getState().fetchRecentTrades(activeMarket.id);
-        }
-        if (token) {
-          void useUserStore.getState().fetchLiveUser();
         }
       }
     });
@@ -76,6 +76,7 @@ export class WsStoreSync {
     });
 
     this.client.onClose(() => {
+      useMarketStore.getState().setWsConnected(false);
       this.clearPendingBuffers();
     });
 

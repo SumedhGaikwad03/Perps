@@ -19,6 +19,7 @@ import { marketService } from "./services/api";
 import { wsStoreSync } from "./services/wsStoreSync";
 import { useAuthStore } from "./stores/useAuthStore";
 import { useMarketStore } from "./stores/useMarketStore";
+import { useUserStore } from "./stores/useUserStore";
 import type { Market } from "./types";
 
 function getPageFromPath(pathname: string): "live" | "markets" | "portfolio" {
@@ -52,6 +53,7 @@ export const App: React.FC = () => {
   const setActiveMarket = useMarketStore((s) => s.setActiveMarket);
   const markets = useMarketStore((s) => s.markets);
   const insuranceFundBalance = useMarketStore((s) => s.insuranceFundBalance);
+  const wsConnected = useMarketStore((s) => s.wsConnected);
   const { isAuthModalOpen, closeAuthModal } = useAuthStore();
 
   const handleNavigate = useCallback(
@@ -110,7 +112,14 @@ export const App: React.FC = () => {
 
   // Bootstrap persisted session check + initial markets and WS gateway once on mount
   useEffect(() => {
-    void useAuthStore.getState().verifySession();
+    void useAuthStore
+      .getState()
+      .verifySession()
+      .then(() => {
+        if (useAuthStore.getState().isAuthenticated) {
+          void useUserStore.getState().fetchLiveUser();
+        }
+      });
 
     async function init() {
       const requestedMarket =
@@ -281,7 +290,7 @@ export const App: React.FC = () => {
       )}
 
       <StatusFooter
-        wsConnected={wsStoreSync.isConnected()}
+        wsConnected={wsConnected}
         onOpenArchitecture={() => setIsArchitectureOpen(true)}
       />
 
@@ -290,7 +299,7 @@ export const App: React.FC = () => {
       <ArchitectureModal
         isOpen={isArchitectureOpen}
         onClose={() => setIsArchitectureOpen(false)}
-        wsConnected={wsStoreSync.isConnected()}
+        wsConnected={wsConnected}
         insuranceFundBalance={insuranceFundBalance}
       />
       <CreateMarketModal

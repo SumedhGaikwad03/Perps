@@ -11,8 +11,7 @@ import {
   Wallet,
 } from "lucide-react";
 import type React from "react";
-import { useEffect, useState } from "react";
-import { wsStoreSync } from "../../services/wsStoreSync";
+import { useEffect } from "react";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useMarketStore } from "../../stores/useMarketStore";
 
@@ -33,6 +32,7 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const markets = useMarketStore((s) => s.markets);
   const fetchInsuranceFund = useMarketStore((s) => s.fetchInsuranceFund);
+  const wsConnected = useMarketStore((s) => s.wsConnected);
   const {
     user,
     wallet,
@@ -43,20 +43,14 @@ export const Header: React.FC<HeaderProps> = ({
     openAuthModal,
   } = useAuthStore();
 
-  const [wsConnected, setWsConnected] = useState(() => wsStoreSync.isConnected());
-
-  // Poll the exchange reserve balance every 10s and mirror WS link state cleanly
+  // Poll the exchange reserve balance every 10s cleanly
   useEffect(() => {
     void fetchInsuranceFund();
     const reserveTimer = setInterval(() => {
       void fetchInsuranceFund();
     }, 10000);
-    const wsTimer = setInterval(() => {
-      setWsConnected(wsStoreSync.isConnected());
-    }, 1500);
     return () => {
       clearInterval(reserveTimer);
-      clearInterval(wsTimer);
     };
   }, [fetchInsuranceFund]);
 
