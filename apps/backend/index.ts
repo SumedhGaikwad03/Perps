@@ -17,6 +17,13 @@ import {
   initLoopback,
 } from "./src/services/loopback";
 import { closeRedis, connectRedis } from "./src/services/redis";
+// [DEMO - ISOLATED] Optional 1-click demo route & cleanup worker imports
+import { demoRouter } from "./src/demo/routes";
+import {
+  startDemoCleanupWorker,
+  stopDemoCleanupWorker,
+} from "./src/demo/service";
+// [/DEMO]
 import { authRouter } from "./src/routes/auth";
 import { collateralRouter } from "./src/routes/collateral";
 import { healthRouter } from "./src/routes/health";
@@ -61,6 +68,9 @@ app.use(express.json());
 app.use(healthRouter);
 app.use("/api/v1", healthRouter);
 app.use("/api/v1", authRouter);
+// [DEMO - ISOLATED] Mounts POST /api/v1/demo-login separately from core authRouter
+app.use("/api/v1", demoRouter);
+// [/DEMO]
 app.use("/api/v1", orderRouter);
 app.use("/api/v1", marketRouter);
 app.use("/api/v1", collateralRouter);
@@ -83,6 +93,9 @@ async function startServer(): Promise<void> {
   getAdminSecret();
   requireDb();
   await Promise.all([connectRedis(), initLoopback()]);
+  // [DEMO - ISOLATED] Periodic cleanup worker for expired demo accounts
+  startDemoCleanupWorker();
+  // [/DEMO]
 
   const server = await new Promise<ReturnType<typeof app.listen>>(
     (resolve, reject) => {
@@ -99,6 +112,9 @@ async function startServer(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[Backend] Received ${signal}, shutting down...`);
+    // [DEMO - ISOLATED] Stop demo cleanup interval on shutdown
+    stopDemoCleanupWorker();
+    // [/DEMO]
 
     // stop accepting new requests, let active loopback promises settle, then close redis
     await new Promise<void>((resolve) => {

@@ -1,7 +1,11 @@
+// [DEMO - ISOLATED] Helpers to reserve demo_ prefix & expire demo sessions
+import { isDemoUsername } from "common";
 import { prisma } from "db";
 import { Router } from "express";
 import jwt from "jsonwebtoken";
 import { getJwtSecret } from "../config";
+import { isDemoExpired } from "../demo/service";
+// [/DEMO]
 import { authMiddleware } from "../middleware/auth";
 import {
   isPrismaUniqueError,
@@ -18,6 +22,12 @@ authRouter.post("/signup", async (req, res) => {
     return sendError(res, parsed.status, parsed.message);
   }
   const { username, password } = parsed.data;
+
+  // [DEMO - ISOLATED] Reserve demo_ prefix so real users cannot collide with demo cleanup
+  if (isDemoUsername(username)) {
+    return sendError(res, 400, "Username prefix 'demo_' is reserved");
+  }
+  // [/DEMO]
 
   // fast duplicate check before paying the password hash cost
   const userExist = await prisma.user.findUnique({
@@ -91,10 +101,25 @@ authRouter.post("/signin", async (req, res) => {
 
 // verifies JWT session against Postgres so client auto-logs out after DB resets or deleted users
 authRouter.get("/me", authMiddleware, async (req, res) => {
-  return resolveMeSession(req.userId, res, (id) =>
-    prisma.user.findUnique({
+  return resolveMeSession(req.userId, res, async (id) => {
+    const user = await prisma.user.findUnique({
       where: { id },
-      select: { id: true, username: true },
-    }),
-  );
+      select: {
+        id: true,
+        username: true,
+        createdAt: true,
+        wallet: { select: { id: true } },
+      },
+    });
+    if (!user) return null;
+    // [DEMO - ISOLATED] Invalidate expired or purged demo_* sessions with 401
+    if (
+      isDemoUsername(user.username) &&
+      (!user.wallet || isDemoExpired(user.username, user.createdAt))
+    ) {
+      return null;
+    }
+    // [/DEMO]
+    return { id: user.id, username: user.username };
+  });
 });
