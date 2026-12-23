@@ -1,4 +1,7 @@
 import Decimal from "decimal.js";
+// [DEMO - ISOLATED] Optional demo account types
+import type { DemoUserPurgedPayload, PurgeDemoUserCommand } from "./demo";
+// [/DEMO]
 
 // lets start to make the common types in the engine and the data base for communication
 
@@ -158,6 +161,9 @@ export type toEngine =  {
 
         timestamp: number,
     }
+    // [DEMO - ISOLATED]
+    | PurgeDemoUserCommand
+    // [/DEMO]
 
 
     export type EngineResponseStatus = "SUCCESS" | "REJECTED"
@@ -233,7 +239,10 @@ export interface PositionBankruptPayload {
     POSITION_BANKRUPT : PositionBankruptPayload,
     ORDER_ACCEPTED: OrderAcceptedPayload,
     POSITION_UPDATED : PositionUpdatePayload,
-    WALLET_UPDATE : WalletTransactionPayload
+    WALLET_UPDATE : WalletTransactionPayload,
+    // [DEMO - ISOLATED]
+    DEMO_USER_PURGED : DemoUserPurgedPayload
+    // [/DEMO]
 
  }
 
@@ -300,6 +309,9 @@ export function getErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+// [DEMO - ISOLATED] Re-export isolated demo constants & helpers
+export * from "./demo";
+// [/DEMO]
 export * from "./ws-protocol";
 
 
