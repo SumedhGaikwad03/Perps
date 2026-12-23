@@ -1,6 +1,9 @@
 import type * as Payloads from "common";
 import type { Prisma } from "db";
 import type { EventHandlerMap } from "../types";
+// [DEMO - ISOLATED] Optional demo purge DB handler
+import { handleDemoUserPurged } from "./demo";
+// [/DEMO]
 import { handleOrderAccepted, handleOrderCancelled } from "./orders";
 import {
   handlePositionBankrupt,
@@ -18,6 +21,9 @@ export const eventHandlers: EventHandlerMap = {
   POSITION_BANKRUPT: handlePositionBankrupt,
   ORDER_ACCEPTED: handleOrderAccepted,
   WALLET_UPDATE: handleWalletUpdate,
+  // [DEMO - ISOLATED] Removes expired demo wallet/position/unfilled orders
+  DEMO_USER_PURGED: handleDemoUserPurged,
+  // [/DEMO]
 };
 
 export async function processEvent<K extends Payloads.dbEvent>(

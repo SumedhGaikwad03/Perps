@@ -1,4 +1,7 @@
 import { getErrorMessage, type toEngine } from "common";
+// [DEMO - ISOLATED] Redundant optional demo cleanup handler
+import { handlePurgeDemoUser } from "../demo/cleanup";
+// [/DEMO]
 import {
   ENGINE_GROUP,
   STREAM_KEY,
@@ -124,6 +127,13 @@ export async function executeEngineCommand(
     await handleSettleFunding(entryId, clientRead);
     return;
   }
+
+  // [DEMO - ISOLATED] Redundant optional demo account purge command
+  if (command.messageType === "PURGE_DEMO_USER") {
+    await handlePurgeDemoUser(command, entryId, clientRead);
+    return;
+  }
+  // [/DEMO]
 }
 
 export async function startEngineConsumer(

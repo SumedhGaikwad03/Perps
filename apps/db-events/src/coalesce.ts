@@ -1,4 +1,7 @@
 import type * as Payloads from "common";
+// [DEMO - ISOLATED] Clears superseded snapshots when a demo account is purged
+import { clearStaleDemoSnapshots } from "./handlers/demo";
+// [/DEMO]
 import type {
   CoalescedBatchPlan,
   CoalescedEntry,
@@ -15,6 +18,9 @@ const SUPPORTED_EVENT_TYPES = new Set<Payloads.dbEvent>([
   "POSITION_BANKRUPT",
   "ORDER_ACCEPTED",
   "WALLET_UPDATE",
+  // [DEMO - ISOLATED]
+  "DEMO_USER_PURGED",
+  // [/DEMO]
 ]);
 
 function isNonEmptyString(value: unknown): value is string {
@@ -52,6 +58,10 @@ function validateParsedEvent(
       );
     case "ORDER_CANCELLED":
       return isNonEmptyString(raw.orderId);
+    // [DEMO - ISOLATED]
+    case "DEMO_USER_PURGED":
+      return isNonEmptyString(raw.userId);
+    // [/DEMO]
     case "TRADE_EXECUTED":
       return (
         isNonEmptyString(raw.takerOrderId) &&
@@ -151,7 +161,16 @@ export function coalesceStreamBatch(
         liquidatedStaleIds = [...stalePos.supersededIds, stalePos.id];
         positionLatest.delete(posKey);
       }
+    // [DEMO - ISOLATED] Supersede prior wallet/position snapshots for purged demo user
+    } else if (eventType === "DEMO_USER_PURGED") {
+      const { userId } = parsedRaw as { userId: string };
+      liquidatedStaleIds = clearStaleDemoSnapshots(
+        userId,
+        walletLatest,
+        positionLatest,
+      );
     }
+    // [/DEMO]
 
     const typedPayload = parsedRaw as unknown as Payloads.DbEventPayloadMap[typeof eventType];
     const typedEntry = {

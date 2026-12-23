@@ -149,6 +149,13 @@ export function getAllBalances(): IterableIterator<[string, UserBalance]> {
   return Balances.entries();
 }
 
+// [DEMO - ISOLATED] Used only by src/demo/cleanup.ts to remove purged demo balances from RAM
+export function deleteBalance(userId: string): boolean {
+  dirtyBalanceUsers.delete(userId);
+  return Balances.delete(userId);
+}
+// [/DEMO]
+
 export function clearBalances(): void {
   Balances.clear();
   dirtyBalanceUsers.clear();
