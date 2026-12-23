@@ -1,0 +1,94 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  ci:
+    name: Typecheck, Lint, Build & Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.3"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Generate Prisma client
+        env:
+          # prisma.config.ts validates DATABASE_URL presence during client generation (no DB connection made).
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/perps_db
+        run: bun run --cwd packages/db db:generate
+
+      - name: Typecheck monorepo
+        run: bun run check-types
+
+      - name: Lint monorepo
+        run: bun run lint
+
+      - name: Lint deployment configs
+        run: bunx biome check deploy/ecosystem.config.cjs deploy/ecosystem.bots.config.cjs
+
+      - name: Build web frontend
+        run: bun run build
+
+      - name: Run workspace unit tests
+        # Exclude apps/tests (requires live Postgres/Redis/services) and scripts/browser_test.ts (requires Vite + Chrome).
+        run: |
+          bun test --cwd apps/backend
+          bun test --cwd apps/web
+          bun test --cwd apps/ws
+          bun test --cwd apps/engine
+          bun test --cwd apps/db-events
+          bun test --cwd apps/bots
+
+  deploy:
+    name: Deploy to Oracle VM
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy over SSH
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_PORT: ${{ secrets.ORACLE_PORT }}
+          ORACLE_APP_DIR: ${{ secrets.ORACLE_APP_DIR }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+        run: |
+          if [ -z "${ORACLE_HOST:-}" ] || [ -z "${ORACLE_SSH_KEY:-}" ]; then
+            echo "ORACLE_HOST / ORACLE_SSH_KEY secrets not configured yet; skipping CD."
+            exit 0
+          fi
+
+          REMOTE_USER="${ORACLE_USER:-ubuntu}"
+          REMOTE_PORT="${ORACLE_PORT:-22}"
+          APP_DIR="${ORACLE_APP_DIR:-/opt/perps/Perps}"
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${ORACLE_SSH_KEY}" > ~/.ssh/oracle_vm
+          chmod 600 ~/.ssh/oracle_vm
+
+          ssh -i ~/.ssh/oracle_vm \
+            -p "${REMOTE_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            "${REMOTE_USER}@${ORACLE_HOST}" \
+            "set -euo pipefail; cd '${APP_DIR}'; git fetch origin main; git checkout main; git pull --ff-only origin main; bash deploy/deploy.sh"
+
+          rm -f ~/.ssh/oracle_vm
