@@ -48,6 +48,31 @@ export function computeMarket24hStats(
   };
 }
 
+// calculates 24h percentage move from oldest fill in window to latest mark/trade price
+export function computePriceChangePercent24h(
+  fillsAsc: ReadonlyArray<{ price: string }>,
+  markPrice: string,
+  lastTradedPrice: string,
+): string | undefined {
+  let dOpen: Decimal | null = null;
+  for (const fill of fillsAsc) {
+    const p = safeDecimal(fill.price);
+    if (p?.gt(0)) {
+      dOpen = p;
+      break;
+    }
+  }
+  if (!dOpen) return undefined;
+
+  const dLtp = safeDecimal(lastTradedPrice);
+  const dMark = safeDecimal(markPrice);
+  const dClose = dLtp?.gt(0) ? dLtp : dMark?.gt(0) ? dMark : null;
+  if (!dClose) return undefined;
+
+  const pct = dClose.minus(dOpen).dividedBy(dOpen).times(100);
+  return `${pct.gte(0) ? "+" : ""}${pct.toFixed(2)}%`;
+}
+
 // fetches depth + mark prices for all markets in 1 hGetAll + 1 redis pipeline batch
 export async function fetchMarketsSnapshotData(
   markets: ReadonlyArray<{ id: string; baseToken: string }>,

@@ -12,6 +12,7 @@ import { redisClient, safeJsonParse } from "../services/redis";
 import {
   DEFAULT_MARKET_SNAPSHOT,
   computeMarket24hStats,
+  computePriceChangePercent24h,
   fetchInsuranceFundBalance,
   fetchMarketsSnapshotData,
 } from "../services/marketStats";
@@ -212,6 +213,7 @@ marketRouter.get("/markets", async (_req, res) => {
     fetchMarketsSnapshotData(markets),
     prisma.fill.findMany({
       where: { createdAt: { gte: oneDayAgo } },
+      orderBy: { createdAt: "asc" },
       select: { marketId: true, price: true, qty: true },
     }),
   ]);
@@ -238,6 +240,12 @@ marketRouter.get("/markets", async (_req, res) => {
       snapshot.lastTradedPrice,
     );
 
+    const priceChangePercent24h = computePriceChangePercent24h(
+      fills24h,
+      snapshot.markPrice,
+      snapshot.lastTradedPrice,
+    );
+
     return {
       id: m.id,
       symbol: m.symbol,
@@ -249,6 +257,7 @@ marketRouter.get("/markets", async (_req, res) => {
       lastTradedPrice: snapshot.lastTradedPrice,
       markPrice: snapshot.markPrice,
       fundingRate: snapshot.fundingRate,
+      priceChangePercent24h,
       high24h: stats.high24h,
       low24h: stats.low24h,
       volume24h: stats.volume24h,

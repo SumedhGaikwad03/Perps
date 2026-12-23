@@ -33,7 +33,10 @@ import {
 } from "../src/middleware/auth";
 import { evaluateHealth } from "../src/routes/health";
 import { mapCancelRejectionStatus } from "../src/routes/orders";
-import { computeMarket24hStats } from "../src/services/marketStats";
+import {
+  computeMarket24hStats,
+  computePriceChangePercent24h,
+} from "../src/services/marketStats";
 import {
   dispatchLoopback,
   formatRecentTradeRows,
@@ -470,6 +473,18 @@ describe("apps/backend market 24h stats", () => {
       low24h: "10",
       volume24h: "1020.00",
     });
+
+    expect(
+      computePriceChangePercent24h(
+        [{ price: "100" }, { price: "105" }],
+        "105",
+        "105",
+      ),
+    ).toBe("+5.00%");
+    expect(
+      computePriceChangePercent24h([{ price: "100" }], "98.5", "0"),
+    ).toBe("-1.50%");
+    expect(computePriceChangePercent24h([], "100", "100")).toBeUndefined();
   });
 });
 
