@@ -2,10 +2,16 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer utilities {
+  .font-mono {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
 /* Custom dark scrollbar styling for compact tables */
 ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
@@ -13,10 +19,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1e2638;
-  border-radius: 2px;
+  background: #1c2536;
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #2b364e;
+  background: #2b3850;
 }

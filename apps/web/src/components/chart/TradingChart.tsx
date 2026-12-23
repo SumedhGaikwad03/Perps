@@ -61,63 +61,37 @@ export const TradingChart: React.FC = () => {
     if (!container) return;
 
     const chart = createChart(container, {
-      autoSize: false,
-      width: container.clientWidth,
-      height: container.clientHeight,
+      autoSize: true,
       layout: {
-        background: { type: ColorType.Solid, color: "#0b0e14" },
-        textColor: "#94a3b8",
+        background: { type: ColorType.Solid, color: "#14151b" },
+        textColor: "#8b92a5",
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: "#141a24" },
-        horzLines: { color: "#141a24" },
+        vertLines: { color: "#1c1e26" },
+        horzLines: { color: "#1c1e26" },
       },
       crosshair: { mode: 1 },
-      rightPriceScale: { borderColor: "#1e2638" },
+      rightPriceScale: { borderColor: "#23252f" },
       timeScale: {
-        borderColor: "#1e2638",
+        borderColor: "#23252f",
         timeVisible: true,
         secondsVisible: false,
       },
     });
 
     const candleSeries = chart.addCandlestickSeries({
-      upColor: "#00e676",
-      downColor: "#ff3355",
+      upColor: "#00c278",
+      downColor: "#fd4b4e",
       borderVisible: false,
-      wickUpColor: "#00e676",
-      wickDownColor: "#ff3355",
+      wickUpColor: "#00c278",
+      wickDownColor: "#fd4b4e",
     });
 
     chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
 
-    const handleResize = () => {
-      if (chartContainerRef.current && chartRef.current) {
-        chartRef.current.applyOptions({
-          width: chartContainerRef.current.clientWidth,
-          height: chartContainerRef.current.clientHeight,
-        });
-      }
-    };
-
-    window.addEventListener("resize", handleResize);
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.contentRect && chartRef.current) {
-          const { width, height } = entry.contentRect;
-          if (width > 0 && height > 0) {
-            chartRef.current.applyOptions({ width, height });
-          }
-        }
-      }
-    });
-    resizeObserver.observe(container);
-
     return () => {
-      window.removeEventListener("resize", handleResize);
-      resizeObserver.disconnect();
       chart.remove();
       chartRef.current = null;
       candleSeriesRef.current = null;
@@ -156,6 +130,10 @@ export const TradingChart: React.FC = () => {
             close: b.close,
           })),
         );
+        chartRef.current
+          ?.priceScale("right")
+          .applyOptions({ autoScale: true });
+        chartRef.current?.timeScale().fitContent();
       })
       .catch((err) => {
         if (!cancelled && reqSeq === fetchSeqRef.current) {
@@ -214,19 +192,19 @@ export const TradingChart: React.FC = () => {
   }, [activeMarketId, activeTimeframe, latestTrade, dLiveTrade, dBookLast]);
 
   return (
-    <div className="relative flex h-full w-full flex-col bg-canvas">
+    <div className="relative flex h-full w-full flex-col bg-panel">
       {/* Timeframe & Chart Controls Header */}
-      <div className="shrink-0 flex h-9 items-center justify-between border-b border-borderDark px-3">
+      <div className="shrink-0 flex h-9 items-center justify-between border-b border-borderDark bg-panel px-3">
         <div className="flex items-center gap-1 shrink-0">
           {TIMEFRAMES.map((tf) => (
             <button
               type="button"
               key={tf}
               onClick={() => setActiveTimeframe(tf)}
-              className={`rounded px-2 py-0.5 text-xs font-semibold transition ${
+              className={`rounded-md px-2 py-0.5 text-xs font-semibold transition ${
                 activeTimeframe === tf
-                  ? "bg-accent/20 text-accent font-bold"
-                  : "text-slate-400 hover:bg-surface hover:text-white"
+                  ? "bg-surface text-white"
+                  : "text-slate-400 hover:bg-surface/60 hover:text-white"
               }`}
             >
               {tf}
