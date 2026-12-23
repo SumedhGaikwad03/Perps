@@ -1,0 +1,21 @@
+{$PERPS_DOMAIN:localhost} {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy 127.0.0.1:3000
+	}
+
+	handle /health {
+		reverse_proxy 127.0.0.1:3000
+	}
+
+	handle /ws* {
+		reverse_proxy 127.0.0.1:3001
+	}
+
+	handle {
+		root * {$PERPS_WEB_DIST:/opt/perps/Perps/apps/web/dist}
+		try_files {path} /index.html
+		file_server
+	}
+}
