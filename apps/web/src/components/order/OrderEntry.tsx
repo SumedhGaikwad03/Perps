@@ -343,6 +343,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
             availableBalance={wallet.amountAvail}
             reduceOnly={reduceOnly}
             isMarginExceeded={isMarginExceeded}
+            isAuthenticated={isAuthenticated}
           />
         </div>
 

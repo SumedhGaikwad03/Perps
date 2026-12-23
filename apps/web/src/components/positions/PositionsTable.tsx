@@ -12,7 +12,7 @@ import {
 import { matchesMarket } from "../../utils/orderSizing";
 
 export const PositionsTable: React.FC = () => {
-  const { positions, fetchLiveUser } = useUserStore();
+  const { positions, fetchLiveUser, fetchTradeHistory } = useUserStore();
   const markPrice = useMarketStore((s) => s.markPrice);
   const markets = useMarketStore((s) => s.markets);
   const activeMarket = useMarketStore((s) => s.activeMarket);
@@ -37,7 +37,7 @@ export const PositionsTable: React.FC = () => {
           "Close failed: No resting counterparty orders in the orderbook to match against. Place a Limit order.",
         );
       }
-      await fetchLiveUser();
+      await Promise.all([fetchLiveUser(), fetchTradeHistory()]);
     } catch (e: unknown) {
       console.warn("exitPosition endpoint fallback to market order:", e);
       try {
@@ -58,7 +58,7 @@ export const PositionsTable: React.FC = () => {
             "Close cancelled: No resting counterparty orders in the orderbook. Place a Limit order.",
           );
         }
-        await fetchLiveUser();
+        await Promise.all([fetchLiveUser(), fetchTradeHistory()]);
       } catch (err: unknown) {
         setActionError(getApiErrorMessage(err, "Failed to close position."));
       }

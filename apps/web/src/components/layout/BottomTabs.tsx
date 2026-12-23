@@ -134,6 +134,7 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({
               $
               {summary.totalEquity.toLocaleString(undefined, {
                 minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
               })}
             </b>
           </div>
@@ -144,6 +145,7 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({
               $
               {summary.availableCollateral.toLocaleString(undefined, {
                 minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
               })}
             </b>
           </div>

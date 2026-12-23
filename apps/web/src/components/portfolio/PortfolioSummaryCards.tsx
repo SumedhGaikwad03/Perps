@@ -78,9 +78,16 @@ export const PortfolioSummaryCards: React.FC<PortfolioSummaryCardsProps> = ({
             })}
           </div>
           <div className="mt-1 text-[11px] text-slate-400 font-mono">
-            ${positionMargin.toLocaleString(undefined, { maximumFractionDigits: 0 })}{" "}
+            $
+            {positionMargin.toLocaleString(undefined, {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}{" "}
             in pos · $
-            {orderMargin.toLocaleString(undefined, { maximumFractionDigits: 0 })}{" "}
+            {orderMargin.toLocaleString(undefined, {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}{" "}
             in orders
           </div>
         </div>
@@ -133,6 +140,7 @@ export const PortfolioSummaryCards: React.FC<PortfolioSummaryCardsProps> = ({
               <b className="text-emerald-400">
                 $
                 {liquidationBuffer.toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
                 })}
               </b>

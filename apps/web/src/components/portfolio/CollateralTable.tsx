@@ -78,25 +78,28 @@ export const CollateralTable: React.FC<CollateralTableProps> = ({
                 $
                 {(availableCollateral + totalLockedMargin).toLocaleString(
                   undefined,
-                  { minimumFractionDigits: 2 },
+                  { minimumFractionDigits: 2, maximumFractionDigits: 2 },
                 )}
               </td>
               <td className="py-3 px-4 text-emerald-400 font-bold">
                 $
                 {availableCollateral.toLocaleString(undefined, {
                   minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
                 })}
               </td>
               <td className="py-3 px-4 text-slate-300">
                 $
                 {positionMargin.toLocaleString(undefined, {
                   minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
                 })}
               </td>
               <td className="py-3 px-4 text-slate-300">
                 $
                 {orderMargin.toLocaleString(undefined, {
                   minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
                 })}
               </td>
               <td className="py-3 px-4 text-right">

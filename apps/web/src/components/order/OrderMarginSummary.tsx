@@ -8,6 +8,7 @@ interface OrderMarginSummaryProps {
   availableBalance: string;
   reduceOnly: boolean;
   isMarginExceeded: boolean;
+  isAuthenticated?: boolean;
 }
 
 export const OrderMarginSummary: React.FC<OrderMarginSummaryProps> = ({
@@ -17,6 +18,7 @@ export const OrderMarginSummary: React.FC<OrderMarginSummaryProps> = ({
   availableBalance,
   reduceOnly,
   isMarginExceeded,
+  isAuthenticated = true,
 }) => {
   const safeNotional = Number.isFinite(notional) ? notional : 0;
   const safeMargin = Number.isFinite(initialMargin) ? initialMargin : 0;
@@ -30,6 +32,7 @@ export const OrderMarginSummary: React.FC<OrderMarginSummaryProps> = ({
         <span className="text-white">
           $
           {safeNotional.toLocaleString(undefined, {
+            minimumFractionDigits: 2,
             maximumFractionDigits: 2,
           })}
         </span>
@@ -45,12 +48,19 @@ export const OrderMarginSummary: React.FC<OrderMarginSummaryProps> = ({
             </span>
           </span>
         ) : (
-          <span className={isMarginExceeded ? "text-ask font-bold" : "text-white"}>
+          <span
+            className={
+              isAuthenticated && isMarginExceeded
+                ? "text-ask font-bold"
+                : "text-white"
+            }
+          >
             $
             {safeMargin.toLocaleString(undefined, {
+              minimumFractionDigits: 2,
               maximumFractionDigits: 2,
             })}
-            {isMarginExceeded && " (Exceeds Avail)"}
+            {isAuthenticated && isMarginExceeded && " (Exceeds Avail)"}
           </span>
         )}
       </div>
@@ -63,7 +73,11 @@ export const OrderMarginSummary: React.FC<OrderMarginSummaryProps> = ({
           </span>
         ) : (
           <span className="text-ask">
-            ${safeLiq.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+            $
+            {safeLiq.toLocaleString(undefined, {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
           </span>
         )}
       </div>
@@ -71,7 +85,12 @@ export const OrderMarginSummary: React.FC<OrderMarginSummaryProps> = ({
       <div className="flex justify-between border-t border-borderDark pt-1 text-slate-400">
         <span>Available Margin</span>
         <span className="text-slate-200">
-          ${availNum.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+          {isAuthenticated
+            ? `$${availNum.toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}`
+            : "—"}
         </span>
       </div>
     </div>

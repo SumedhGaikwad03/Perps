@@ -33,10 +33,11 @@ export function useOrderForm(selectedPrice?: string | null) {
   const activeMarket = useMarketStore((s) => s.activeMarket);
   const markPrice = useMarketStore((s) => s.markPrice);
   const { isAuthenticated, wallet, openAuthModal } = useAuthStore();
-  const { positions, fetchLiveUser } = useUserStore();
+  const { positions, fetchLiveUser, fetchTradeHistory } = useUserStore();
 
   const activeMarketPosition = findActiveMarketPosition(positions, activeMarket);
   const initializedMarketId = useRef<string | null>(null);
+  const lastLimitTifRef = useRef<"GTC" | "IOC" | "FOK">("GTC");
   const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -157,10 +158,18 @@ export function useOrderForm(selectedPrice?: string | null) {
   };
 
   const handleSelectOrderType = (nextType: "LIMIT" | "MARKET") => {
-    setOrderType(nextType);
-    // market orders cannot rest on the book as GTC, so switch to IOC automatically
-    if (nextType === "MARKET" && timeInForce === "GTC") {
-      setTimeInForce("IOC");
+    if (nextType === "MARKET") {
+      if (orderType === "LIMIT") {
+        lastLimitTifRef.current = timeInForce;
+      }
+      setOrderType("MARKET");
+      // market orders cannot rest on the book as GTC, so switch to IOC automatically
+      if (timeInForce === "GTC") {
+        setTimeInForce("IOC");
+      }
+    } else {
+      setOrderType("LIMIT");
+      setTimeInForce(lastLimitTifRef.current);
     }
   };
 
@@ -175,7 +184,8 @@ export function useOrderForm(selectedPrice?: string | null) {
     });
 
   const dAvail = toDecimalOrZero(wallet.amountAvail);
-  const isMarginExceeded = !reduceOnly && dInitialMargin.gt(dAvail);
+  const isMarginExceeded =
+    isAuthenticated && !reduceOnly && dInitialMargin.gt(dAvail);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -262,6 +272,9 @@ export function useOrderForm(selectedPrice?: string | null) {
       }
 
       await fetchLiveUser();
+      if ((res.result?.fills?.length ?? 0) > 0) {
+        void fetchTradeHistory();
+      }
     } catch (err: unknown) {
       setError(
         getApiErrorMessage(err, "Failed to place order. Check margin requirements."),

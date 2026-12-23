@@ -77,6 +77,7 @@ export const TradingChart: React.FC = () => {
         borderColor: "#23252f",
         timeVisible: true,
         secondsVisible: false,
+        rightOffset: 3,
       },
     });
 

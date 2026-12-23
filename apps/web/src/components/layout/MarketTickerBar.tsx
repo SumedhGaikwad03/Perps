@@ -40,8 +40,8 @@ export const MarketTickerBar: React.FC<MarketTickerBarProps> = ({
   const isPositive = !rawChange?.startsWith("-");
 
   return (
-    <div className="shrink-0 flex min-h-[48px] w-full items-center justify-between gap-4 rounded-xl border border-borderDark bg-panel px-3.5 py-1.5 overflow-x-auto">
-      <div className="flex items-center gap-4 lg:gap-6 shrink-0">
+    <div className="relative z-20 shrink-0 flex min-h-[48px] w-full items-center justify-between gap-4 rounded-xl border border-borderDark bg-panel px-3.5 py-1.5">
+      <div className="flex flex-1 min-w-0 items-center gap-4 lg:gap-6">
         <MarketSelector
           markets={markets}
           activeMarket={activeMarket}
@@ -51,21 +51,26 @@ export const MarketTickerBar: React.FC<MarketTickerBarProps> = ({
 
         <div className="h-6 w-px bg-borderDark shrink-0" />
 
-        <div className="shrink-0">
-          <div className="text-[11px] text-slate-500">Mark Price</div>
-          <div
-            className={`font-mono text-sm font-bold ${
-              isPositive ? "text-bid" : "text-ask"
-            }`}
-          >
-            {displayPrice !== null
-              ? `$${displayPrice.toLocaleString(undefined, {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}`
-              : "—"}
+        <div className="flex flex-1 min-w-0 items-center gap-4 lg:gap-6 overflow-x-auto">
+          <div className="shrink-0">
+            <div className="text-[11px] text-slate-500">Mark Price</div>
+            <div
+              className={`font-mono text-sm font-bold ${
+                rawChange
+                  ? isPositive
+                    ? "text-bid"
+                    : "text-ask"
+                  : "text-white"
+              }`}
+            >
+              {displayPrice !== null
+                ? `$${displayPrice.toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}`
+                : "—"}
+            </div>
           </div>
-        </div>
 
         <div className="shrink-0">
           <div className="text-[11px] text-slate-500">24h Change</div>
@@ -111,9 +116,10 @@ export const MarketTickerBar: React.FC<MarketTickerBarProps> = ({
 
         <div className="hidden sm:block shrink-0">
           <div className="text-[11px] text-slate-500">Funding / Countdown</div>
-          <div className="font-mono text-xs font-medium text-amber-300">
-            {fundingRate} <span className="text-slate-500">/</span>{" "}
-            <span className="text-slate-300">{countdown}</span>
+            <div className="font-mono text-xs font-medium text-amber-300">
+              {fundingRate} <span className="text-slate-500">/</span>{" "}
+              <span className="text-slate-300">{countdown}</span>
+            </div>
           </div>
         </div>
       </div>
