@@ -89,6 +89,15 @@ export const authService = {
     const res = await api.post("/signin", { username, password });
     return res.data;
   },
+  demoLogin: async (): Promise<{
+    id: string;
+    username: string;
+    token: string;
+    initialMargin: string;
+  }> => {
+    const res = await api.post("/demo-login");
+    return res.data;
+  },
   me: async () => {
     const res = await api.get<{ id: string; username: string }>("/me");
     return res.data;

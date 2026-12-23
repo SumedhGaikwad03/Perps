@@ -477,3 +477,80 @@ describe("production URL resolution", () => {
     );
   });
 });
+
+describe("1-click demo login store flow", () => {
+  afterEach(() => {
+    useAuthStore.getState().logout();
+    useAuthStore.setState({ demoLoading: false, demoError: null });
+  });
+
+  it("calls POST /demo-login, authenticates user, and hydrates initial paper margin", async () => {
+    const originalAdapter = api.defaults.adapter;
+    try {
+      api.defaults.adapter = (async (config: InternalAxiosRequestConfig) => {
+        if (config.url === "/demo-login") {
+          return {
+            data: {
+              id: "u-demo-99",
+              username: "demo_packbag1",
+              token: "demo-jwt-99",
+              initialMargin: "25000",
+            },
+            status: 201,
+            statusText: "Created",
+            headers: {},
+            config,
+          };
+        }
+        return {
+          data: {},
+          status: 200,
+          statusText: "OK",
+          headers: {},
+          config,
+        };
+      }) as AxiosAdapter;
+
+      const ok = await useAuthStore.getState().loginAsDemo();
+      expect(ok).toBe(true);
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      expect(useAuthStore.getState().user).toEqual({
+        id: "u-demo-99",
+        username: "demo_packbag1",
+        token: "demo-jwt-99",
+      });
+      expect(useAuthStore.getState().wallet).toEqual({
+        amountAvail: "25000",
+        amountLocked: "0",
+      });
+      expect(useAuthStore.getState().demoError).toBeNull();
+    } finally {
+      api.defaults.adapter = originalAdapter;
+    }
+  });
+
+  it("surfaces backend rate-limit errors cleanly without logging in", async () => {
+    const originalAdapter = api.defaults.adapter;
+    try {
+      api.defaults.adapter = (async (config: InternalAxiosRequestConfig) => {
+        const err = new Error("Too Many Requests");
+        Object.assign(err, {
+          isAxiosError: true,
+          config,
+          response: {
+            status: 429,
+            data: { message: "Too many demo accounts created from this IP." },
+          },
+        });
+        throw err;
+      }) as AxiosAdapter;
+
+      const ok = await useAuthStore.getState().loginAsDemo();
+      expect(ok).toBe(false);
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+      expect(useAuthStore.getState().demoError).toContain("Too many demo accounts");
+    } finally {
+      api.defaults.adapter = originalAdapter;
+    }
+  });
+});

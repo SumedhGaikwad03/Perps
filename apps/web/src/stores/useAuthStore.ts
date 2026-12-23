@@ -1,6 +1,10 @@
 import axios from "axios";
 import { create } from "zustand";
-import { authService, configureAuthInterceptor } from "../services/api";
+import {
+  authService,
+  configureAuthInterceptor,
+  getApiErrorMessage,
+} from "../services/api";
 import type { UserProfile, UserWallet } from "../types";
 
 interface AuthState {
@@ -8,9 +12,13 @@ interface AuthState {
   wallet: UserWallet;
   isAuthenticated: boolean;
   isAuthModalOpen: boolean;
+  demoLoading: boolean;
+  demoError: string | null;
   openAuthModal: () => void;
   closeAuthModal: () => void;
+  clearDemoError: () => void;
   login: (user: UserProfile) => void;
+  loginAsDemo: () => Promise<boolean>;
   logout: () => void;
   verifySession: () => Promise<void>;
   setWallet: (wallet: UserWallet) => void;
@@ -66,9 +74,12 @@ export const useAuthStore = create<AuthState>((set, get) => {
     wallet: ZERO_WALLET,
     isAuthenticated: initialSession.isAuthenticated,
     isAuthModalOpen: false,
+    demoLoading: false,
+    demoError: null,
 
-    openAuthModal: () => set({ isAuthModalOpen: true }),
-    closeAuthModal: () => set({ isAuthModalOpen: false }),
+    openAuthModal: () => set({ isAuthModalOpen: true, demoError: null }),
+    closeAuthModal: () => set({ isAuthModalOpen: false, demoError: null }),
+    clearDemoError: () => set({ demoError: null }),
 
     login: (user: UserProfile) => {
       if (typeof localStorage !== "undefined") {
@@ -79,7 +90,39 @@ export const useAuthStore = create<AuthState>((set, get) => {
         user,
         isAuthenticated: true,
         wallet: ZERO_WALLET,
+        demoError: null,
       });
+    },
+
+    loginAsDemo: async () => {
+      if (get().demoLoading) return false;
+      set({ demoLoading: true, demoError: null });
+      try {
+        const session = await authService.demoLogin();
+        get().login({
+          id: session.id,
+          username: session.username,
+          token: session.token,
+        });
+        set({
+          wallet: {
+            amountAvail: session.initialMargin || "25000",
+            amountLocked: "0",
+          },
+          isAuthModalOpen: false,
+        });
+        return true;
+      } catch (err: unknown) {
+        set({
+          demoError: getApiErrorMessage(
+            err,
+            "Could not create a demo account right now.",
+          ),
+        });
+        return false;
+      } finally {
+        set({ demoLoading: false });
+      }
     },
 
     logout: () => {
