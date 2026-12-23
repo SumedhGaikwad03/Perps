@@ -4,6 +4,7 @@
 	"type": "module",
 	"private": true,
 	"scripts": {
+		"start": "bun --env-file=../../.env run index.ts",
 		"typecheck": "bun check",
 		"check-types": "bun check",
 		"lint": "biome lint .",
