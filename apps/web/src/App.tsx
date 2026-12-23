@@ -3,7 +3,10 @@ import { useCallback, useEffect, useState } from "react";
 import { TradingChart } from "./components/chart/TradingChart";
 import { BottomTabs } from "./components/layout/BottomTabs";
 import { Header } from "./components/layout/Header";
+import { MarketTickerBar } from "./components/layout/MarketTickerBar";
+import { StatusFooter } from "./components/layout/StatusFooter";
 import { MarketsPage } from "./components/markets/MarketsPage";
+import { ArchitectureModal } from "./components/modals/ArchitectureModal";
 import { AuthModal } from "./components/modals/AuthModal";
 import { CreateMarketModal } from "./components/modals/CreateMarketModal";
 import { DepositModal } from "./components/modals/DepositModal";
@@ -28,21 +31,27 @@ function getPageFromPath(pathname: string): "live" | "markets" | "portfolio" {
 }
 
 export const App: React.FC = () => {
-  const [currentPage, setCurrentPage] = useState<"live" | "markets" | "portfolio">(
-    () =>
-      typeof window !== "undefined"
-        ? getPageFromPath(window.location.pathname)
-        : "live",
+  const [currentPage, setCurrentPage] = useState<
+    "live" | "markets" | "portfolio"
+  >(() =>
+    typeof window !== "undefined"
+      ? getPageFromPath(window.location.pathname)
+      : "live",
   );
   const [middleTab, setMiddleTab] = useState<"book" | "trades">("book");
+  const [mobileSection, setMobileSection] = useState<
+    "chart" | "book" | "trade" | "positions"
+  >("chart");
   const [selectedPrice, setSelectedPrice] = useState<string | null>(null);
   const [isCreateMarketOpen, setIsCreateMarketOpen] = useState(false);
   const [isDepositOpen, setIsDepositOpen] = useState(false);
   const [isWithdrawOpen, setIsWithdrawOpen] = useState(false);
+  const [isArchitectureOpen, setIsArchitectureOpen] = useState(false);
 
   const setMarkets = useMarketStore((s) => s.setMarkets);
   const setActiveMarket = useMarketStore((s) => s.setActiveMarket);
   const markets = useMarketStore((s) => s.markets);
+  const insuranceFundBalance = useMarketStore((s) => s.insuranceFundBalance);
   const { isAuthModalOpen, closeAuthModal } = useAuthStore();
 
   const handleNavigate = useCallback(
@@ -74,7 +83,7 @@ export const App: React.FC = () => {
     [markets, setActiveMarket],
   );
 
-  // unified market selection handler used by Header dropdown, MarketsPage, and CreateMarketModal
+  // Unified market selection handler used by MarketSelector, MarketsPage, and CreateMarketModal
   const handleSelectMarket = useCallback(
     (m: Market) => {
       setActiveMarket(m);
@@ -99,7 +108,7 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
 
-  // bootstrap persisted session check + initial markets and WS gateway once on mount
+  // Bootstrap persisted session check + initial markets and WS gateway once on mount
   useEffect(() => {
     void useAuthStore.getState().verifySession();
 
@@ -135,14 +144,13 @@ export const App: React.FC = () => {
   }, [setMarkets]);
 
   return (
-    <div className="flex h-screen w-screen flex-col bg-canvas text-slate-100 overflow-x-auto overflow-y-hidden font-sans">
+    <div className="flex min-h-screen lg:h-screen w-full flex-col bg-canvas text-slate-100 lg:overflow-hidden font-sans">
       <Header
         activePage={currentPage}
         onNavigate={handleNavigate}
-        onSelectMarket={handleSelectMarket}
-        onOpenCreateMarket={() => setIsCreateMarketOpen(true)}
         onOpenDeposit={() => setIsDepositOpen(true)}
         onOpenWithdraw={() => setIsWithdrawOpen(true)}
+        onOpenArchitecture={() => setIsArchitectureOpen(true)}
       />
 
       {currentPage === "markets" ? (
@@ -157,20 +165,61 @@ export const App: React.FC = () => {
           onNavigateToLive={(sym) => handleNavigate("live", sym)}
         />
       ) : (
-        <div className="flex flex-1 flex-col overflow-hidden min-h-0 min-w-[960px]">
-          <div className="flex flex-1 min-h-0 overflow-hidden">
-            <div className="flex-1 min-w-[360px] min-h-0 relative border-r border-borderDark flex flex-col overflow-hidden">
+        <div className="flex flex-1 flex-col min-h-0 overflow-hidden px-2 pb-2 pt-1 gap-2">
+          <MarketTickerBar
+            onSelectMarket={handleSelectMarket}
+            onOpenCreateMarket={() => setIsCreateMarketOpen(true)}
+          />
+
+          {/* Mobile / Tablet Section Switcher */}
+          <div className="flex lg:hidden shrink-0 rounded-xl border border-borderDark bg-panel p-1 gap-1 text-xs">
+            {(
+              [
+                ["chart", "Chart"],
+                ["book", "Order Book"],
+                ["trade", "Trade"],
+                ["positions", "Positions"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setMobileSection(key)}
+                className={`flex-1 rounded-lg py-1.5 text-center font-semibold transition ${
+                  mobileSection === key
+                    ? "bg-surface text-white"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* Desktop 3-pane Bento Workstation / Mobile Tabbed Panes */}
+          <div className="flex flex-1 min-h-0 overflow-hidden flex-col lg:flex-row gap-2">
+            {/* Left: Chart */}
+            <div
+              className={`${
+                mobileSection === "chart" ? "flex min-h-[400px]" : "hidden"
+              } lg:flex flex-1 min-w-0 min-h-0 relative flex-col overflow-hidden rounded-xl border border-borderDark bg-panel`}
+            >
               <TradingChart />
             </div>
 
-            <div className="w-80 shrink-0 min-w-[300px] min-h-0 flex flex-col border-r border-borderDark overflow-hidden bg-panel">
-              <div className="shrink-0 flex h-8 items-center border-b border-borderDark bg-panel px-2 text-xs">
+            {/* Middle: Orderbook & Trades */}
+            <div
+              className={`${
+                mobileSection === "book" ? "flex min-h-[440px]" : "hidden"
+              } lg:flex w-full lg:w-72 xl:w-[300px] shrink-0 min-h-0 flex-col overflow-hidden rounded-xl border border-borderDark bg-panel`}
+            >
+              <div className="shrink-0 flex h-10 items-center gap-1 border-b border-borderDark bg-panel px-2 text-xs">
                 <button
                   type="button"
                   onClick={() => setMiddleTab("book")}
-                  className={`flex-1 py-1 text-center font-semibold transition ${
+                  className={`flex-1 rounded-lg py-1.5 text-center font-semibold transition ${
                     middleTab === "book"
-                      ? "border-b-2 border-accent text-white"
+                      ? "bg-surface text-white"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
@@ -179,9 +228,9 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setMiddleTab("trades")}
-                  className={`flex-1 py-1 text-center font-semibold transition ${
+                  className={`flex-1 rounded-lg py-1.5 text-center font-semibold transition ${
                     middleTab === "trades"
-                      ? "border-b-2 border-accent text-white"
+                      ? "bg-surface text-white"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
@@ -191,19 +240,39 @@ export const App: React.FC = () => {
 
               <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                 {middleTab === "book" ? (
-                  <OrderbookLadder onSelectPrice={(p) => setSelectedPrice(p)} />
+                  <OrderbookLadder
+                    onSelectPrice={(p) => {
+                      setSelectedPrice(p);
+                      setMobileSection("trade");
+                    }}
+                  />
                 ) : (
                   <TradeTape />
                 )}
               </div>
             </div>
 
-            <div className="w-72 md:w-80 shrink-0 min-w-[280px] min-h-0 flex flex-col overflow-hidden bg-panel">
+            {/* Right: Order Entry */}
+            <div
+              className={`${
+                mobileSection === "trade" ? "flex" : "hidden"
+              } lg:flex w-full lg:w-80 xl:w-[336px] shrink-0 min-h-0 flex-col overflow-hidden rounded-xl border border-borderDark bg-panel`}
+            >
               <OrderEntry selectedPrice={selectedPrice} />
             </div>
+
+            {/* Mobile Positions Pane */}
+            {mobileSection === "positions" && (
+              <div className="flex lg:hidden flex-1 min-h-[360px] flex-col overflow-hidden rounded-xl border border-borderDark bg-panel">
+                <BottomTabs
+                  onNavigateToPortfolio={() => handleNavigate("portfolio")}
+                />
+              </div>
+            )}
           </div>
 
-          <div className="h-56 md:h-60 shrink-0 min-h-[160px] flex flex-col overflow-hidden border-t border-borderDark">
+          {/* Desktop Bottom Tabs */}
+          <div className="hidden lg:flex h-44 xl:h-48 shrink-0 min-h-[150px] flex-col overflow-hidden rounded-xl border border-borderDark bg-panel">
             <BottomTabs
               onNavigateToPortfolio={() => handleNavigate("portfolio")}
             />
@@ -211,8 +280,19 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      <StatusFooter
+        wsConnected={wsStoreSync.isConnected()}
+        onOpenArchitecture={() => setIsArchitectureOpen(true)}
+      />
+
       {/* Single Global Modal Host */}
       <AuthModal isOpen={isAuthModalOpen} onClose={closeAuthModal} />
+      <ArchitectureModal
+        isOpen={isArchitectureOpen}
+        onClose={() => setIsArchitectureOpen(false)}
+        wsConnected={wsStoreSync.isConnected()}
+        insuranceFundBalance={insuranceFundBalance}
+      />
       <CreateMarketModal
         isOpen={isCreateMarketOpen}
         onClose={() => setIsCreateMarketOpen(false)}

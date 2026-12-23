@@ -26,7 +26,7 @@ export const PortfolioOpenOrdersTable: React.FC<
     <div className="rounded-xl border border-borderDark bg-panel overflow-hidden shadow-sm">
       <div className="flex items-center justify-between px-4 py-3 border-b border-borderDark bg-surface/40">
         <div className="flex items-center gap-2">
-          <Clock className="h-4 w-4 text-accent" />
+          <Clock className="h-4 w-4 text-slate-300" />
           <h2 className="text-xs font-bold text-white uppercase tracking-wider">
             Resting Limit Orders &amp; Margin Locked ({activeOpenOrders.length})
           </h2>
@@ -60,7 +60,7 @@ export const PortfolioOpenOrdersTable: React.FC<
                 <th className="py-2.5 px-4 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-borderDark/40">
+            <tbody className="divide-y divide-borderDark">
               {activeOpenOrders.map((order) => {
                 const orderIdStr = String(order.orderId || "");
                 const marketIdStr = String(order.marketId || "");

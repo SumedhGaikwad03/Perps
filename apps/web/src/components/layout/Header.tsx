@@ -1,122 +1,134 @@
-import { safeDecimal, toDecimalOrZero } from "common";
+import { isDemoUsername, toDecimalOrZero } from "common";
 import {
+  Cpu,
   LogOut,
   Minus,
   PieChart,
   Plus,
-  ShieldCheck,
+  RotateCcw,
+  Sparkles,
   User as UserIcon,
   Wallet,
 } from "lucide-react";
 import type React from "react";
-import { useEffect } from "react";
-import { useFundingCountdown } from "../../hooks/useFundingCountdown";
+import { useEffect, useState } from "react";
+import { wsStoreSync } from "../../services/wsStoreSync";
 import { useAuthStore } from "../../stores/useAuthStore";
 import { useMarketStore } from "../../stores/useMarketStore";
-import type { Market } from "../../types";
-import { MarketSelector } from "./MarketSelector";
 
 interface HeaderProps {
   activePage?: "live" | "markets" | "portfolio";
   onNavigate?: (page: "live" | "markets" | "portfolio") => void;
-  onSelectMarket?: (market: Market) => void;
-  onOpenCreateMarket?: () => void;
   onOpenDeposit?: () => void;
   onOpenWithdraw?: () => void;
+  onOpenArchitecture?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   activePage = "live",
   onNavigate,
-  onSelectMarket,
-  onOpenCreateMarket,
   onOpenDeposit,
   onOpenWithdraw,
+  onOpenArchitecture,
 }) => {
-  const { countdown, fundingRate } = useFundingCountdown();
-
   const markets = useMarketStore((s) => s.markets);
-  const activeMarket = useMarketStore((s) => s.activeMarket);
-  const markPrice = useMarketStore((s) => s.markPrice);
-  const insuranceFundBalance = useMarketStore((s) => s.insuranceFundBalance);
   const fetchInsuranceFund = useMarketStore((s) => s.fetchInsuranceFund);
-  const { user, wallet, isAuthenticated, logout, openAuthModal } =
-    useAuthStore();
+  const {
+    user,
+    wallet,
+    isAuthenticated,
+    demoLoading,
+    loginAsDemo,
+    logout,
+    openAuthModal,
+  } = useAuthStore();
 
-  // poll the exchange reserve balance every 10s so traders can see live reserve balance
+  const [wsConnected, setWsConnected] = useState(() => wsStoreSync.isConnected());
+
+  // Poll the exchange reserve balance every 10s and mirror WS link state cleanly
   useEffect(() => {
     void fetchInsuranceFund();
-    const timer = setInterval(() => {
+    const reserveTimer = setInterval(() => {
       void fetchInsuranceFund();
     }, 10000);
-    return () => clearInterval(timer);
+    const wsTimer = setInterval(() => {
+      setWsConnected(wsStoreSync.isConnected());
+    }, 1500);
+    return () => {
+      clearInterval(reserveTimer);
+      clearInterval(wsTimer);
+    };
   }, [fetchInsuranceFund]);
 
-  const dMark = safeDecimal(markPrice);
-  const dMarketFallback = safeDecimal(
-    activeMarket?.markPrice || activeMarket?.lastTradedPrice,
-  );
-  const displayPrice = dMark?.gt(0)
-    ? dMark.toNumber()
-    : dMarketFallback?.gt(0)
-      ? dMarketFallback.toNumber()
-      : null;
-
-  const dHigh24 = safeDecimal(activeMarket?.high24h);
-  const dLow24 = safeDecimal(activeMarket?.low24h);
-  const dInsurance = toDecimalOrZero(insuranceFundBalance);
   const dAvail = toDecimalOrZero(wallet.amountAvail);
-
-  const rawChange = activeMarket?.priceChangePercent24h;
-  const isPositive = !rawChange?.startsWith("-");
+  const isDemoAccount = Boolean(user?.username && isDemoUsername(user.username));
 
   return (
-    <header className="flex h-12 w-full shrink-0 items-center justify-between gap-2 border-b border-borderDark bg-panel px-3 sm:px-4">
-      {/* Left: Brand + Nav + Market Selector + Key Stats */}
-      <div className="flex items-center gap-2 xl:gap-3 min-w-0 overflow-hidden">
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="h-2.5 w-2.5 rounded-full bg-bid animate-pulse shadow-sm shadow-bid" />
-          <span className="text-base font-extrabold tracking-wider text-white">
-            PERPS
+    <header className="flex h-12 w-full shrink-0 items-center justify-between gap-2 bg-canvas px-3 sm:px-4">
+      {/* Left: PackBag Brand + Navigation */}
+      <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+        <button
+          type="button"
+          onClick={() => onNavigate?.("live")}
+          className="flex items-center gap-2 shrink-0 group"
+        >
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-borderDark bg-panel">
+            <svg
+              viewBox="0 0 32 32"
+              fill="none"
+              className="h-4 w-4"
+              aria-hidden="true"
+            >
+              <path
+                d="M7 23V9H16.5C19.5376 9 22 11.2386 22 14C22 16.7614 19.5376 19 16.5 19H11.5"
+                stroke="#00C278"
+                strokeWidth="2.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M15.5 14H20.5C22.9853 14 25 15.7909 25 18C25 20.2091 22.9853 22 20.5 22H14"
+                stroke="#FFFFFF"
+                strokeWidth="2.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
           </span>
-          <span className="rounded bg-accent/20 px-1.5 py-0.5 text-[10px] font-bold text-accent">
-            MVP
+          <span className="text-sm sm:text-base font-bold tracking-tight text-white">
+            PackBag
           </span>
-        </div>
+        </button>
 
-        <div className="h-4 w-px bg-borderDark shrink-0" />
-
-        <div className="flex items-center gap-1 rounded-lg bg-canvas p-0.5 border border-borderDark shrink-0">
+        <nav className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => onNavigate?.("live")}
-            className={`rounded px-2 py-1 text-xs font-bold transition flex items-center gap-1.5 ${
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition flex items-center gap-1.5 ${
               activePage === "live"
-                ? "bg-accent text-white shadow-sm"
-                : "text-slate-400 hover:text-white"
+                ? "bg-surface text-white"
+                : "text-slate-400 hover:bg-surface/50 hover:text-white"
             }`}
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                activePage === "live" ? "bg-emerald-400" : "bg-slate-500"
+                activePage === "live" ? "bg-bid" : "bg-slate-600"
               }`}
             />
-            <span>
-              Live<span className="hidden 2xl:inline"> Terminal</span>
-            </span>
+            <span>Trade</span>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate?.("markets")}
-            className={`rounded px-2 py-1 text-xs font-bold transition flex items-center gap-1.5 ${
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition flex items-center gap-1.5 ${
               activePage === "markets"
-                ? "bg-accent text-white shadow-sm"
-                : "text-slate-400 hover:text-white"
+                ? "bg-surface text-white"
+                : "text-slate-400 hover:bg-surface/50 hover:text-white"
             }`}
           >
             <span>Markets</span>
-            <span className="rounded bg-surface px-1 text-[10px] text-slate-300 font-mono">
+            <span className="rounded bg-white/[0.07] px-1.5 py-0.5 text-[10px] font-mono leading-none text-slate-300">
               {markets.length}
             </span>
           </button>
@@ -124,159 +136,127 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => onNavigate?.("portfolio")}
-            className={`rounded px-2 py-1 text-xs font-bold transition flex items-center gap-1.5 ${
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition flex items-center gap-1.5 ${
               activePage === "portfolio"
-                ? "bg-accent text-white shadow-sm"
-                : "text-slate-400 hover:text-white"
+                ? "bg-surface text-white"
+                : "text-slate-400 hover:bg-surface/50 hover:text-white"
             }`}
           >
             <PieChart className="h-3 w-3" />
-            <span>Portfolio</span>
+            <span className="hidden sm:inline">Portfolio</span>
           </button>
-        </div>
-
-        <div className="h-4 w-px bg-borderDark shrink-0" />
-
-        <MarketSelector
-          markets={markets}
-          activeMarket={activeMarket}
-          onSelectMarket={(m) => onSelectMarket?.(m)}
-          onOpenCreateMarket={onOpenCreateMarket}
-        />
-
-        {/* Real-time Ticker Metrics */}
-        <div className="hidden items-center gap-2 xl:gap-3 min-[1800px]:gap-4 text-xs md:flex min-w-0">
-          <div className="shrink-0">
-            <div className="text-[10px] text-slate-400">Mark Price</div>
-            <div
-              className={`font-mono font-bold ${
-                isPositive ? "text-bid" : "text-ask"
-              }`}
-            >
-              {displayPrice !== null
-                ? `$${displayPrice.toLocaleString()}`
-                : "—"}
-            </div>
-          </div>
-
-          <div className="shrink-0">
-            <div className="text-[10px] text-slate-400">24h Change</div>
-            <div
-              className={`font-mono font-medium ${
-                rawChange
-                  ? isPositive
-                    ? "text-bid"
-                    : "text-ask"
-                  : "text-slate-400"
-              }`}
-            >
-              {rawChange || "—"}
-            </div>
-          </div>
-
-          <div className="hidden min-[1800px]:block shrink-0">
-            <div className="text-[10px] text-slate-400">24h High</div>
-            <div className="font-mono text-slate-200">
-              {dHigh24?.gt(0)
-                ? `$${dHigh24.toNumber().toLocaleString()}`
-                : "—"}
-            </div>
-          </div>
-
-          <div className="hidden min-[1800px]:block shrink-0">
-            <div className="text-[10px] text-slate-400">24h Low</div>
-            <div className="font-mono text-slate-200">
-              {dLow24?.gt(0) ? `$${dLow24.toNumber().toLocaleString()}` : "—"}
-            </div>
-          </div>
-
-          <div className="hidden lg:block shrink-0">
-            <div className="text-[10px] text-slate-400">Funding / Countdown</div>
-            <div className="font-mono text-accent">
-              {fundingRate} / {countdown}
-            </div>
-          </div>
-
-          <div
-            className="hidden md:block shrink-0 rounded-md bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5"
-            title="Exchange Reserve Account (collects 0.02% trade fees & covers bad debt)"
-          >
-            <div className="flex items-center gap-1 text-[10px] text-slate-300 leading-tight">
-              <ShieldCheck className="h-3 w-3 text-emerald-400" />
-              <span>Insurance Fund</span>
-            </div>
-            <div className="font-mono text-[11px] font-semibold text-emerald-400 leading-tight">
-              $
-              {dInsurance.toNumber().toLocaleString(undefined, {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
-            </div>
-          </div>
-        </div>
+        </nav>
       </div>
 
-      {/* Right: Auth, Wallet, and On-Ramp */}
-      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+      {/* Right: Telemetry, Engine Specs, Wallet & Auth */}
+      <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={onOpenArchitecture}
+          title="View PackBag Engine Architecture & Live Telemetry"
+          className="hidden md:flex items-center gap-1.5 rounded-lg border border-borderDark bg-panel px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition hover:bg-surface hover:text-white"
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              wsConnected ? "bg-bid" : "bg-amber-400"
+            }`}
+          />
+          <Cpu className="h-3.5 w-3.5 text-slate-400" />
+          <span>Engine Specs</span>
+        </button>
+
         {isAuthenticated ? (
           <>
-            <div className="flex items-center gap-2 rounded-lg border border-borderDark bg-canvas px-3 py-1 text-xs">
+            <div className="flex items-center gap-1.5 sm:gap-2 rounded-lg border border-borderDark bg-panel px-2.5 py-1 text-xs">
               <button
                 type="button"
                 onClick={() => onNavigate?.("portfolio")}
                 title="View Portfolio & Margin"
                 className="flex items-center gap-1.5 hover:text-white transition"
               >
-                <Wallet className="h-3.5 w-3.5 text-accent" />
-                <span className="text-slate-400">Avail:</span>
-                <span className="font-mono font-bold text-white">
+                <Wallet className="h-3.5 w-3.5 text-bid" />
+                <span className="hidden sm:inline text-slate-400">Avail</span>
+                <span className="font-mono font-semibold text-white">
                   $
                   {dAvail.toNumber().toLocaleString(undefined, {
                     minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
                   })}
                 </span>
               </button>
               <button
                 type="button"
-                onClick={() => onOpenDeposit?.()}
-                title="Deposit Collateral (On-Ramp)"
-                className="flex h-5 w-5 items-center justify-center rounded bg-accent/20 text-accent transition hover:bg-accent hover:text-white"
+                onClick={onOpenDeposit}
+                title="Add Paper Margin (Faucet)"
+                className="flex h-5 w-5 items-center justify-center rounded bg-surface text-bid transition hover:bg-bid hover:text-slate-950"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
-                onClick={() => onOpenWithdraw?.()}
-                title="Withdraw Collateral (Off-Ramp)"
-                className="flex h-5 w-5 items-center justify-center rounded bg-ask/20 text-ask transition hover:bg-ask hover:text-white"
+                onClick={onOpenWithdraw}
+                title="Withdraw Paper Margin"
+                className="flex h-5 w-5 items-center justify-center rounded bg-surface text-ask transition hover:bg-ask hover:text-white"
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-300">
+            <div className="flex items-center gap-1.5">
+              {isDemoAccount && (
+                <>
+                  <span className="hidden sm:inline-flex items-center rounded-md border border-bid/25 bg-bid/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-bid">
+                    Demo
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void loginAsDemo()}
+                    disabled={demoLoading}
+                    title="Spin up a fresh $25,000 Demo session"
+                    className="hidden lg:inline-flex items-center gap-1 rounded-lg border border-borderDark bg-panel px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition hover:bg-surface hover:text-white disabled:opacity-50"
+                  >
+                    <RotateCcw
+                      className={`h-3 w-3 ${demoLoading ? "animate-spin" : ""}`}
+                    />
+                    <span>Reset</span>
+                  </button>
+                </>
+              )}
+              <span className="hidden xl:inline text-xs font-mono text-slate-300 max-w-[120px] truncate">
                 {user?.username}
               </span>
               <button
                 type="button"
                 onClick={logout}
                 title="Sign Out"
-                className="rounded p-1.5 text-slate-400 transition hover:bg-surface hover:text-white"
+                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-surface hover:text-white"
               >
                 <LogOut className="h-4 w-4" />
               </button>
             </div>
           </>
         ) : (
-          <button
-            type="button"
-            onClick={openAuthModal}
-            className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-md shadow-accent/20 transition hover:bg-blue-600"
-          >
-            <UserIcon className="h-3.5 w-3.5" />
-            <span>Connect / Sign In</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loginAsDemo()}
+              disabled={demoLoading}
+              className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-black transition hover:bg-slate-200 disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>
+                {demoLoading ? "Starting..." : "1-Click Demo ($25k)"}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={openAuthModal}
+              className="flex items-center gap-1.5 rounded-lg bg-surface px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-surfaceHover hover:text-white"
+            >
+              <UserIcon className="h-3.5 w-3.5 text-slate-400" />
+              <span className="hidden sm:inline">Sign In</span>
+            </button>
+          </div>
         )}
       </div>
     </header>

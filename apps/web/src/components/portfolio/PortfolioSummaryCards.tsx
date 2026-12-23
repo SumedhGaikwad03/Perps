@@ -31,7 +31,7 @@ export const PortfolioSummaryCards: React.FC<PortfolioSummaryCardsProps> = ({
         <div className="rounded-xl border border-borderDark bg-panel p-4 shadow-sm">
           <div className="flex items-center justify-between text-slate-400">
             <span className="text-xs font-medium">Total Account Equity</span>
-            <PieChart className="h-4 w-4 text-accent" />
+            <PieChart className="h-4 w-4 text-slate-300" />
           </div>
           <div className="mt-2 text-2xl font-black text-white font-mono">
             $
@@ -113,7 +113,7 @@ export const PortfolioSummaryCards: React.FC<PortfolioSummaryCardsProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-white flex items-center gap-2">
-              <Shield className="h-4 w-4 text-accent" />
+              <Shield className="h-4 w-4 text-bid" />
               <span>Account Margin Health &amp; Risk Level</span>
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -125,7 +125,7 @@ export const PortfolioSummaryCards: React.FC<PortfolioSummaryCardsProps> = ({
           <div className="flex items-center gap-3 font-mono text-xs">
             <div>
               <span className="text-slate-400">Effective Leverage:</span>{" "}
-              <b className="text-accent">{effectiveLeverage}x</b>
+              <b className="text-white">{effectiveLeverage}x</b>
             </div>
             <div className="h-3 w-px bg-borderDark" />
             <div>

@@ -48,7 +48,7 @@ export const TradeHistoryTable: React.FC = () => {
           <button
             type="button"
             onClick={() => setFilterActiveMarket(false)}
-            className="mt-2 rounded bg-surface px-2.5 py-1 text-[11px] text-accent hover:text-white transition border border-borderDark"
+            className="mt-2 rounded-lg bg-surface px-2.5 py-1 text-[11px] text-slate-200 hover:bg-surfaceHover hover:text-white transition border border-borderDark"
           >
             Show {tradeHistory.length} trade(s) across all markets
           </button>
@@ -59,7 +59,7 @@ export const TradeHistoryTable: React.FC = () => {
 
   return (
     <div className="w-full overflow-x-auto min-h-0">
-      <div className="flex items-center justify-between px-3 py-1 bg-panel border-b border-borderDark/60 text-[11px] text-slate-400">
+      <div className="flex items-center justify-between px-3 py-1 bg-panel border-b border-borderDark text-[11px] text-slate-400">
         <div className="flex items-center gap-2">
           <span>Active Market:</span>
           <span className="font-bold text-white font-mono">
@@ -76,7 +76,7 @@ export const TradeHistoryTable: React.FC = () => {
             <button
               type="button"
               onClick={() => setFilterActiveMarket(false)}
-              className="text-accent hover:underline text-[10px]"
+              className="text-slate-200 hover:text-white hover:underline text-[10px]"
             >
               Show all markets ({tradeHistory.length})
             </button>
@@ -84,7 +84,7 @@ export const TradeHistoryTable: React.FC = () => {
             <button
               type="button"
               onClick={() => setFilterActiveMarket(true)}
-              className="text-accent hover:underline text-[10px]"
+              className="text-slate-200 hover:text-white hover:underline text-[10px]"
             >
               Filter to {activeMarket?.symbol || "active market"}
             </button>
@@ -119,7 +119,7 @@ export const TradeHistoryTable: React.FC = () => {
             <th className="py-2 px-3 text-right">Fee</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-borderDark/50">
+        <tbody className="divide-y divide-borderDark">
           {displayedTrades.map((trade) => {
             const isBuy = trade.side === "BID";
             const dPrice = toDecimalOrZero(trade.price);

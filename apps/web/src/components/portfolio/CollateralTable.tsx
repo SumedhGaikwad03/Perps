@@ -22,7 +22,7 @@ export const CollateralTable: React.FC<CollateralTableProps> = ({
     <div className="rounded-xl border border-borderDark bg-panel overflow-hidden shadow-sm">
       <div className="flex items-center justify-between px-4 py-3 border-b border-borderDark bg-surface/40">
         <div className="flex items-center gap-2">
-          <Wallet className="h-4 w-4 text-accent" />
+          <Wallet className="h-4 w-4 text-slate-300" />
           <h2 className="text-xs font-bold text-white uppercase tracking-wider">
             Collateral Assets
           </h2>
@@ -31,7 +31,7 @@ export const CollateralTable: React.FC<CollateralTableProps> = ({
           <button
             type="button"
             onClick={onOpenDeposit}
-            className="text-xs text-accent hover:underline font-bold"
+            className="text-xs text-white hover:underline font-bold"
           >
             + Deposit USDC
           </button>
@@ -59,7 +59,7 @@ export const CollateralTable: React.FC<CollateralTableProps> = ({
               <th className="py-2.5 px-4 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-borderDark/40">
+          <tbody className="divide-y divide-borderDark">
             <tr>
               <td className="py-3 px-4">
                 <div className="flex items-center gap-2">
@@ -104,7 +104,7 @@ export const CollateralTable: React.FC<CollateralTableProps> = ({
                   <button
                     type="button"
                     onClick={onOpenDeposit}
-                    className="rounded bg-accent/20 border border-accent/40 px-2.5 py-1 text-xs font-bold text-accent hover:bg-accent hover:text-white transition"
+                    className="rounded-lg bg-white px-2.5 py-1 text-xs font-bold text-black hover:bg-slate-200 transition"
                   >
                     Deposit
                   </button>

@@ -65,24 +65,24 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({
 
   return (
     <div className="flex h-full flex-col bg-panel">
-      <div className="shrink-0 flex h-9 items-center justify-between border-b border-borderDark px-3">
-        <div className="flex items-center gap-4 text-xs font-semibold">
+      <div className="shrink-0 flex h-10 items-center justify-between border-b border-borderDark px-3">
+        <div className="flex items-center gap-1 text-xs font-semibold">
           <button
             type="button"
             onClick={() => handleTabChange("positions")}
-            className={`flex items-center gap-1.5 pb-2 pt-2 border-b-2 transition ${
+            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition ${
               activeTab === "positions"
-                ? "border-accent text-white"
-                : "border-transparent text-slate-400 hover:text-slate-200"
+                ? "bg-surface text-white"
+                : "text-slate-400 hover:bg-surface/50 hover:text-slate-200"
             }`}
           >
             <span>Positions</span>
             {activeMarketPositionsCount > 0 ? (
-              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-accent text-[10px] text-white">
+              <span className="flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-bid/20 text-[10px] font-bold text-bid">
                 {activeMarketPositionsCount}
               </span>
             ) : positions.length > 0 ? (
-              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-surface text-[10px] text-slate-400">
+              <span className="flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-white/[0.07] text-[10px] text-slate-300">
                 {positions.length}
               </span>
             ) : null}
@@ -91,19 +91,19 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({
           <button
             type="button"
             onClick={() => handleTabChange("orders")}
-            className={`flex items-center gap-1.5 pb-2 pt-2 border-b-2 transition ${
+            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition ${
               activeTab === "orders"
-                ? "border-accent text-white"
-                : "border-transparent text-slate-400 hover:text-slate-200"
+                ? "bg-surface text-white"
+                : "text-slate-400 hover:bg-surface/50 hover:text-slate-200"
             }`}
           >
             <span>Open Orders</span>
             {activeMarketOrdersCount > 0 ? (
-              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-surface text-[10px] text-slate-200">
+              <span className="flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-white/[0.08] text-[10px] text-slate-200">
                 {activeMarketOrdersCount}
               </span>
             ) : activeOpenOrdersCount > 0 ? (
-              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-surface text-[10px] text-slate-400">
+              <span className="flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-white/[0.06] text-[10px] text-slate-400">
                 {activeOpenOrdersCount}
               </span>
             ) : null}
@@ -112,15 +112,15 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({
           <button
             type="button"
             onClick={() => handleTabChange("trades")}
-            className={`flex items-center gap-1.5 pb-2 pt-2 border-b-2 transition ${
+            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition ${
               activeTab === "trades"
-                ? "border-accent text-white"
-                : "border-transparent text-slate-400 hover:text-slate-200"
+                ? "bg-surface text-white"
+                : "text-slate-400 hover:bg-surface/50 hover:text-slate-200"
             }`}
           >
             <span>Trade History</span>
             {tradeHistory.length > 0 && (
-              <span className="flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-surface text-[10px] text-slate-300">
+              <span className="flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-white/[0.07] text-[10px] text-slate-300">
                 {tradeHistory.length}
               </span>
             )}
@@ -140,7 +140,7 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({
           <div className="hidden sm:block h-3 w-px bg-borderDark" />
           <div className="hidden sm:block">
             <span>Avail: </span>
-            <b className="text-emerald-400">
+            <b className="text-bid">
               $
               {summary.availableCollateral.toLocaleString(undefined, {
                 minimumFractionDigits: 2,
@@ -151,7 +151,7 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({
           <button
             type="button"
             onClick={onNavigateToPortfolio}
-            className="text-accent hover:underline font-bold flex items-center gap-1"
+            className="font-sans text-slate-300 hover:text-white transition font-semibold flex items-center gap-1"
           >
             <span>Portfolio & Balances</span>
             <span>→</span>

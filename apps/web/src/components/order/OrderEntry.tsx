@@ -1,9 +1,12 @@
 import { MAX_LEVERAGE, safeDecimal } from "common";
-import { ArrowDownRight, ArrowUpRight } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Sparkles } from "lucide-react";
 import type React from "react";
+import { useAuthStore } from "../../stores/useAuthStore";
 import { snapToStep, snapToTick } from "../../utils/format";
 import { OrderMarginSummary } from "./OrderMarginSummary";
 import { useOrderForm } from "./useOrderForm";
+
+const LEVERAGE_PRESETS = [1, 2, 5, 10, 20] as const;
 
 interface OrderEntryProps {
   selectedPrice?: string | null;
@@ -44,49 +47,50 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
     handlePercentageSize,
     handleSubmit,
   } = useOrderForm(selectedPrice);
+  const { demoLoading, demoError, loginAsDemo } = useAuthStore();
 
   const baseToken = activeMarket?.baseToken || "BTC";
 
   return (
-    <div className="flex h-full flex-col bg-panel p-3 text-xs overflow-y-auto min-h-0">
+    <div className="flex h-full flex-col bg-panel p-2 text-xs overflow-y-auto min-h-0">
       {/* Long / Short Tabs */}
-      <div className="grid grid-cols-2 gap-1 rounded-lg bg-canvas p-1 shrink-0">
+      <div className="grid grid-cols-2 gap-1 rounded-xl border border-borderDark bg-canvas p-1 shrink-0">
         <button
           type="button"
           onClick={() => setSide("BID")}
-          className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 font-bold transition ${
+          className={`flex items-center justify-center gap-1.5 rounded-lg py-1 font-semibold transition ${
             isLong
-              ? "bg-bid text-black shadow-md shadow-bid/20"
-              : "text-slate-400 hover:text-white"
+              ? "border border-bid/30 bg-bid/15 text-bid"
+              : "border border-transparent text-slate-400 hover:text-white"
           }`}
         >
-          <ArrowUpRight className="h-4 w-4" />
+          <ArrowUpRight className="h-3.5 w-3.5" />
           <span>Long / Buy</span>
         </button>
 
         <button
           type="button"
           onClick={() => setSide("ASK")}
-          className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 font-bold transition ${
+          className={`flex items-center justify-center gap-1.5 rounded-lg py-1 font-semibold transition ${
             !isLong
-              ? "bg-ask text-white shadow-md shadow-ask/20"
-              : "text-slate-400 hover:text-white"
+              ? "border border-ask/30 bg-ask/15 text-ask"
+              : "border border-transparent text-slate-400 hover:text-white"
           }`}
         >
-          <ArrowDownRight className="h-4 w-4" />
+          <ArrowDownRight className="h-3.5 w-3.5" />
           <span>Short / Sell</span>
         </button>
       </div>
 
       {/* Limit / Market Switch */}
-      <div className="mt-2.5 flex items-center gap-3 border-b border-borderDark pb-2 shrink-0">
+      <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-lg border border-borderDark bg-canvas p-0.5 shrink-0">
         <button
           type="button"
           onClick={() => handleSelectOrderType("LIMIT")}
-          className={`text-xs font-semibold ${
+          className={`rounded-md py-1 text-xs font-semibold transition ${
             orderType === "LIMIT"
-              ? "text-accent border-b-2 border-accent pb-1"
-              : "text-slate-400"
+              ? "bg-surface text-white"
+              : "text-slate-400 hover:text-slate-200"
           }`}
         >
           Limit
@@ -94,19 +98,19 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
         <button
           type="button"
           onClick={() => handleSelectOrderType("MARKET")}
-          className={`text-xs font-semibold ${
+          className={`rounded-md py-1 text-xs font-semibold transition ${
             orderType === "MARKET"
-              ? "text-accent border-b-2 border-accent pb-1"
-              : "text-slate-400"
+              ? "bg-surface text-white"
+              : "text-slate-400 hover:text-slate-200"
           }`}
         >
           Market
         </button>
       </div>
 
-      {error && (
-        <div className="mt-2 rounded-lg bg-red-500/10 border border-red-500/20 p-2 text-[11px] text-red-400 shrink-0">
-          {error}
+      {(error || demoError) && (
+        <div className="mt-2 rounded-lg bg-ask/10 border border-ask/25 p-2 text-[11px] text-rose-300 shrink-0">
+          {error || demoError}
         </div>
       )}
 
@@ -118,16 +122,16 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
 
       <form
         onSubmit={handleSubmit}
-        className="mt-2.5 flex flex-col gap-2.5 min-h-0"
+        className="mt-1.5 flex flex-col gap-1.5 min-h-0"
       >
-        <div className="space-y-2.5">
+        <div className="space-y-1.5">
           {orderType === "LIMIT" && (
             <div>
               <div className="flex justify-between text-[11px] text-slate-400">
                 <label htmlFor="order-price-input">Order Price</label>
                 <span className="font-mono text-slate-500">USDC</span>
               </div>
-              <div className="relative mt-1">
+              <div className="relative mt-0.5">
                 <input
                   id="order-price-input"
                   type="number"
@@ -140,12 +144,12 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                     }
                   }}
                   placeholder="0.00"
-                  className="w-full rounded-lg border border-borderDark bg-canvas py-2 pl-3 pr-12 font-mono font-medium text-white focus:border-accent focus:outline-none"
+                  className="w-full rounded-lg border border-borderDark bg-canvas py-1 pl-3 pr-12 font-mono font-medium text-white focus:border-slate-500 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={handleMidClick}
-                  className="absolute right-2 top-2 rounded bg-surface px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                  className="absolute right-1.5 top-1 rounded bg-surface px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-white"
                 >
                   Mid
                 </button>
@@ -158,7 +162,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
               <label htmlFor="order-qty-input">Order Size</label>
               <span className="font-mono text-slate-500">{baseToken}</span>
             </div>
-            <div className="relative mt-1">
+            <div className="relative mt-0.5">
               <input
                 id="order-qty-input"
                 type="number"
@@ -171,20 +175,20 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                   }
                 }}
                 placeholder="1.0"
-                className="w-full rounded-lg border border-borderDark bg-canvas py-2 pl-3 pr-14 font-mono font-medium text-white focus:border-accent focus:outline-none"
+                className="w-full rounded-lg border border-borderDark bg-canvas py-1 pl-3 pr-14 font-mono font-medium text-white focus:border-slate-500 focus:outline-none"
               />
-              <span className="absolute right-3 top-2 text-xs font-semibold text-slate-500">
+              <span className="absolute right-3 top-1 text-xs font-semibold text-slate-500">
                 {baseToken}
               </span>
             </div>
 
-            <div className="grid grid-cols-4 gap-1 mt-1.5 font-mono text-[10px]">
+            <div className="grid grid-cols-4 gap-1 mt-1 font-mono text-[10px]">
               {[0.25, 0.5, 0.75, 1.0].map((pct) => (
                 <button
                   key={pct}
                   type="button"
                   onClick={() => handlePercentageSize(pct)}
-                  className="rounded bg-canvas border border-borderDark py-0.5 text-slate-400 hover:border-accent hover:text-white transition"
+                  className="rounded-md bg-canvas border border-borderDark py-0.5 text-slate-400 hover:border-slate-500 hover:text-white transition"
                 >
                   {reduceOnly && activeMarketPosition
                     ? pct === 1.0
@@ -208,7 +212,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                   </span>
                 )}
               </label>
-              <span className="font-mono font-bold text-accent">
+              <span className="font-mono font-bold text-white">
                 {leverage}x
               </span>
             </div>
@@ -221,25 +225,37 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
               disabled={reduceOnly}
               value={leverage}
               onChange={(e) => setLeverage(e.target.value)}
-              className="mt-2 h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-surface accent-accent disabled:cursor-not-allowed"
+              className="mt-1 h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-surface accent-white disabled:cursor-not-allowed"
             />
-            <div className="mt-1 flex justify-between text-[10px] text-slate-500 font-mono">
-              <span>1x</span>
-              <span>5x</span>
-              <span>10x</span>
-              <span>15x</span>
-              <span>{MAX_LEVERAGE}x</span>
+            <div className="mt-1 grid grid-cols-5 gap-1 font-mono text-[10px]">
+              {LEVERAGE_PRESETS.filter((preset) => preset <= MAX_LEVERAGE).map(
+                (preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={reduceOnly}
+                    onClick={() => setLeverage(String(preset))}
+                    className={`rounded-md border py-0.5 transition ${
+                      leverage === String(preset)
+                        ? "border-white/15 bg-surface text-white font-semibold"
+                        : "border-borderDark bg-canvas text-slate-400 hover:border-slate-500 hover:text-white"
+                    }`}
+                  >
+                    {preset}x
+                  </button>
+                ),
+              )}
             </div>
           </div>
 
           <div>
-            <div className="flex justify-between text-[11px] text-slate-400 mb-1">
+            <div className="flex justify-between text-[11px] text-slate-400 mb-0.5">
               <span>Time in Force</span>
-              <span className="font-mono text-[10px] text-accent font-semibold">
+              <span className="font-mono text-[10px] text-slate-300 font-semibold">
                 {timeInForce}
               </span>
             </div>
-            <div className="grid grid-cols-3 gap-1 rounded-lg bg-canvas p-1 border border-borderDark">
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-canvas p-0.5 border border-borderDark">
               {(["GTC", "IOC", "FOK"] as const).map((tif) => {
                 const isBlocked = orderType === "MARKET" && tif === "GTC";
                 return (
@@ -253,12 +269,12 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                     onClick={() => {
                       if (!isBlocked) setTimeInForce(tif);
                     }}
-                    className={`rounded py-1 text-center font-mono text-[11px] font-semibold transition ${
+                    className={`rounded-md py-0.5 text-center font-mono text-[11px] font-semibold transition ${
                       isBlocked
                         ? "opacity-35 cursor-not-allowed text-slate-600"
                         : timeInForce === tif
-                          ? "bg-accent/20 text-accent font-bold border border-accent/40"
-                          : "text-slate-400 hover:bg-surface hover:text-white"
+                          ? "bg-surface text-white"
+                          : "text-slate-400 hover:text-white"
                     }`}
                   >
                     {tif}
@@ -268,7 +284,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
             </div>
           </div>
 
-          <div className="rounded-lg bg-canvas border border-borderDark p-2 space-y-1.5">
+          <div className="rounded-xl bg-canvas border border-borderDark px-2.5 py-1 space-y-1">
             <div className="flex items-center justify-between">
               <label
                 htmlFor="reduce-only-checkbox"
@@ -279,7 +295,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
                   type="checkbox"
                   checked={reduceOnly}
                   onChange={(e) => handleToggleReduceOnly(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border border-borderDark bg-surface text-accent accent-accent focus:ring-0 cursor-pointer"
+                  className="h-3.5 w-3.5 rounded border border-borderDark bg-surface text-white accent-white focus:ring-0 cursor-pointer"
                 />
                 <span className="font-bold">Reduce Only</span>
               </label>
@@ -287,7 +303,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
               <span
                 className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
                   reduceOnly
-                    ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+                    ? "bg-bid/10 text-bid border border-bid/20"
                     : "text-slate-500"
                 }`}
               >
@@ -296,7 +312,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
             </div>
 
             {reduceOnly && (
-              <div className="text-[10px] text-slate-400 border-t border-borderDark/40 pt-1.5 flex items-center justify-between">
+              <div className="text-[10px] text-slate-400 border-t border-borderDark pt-1.5 flex items-center justify-between">
                 <span>Position to Close:</span>
                 {activeMarketPosition ? (
                   <span className="font-mono font-bold text-white flex items-center gap-1.5">
@@ -336,15 +352,30 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({ selectedPrice }) => {
           </div>
         )}
 
-        <div className="mt-2 shrink-0 pb-1">
+        <div className="mt-0.5 shrink-0">
           {!isAuthenticated ? (
-            <button
-              type="button"
-              onClick={openAuthModal}
-              className="w-full rounded-lg py-2.5 text-sm font-bold shadow-lg transition bg-accent text-white shadow-accent/20 hover:bg-blue-600"
-            >
-              Sign In to Trade
-            </button>
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => void loginAsDemo()}
+                disabled={demoLoading}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-white py-1.5 text-xs font-bold text-black transition hover:bg-slate-200 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>
+                  {demoLoading
+                    ? "Creating Demo Wallet..."
+                    : "1-Click Demo ($25,000)"}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={openAuthModal}
+                className="w-full rounded-xl bg-surface py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-surfaceHover hover:text-white"
+              >
+                Sign In with Account
+              </button>
+            </div>
           ) : (
             <button
               type="submit"

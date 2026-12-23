@@ -59,8 +59,8 @@ export const OpenOrdersTable: React.FC = () => {
     return (
       <div className="flex h-32 flex-col items-center justify-center text-xs text-slate-500">
         <div>
-          No active resting orders in{" "}
-          <span className="font-bold text-slate-300">
+          No open resting orders in{" "}
+          <span className="font-semibold text-slate-300">
             {activeMarket?.symbol || "this market"}
           </span>
           .
@@ -69,9 +69,9 @@ export const OpenOrdersTable: React.FC = () => {
           <button
             type="button"
             onClick={() => setFilterActiveMarket(false)}
-            className="mt-2 rounded bg-surface px-2.5 py-1 text-[11px] text-accent hover:text-white transition border border-borderDark"
+            className="mt-2 rounded-lg bg-surface px-2.5 py-1 text-[11px] text-slate-200 hover:bg-surfaceHover hover:text-white transition border border-borderDark"
           >
-            Show {activeOrders.length} order(s) in other markets
+            Show {activeOrders.length} open order(s) across all markets
           </button>
         )}
       </div>
@@ -80,7 +80,7 @@ export const OpenOrdersTable: React.FC = () => {
 
   return (
     <div className="w-full overflow-x-auto min-h-0">
-      <div className="flex items-center justify-between px-3 py-1 bg-panel border-b border-borderDark/60 text-[11px] text-slate-400">
+      <div className="flex items-center justify-between px-3 py-1 bg-panel border-b border-borderDark text-[11px] text-slate-400">
         <div className="flex items-center gap-2">
           <span>Active Market:</span>
           <span className="font-bold text-white font-mono">
@@ -95,7 +95,7 @@ export const OpenOrdersTable: React.FC = () => {
           <button
             type="button"
             onClick={() => setFilterActiveMarket(false)}
-            className="text-accent hover:underline text-[10px]"
+            className="text-slate-200 hover:text-white hover:underline text-[10px]"
           >
             Show all markets ({activeOrders.length})
           </button>
@@ -103,7 +103,7 @@ export const OpenOrdersTable: React.FC = () => {
           <button
             type="button"
             onClick={() => setFilterActiveMarket(true)}
-            className="text-accent hover:underline text-[10px]"
+            className="text-slate-200 hover:text-white hover:underline text-[10px]"
           >
             Filter to {activeMarket?.symbol || "active market"}
           </button>
@@ -136,7 +136,7 @@ export const OpenOrdersTable: React.FC = () => {
             </th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-borderDark/40">
+        <tbody className="divide-y divide-borderDark">
           {displayedOrders.map((order) => {
             const orderIdStr = String(order.orderId || "");
             const marketIdStr = String(order.marketId || "");
@@ -195,7 +195,7 @@ export const OpenOrdersTable: React.FC = () => {
                     className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
                       order.status === "PARTIALLY_FILLED"
                         ? "bg-amber-500/15 text-amber-400"
-                        : "bg-accent/10 text-accent"
+                        : "bg-surface text-slate-200"
                     }`}
                   >
                     {order.status === "PARTIALLY_FILLED"

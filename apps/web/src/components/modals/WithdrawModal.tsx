@@ -137,7 +137,7 @@ export const WithdrawModal: React.FC<WithdrawModalProps> = ({
                   <button
                     type="button"
                     onClick={handleMaxClick}
-                    className="font-mono text-accent hover:underline"
+                    className="font-mono text-white hover:underline"
                   >
                     $
                     {availBal.toLocaleString(undefined, {
@@ -154,7 +154,7 @@ export const WithdrawModal: React.FC<WithdrawModalProps> = ({
                   step="any"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
-                  className="w-full rounded-lg border border-borderDark bg-canvas py-2.5 pl-3 pr-16 text-base font-mono font-semibold text-white focus:border-accent focus:outline-none"
+                  className="w-full rounded-lg border border-borderDark bg-canvas py-2.5 pl-3 pr-16 text-base font-mono font-semibold text-white focus:border-slate-500 focus:outline-none"
                 />
                 <span className="absolute right-3 top-2.5 text-xs font-semibold text-slate-400">
                   USDC

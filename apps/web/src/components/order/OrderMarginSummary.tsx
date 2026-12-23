@@ -24,7 +24,7 @@ export const OrderMarginSummary: React.FC<OrderMarginSummaryProps> = ({
   const availNum = toDecimalOrZero(availableBalance).toNumber();
 
   return (
-    <div className="rounded-lg bg-canvas p-2.5 space-y-1.5 border border-borderDark font-mono text-[11px] shrink-0">
+    <div className="rounded-xl bg-canvas/80 px-2.5 py-1.5 space-y-0.5 border border-borderDark font-mono text-[11px] shrink-0">
       <div className="flex justify-between text-slate-400">
         <span>Notional Value</span>
         <span className="text-white">
@@ -40,7 +40,7 @@ export const OrderMarginSummary: React.FC<OrderMarginSummaryProps> = ({
         {reduceOnly ? (
           <span className="text-bid font-bold flex items-center gap-1">
             $0.00{" "}
-            <span className="text-[10px] text-emerald-400 font-normal font-sans">
+            <span className="text-[10px] text-bid font-normal font-sans">
               (No locked balance needed)
             </span>
           </span>
@@ -68,7 +68,7 @@ export const OrderMarginSummary: React.FC<OrderMarginSummaryProps> = ({
         )}
       </div>
 
-      <div className="flex justify-between border-t border-borderDark/60 pt-1 text-slate-400">
+      <div className="flex justify-between border-t border-borderDark pt-1 text-slate-400">
         <span>Available Margin</span>
         <span className="text-slate-200">
           ${availNum.toLocaleString(undefined, { maximumFractionDigits: 2 })}

@@ -1,8 +1,10 @@
+import { isDemoUsername } from "common";
 import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   RefreshCw,
+  Sparkles,
   Wallet,
 } from "lucide-react";
 import type React from "react";
@@ -29,7 +31,15 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
   onOpenWithdraw,
   onNavigateToLive,
 }) => {
-  const { wallet, user, isAuthenticated, openAuthModal } = useAuthStore();
+  const {
+    wallet,
+    user,
+    isAuthenticated,
+    demoLoading,
+    demoError,
+    loginAsDemo,
+    openAuthModal,
+  } = useAuthStore();
   const { positions, openOrders, fetchLiveUser } = useUserStore();
   const markets = useMarketStore((s) => s.markets);
   const markPrice = useMarketStore((s) => s.markPrice);
@@ -96,26 +106,48 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
   if (!isAuthenticated) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center bg-canvas p-6 text-center">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-panel border border-borderDark text-accent shadow-xl">
+        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-panel border border-borderDark text-bid shadow-xl">
           <Wallet className="h-8 w-8" />
         </div>
         <h2 className="mt-4 text-xl font-bold text-white">
           Sign In to View Portfolio
         </h2>
         <p className="mt-1.5 max-w-md text-xs sm:text-sm text-slate-400">
-          Connect your account to access real-time collateral balances, margin
-          utilization, and active position metrics.
+          Launch an isolated 1-click demo wallet with $25,000 paper margin, or
+          sign in to view your real-time collateral and positions.
         </p>
-        <button
-          type="button"
-          onClick={openAuthModal}
-          className="mt-5 rounded-lg bg-accent px-6 py-2.5 text-xs font-bold text-white shadow-lg shadow-accent/20 hover:bg-blue-600 transition"
-        >
-          Connect / Sign In
-        </button>
+        {demoError && (
+          <div className="mt-4 max-w-md rounded-lg border border-ask/25 bg-ask/10 px-3 py-2 text-xs text-rose-300">
+            {demoError}
+          </div>
+        )}
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => void loginAsDemo()}
+            disabled={demoLoading}
+            className="flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-xs font-bold text-black hover:bg-slate-200 transition disabled:opacity-50"
+          >
+            <Sparkles className="h-4 w-4" />
+            <span>
+              {demoLoading
+                ? "Creating Demo Wallet..."
+                : "1-Click Demo ($25,000)"}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={openAuthModal}
+            className="rounded-xl bg-surface px-5 py-2.5 text-xs font-semibold text-slate-200 hover:bg-surfaceHover hover:text-white transition"
+          >
+            Connect / Sign In
+          </button>
+        </div>
       </div>
     );
   }
+
+  const isDemoAccount = Boolean(user?.username && isDemoUsername(user.username));
 
   return (
     <div className="flex flex-1 flex-col overflow-y-auto bg-canvas p-4 sm:p-6 lg:p-8 font-sans">
@@ -130,6 +162,11 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
               <span className="rounded-md bg-surface px-2 py-0.5 text-xs font-mono text-slate-300">
                 {user?.username}
               </span>
+              {isDemoAccount && (
+                <span className="rounded border border-bid/30 bg-bid/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-bid">
+                  Demo
+                </span>
+              )}
             </div>
             <p className="mt-1 text-xs sm:text-sm text-slate-400">
               Cross-margin collateral allocation, risk utilization, and
@@ -146,7 +183,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${
-                  isRefreshing ? "animate-spin text-accent" : ""
+                  isRefreshing ? "animate-spin text-white" : ""
                 }`}
               />
               <span>Refresh</span>
@@ -155,7 +192,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
             <button
               type="button"
               onClick={onOpenDeposit}
-              className="flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-bold text-white shadow-lg shadow-accent/20 hover:bg-blue-600 transition"
+              className="flex items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-xs font-bold text-black hover:bg-slate-200 transition"
             >
               <ArrowDownLeft className="h-4 w-4" />
               <span>Deposit Collateral</span>

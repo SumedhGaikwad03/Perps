@@ -178,7 +178,7 @@ export const CreateMarketModal: React.FC<CreateMarketModalProps> = ({
         </button>
 
         <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent/20 text-accent">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface text-white">
             <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
@@ -204,10 +204,10 @@ export const CreateMarketModal: React.FC<CreateMarketModalProps> = ({
         )}
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-          <div className="rounded-lg border border-accent/20 bg-accent/5 p-3">
+          <div className="rounded-lg border border-borderDark bg-canvas/80 p-3">
             <label
               htmlFor="create-market-admin-token"
-              className="flex items-center justify-between text-xs font-semibold text-accent"
+              className="flex items-center justify-between text-xs font-semibold text-slate-200"
             >
               <span className="flex items-center gap-1.5">
                 <Key className="h-3.5 w-3.5" />
@@ -225,7 +225,7 @@ export const CreateMarketModal: React.FC<CreateMarketModalProps> = ({
                 value={adminToken}
                 onChange={(e) => setAdminToken(e.target.value)}
                 placeholder="Enter admin token"
-                className="w-full rounded-md border border-borderDark bg-canvas px-3 py-2 pr-9 text-xs text-white placeholder-slate-500 focus:border-accent focus:outline-none"
+                className="w-full rounded-md border border-borderDark bg-canvas px-3 py-2 pr-9 text-xs text-white placeholder-slate-500 focus:border-slate-500 focus:outline-none"
               />
               <button
                 type="button"
@@ -245,7 +245,7 @@ export const CreateMarketModal: React.FC<CreateMarketModalProps> = ({
                 id="rememberAdmin"
                 checked={rememberToken}
                 onChange={(e) => setRememberToken(e.target.checked)}
-                className="rounded border-borderDark bg-canvas text-accent focus:ring-0"
+                className="rounded border-borderDark bg-canvas accent-white focus:ring-0"
               />
               <label
                 htmlFor="rememberAdmin"
@@ -268,7 +268,7 @@ export const CreateMarketModal: React.FC<CreateMarketModalProps> = ({
                   onClick={() => handleBaseTokenChange(token)}
                   className={`flex items-center justify-center gap-2 rounded-lg border py-2 text-xs font-bold transition ${
                     baseToken === token
-                      ? "border-accent bg-accent/15 text-white shadow-sm"
+                      ? "border-white/25 bg-surface text-white"
                       : "border-borderDark bg-canvas text-slate-400 hover:bg-surface hover:text-slate-200"
                   }`}
                 >
@@ -301,7 +301,7 @@ export const CreateMarketModal: React.FC<CreateMarketModalProps> = ({
                 value={symbol}
                 onChange={(e) => handleSymbolChange(e.target.value)}
                 placeholder="SOL_USDC"
-                className="mt-1 w-full rounded-md border border-borderDark bg-canvas px-3 py-2 text-xs font-mono text-white placeholder-slate-600 focus:border-accent focus:outline-none"
+                className="mt-1 w-full rounded-md border border-borderDark bg-canvas px-3 py-2 text-xs font-mono text-white placeholder-slate-600 focus:border-slate-500 focus:outline-none"
               />
             </div>
             <div>
@@ -318,7 +318,7 @@ export const CreateMarketModal: React.FC<CreateMarketModalProps> = ({
                 value={slug}
                 onChange={(e) => setSlug(e.target.value.toLowerCase())}
                 placeholder="sol_usdc"
-                className="mt-1 w-full rounded-md border border-borderDark bg-canvas px-3 py-2 text-xs font-mono text-slate-300 placeholder-slate-600 focus:border-accent focus:outline-none"
+                className="mt-1 w-full rounded-md border border-borderDark bg-canvas px-3 py-2 text-xs font-mono text-slate-300 placeholder-slate-600 focus:border-slate-500 focus:outline-none"
               />
             </div>
           </div>
@@ -340,7 +340,7 @@ export const CreateMarketModal: React.FC<CreateMarketModalProps> = ({
                 value={tickSize}
                 onChange={(e) => setTickSize(e.target.value)}
                 placeholder="0.1"
-                className="mt-1 w-full rounded-md border border-borderDark bg-canvas px-3 py-2 text-xs font-mono text-white focus:border-accent focus:outline-none"
+                className="mt-1 w-full rounded-md border border-borderDark bg-canvas px-3 py-2 text-xs font-mono text-white focus:border-slate-500 focus:outline-none"
               />
             </div>
             <div>
@@ -359,7 +359,7 @@ export const CreateMarketModal: React.FC<CreateMarketModalProps> = ({
                 value={stepSize}
                 onChange={(e) => setStepSize(e.target.value)}
                 placeholder="0.01"
-                className="mt-1 w-full rounded-md border border-borderDark bg-canvas px-3 py-2 text-xs font-mono text-white focus:border-accent focus:outline-none"
+                className="mt-1 w-full rounded-md border border-borderDark bg-canvas px-3 py-2 text-xs font-mono text-white focus:border-slate-500 focus:outline-none"
               />
             </div>
           </div>
@@ -381,7 +381,7 @@ export const CreateMarketModal: React.FC<CreateMarketModalProps> = ({
                 value={imgUrl}
                 onChange={(e) => setImgUrl(e.target.value)}
                 placeholder="https://..."
-                className="flex-1 rounded-md border border-borderDark bg-canvas px-3 py-2 text-xs font-mono text-white placeholder-slate-600 focus:border-accent focus:outline-none"
+                className="flex-1 rounded-md border border-borderDark bg-canvas px-3 py-2 text-xs font-mono text-white placeholder-slate-600 focus:border-slate-500 focus:outline-none"
               />
               <div className="flex h-8 w-8 items-center justify-center rounded-md border border-borderDark bg-canvas">
                 {imgUrl.trim() && (
@@ -402,7 +402,7 @@ export const CreateMarketModal: React.FC<CreateMarketModalProps> = ({
             <button
               type="submit"
               disabled={loading}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-accent py-2.5 text-xs font-bold text-white shadow-lg shadow-accent/20 transition hover:bg-blue-600 disabled:opacity-50"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-white py-2.5 text-xs font-bold text-black transition hover:bg-slate-200 disabled:opacity-50"
             >
               <TrendingUp className="h-4 w-4" />
               <span>

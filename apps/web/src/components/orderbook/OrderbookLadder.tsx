@@ -15,7 +15,7 @@ export const OrderbookLadder: React.FC<OrderbookLadderProps> = ({
   const markPrice = useMarketStore((s) => s.markPrice);
   const activeMarket = useMarketStore((s) => s.activeMarket);
 
-  // sort asks ascending by price with Decimal, then reverse so best ask sits nearest spread
+  // Sort asks ascending by price with Decimal, then reverse so best ask sits nearest spread
   const processedAsks = useMemo(() => {
     const raw = orderbook.asks || [];
     if (raw.length === 0) return [];
@@ -23,7 +23,7 @@ export const OrderbookLadder: React.FC<OrderbookLadderProps> = ({
     const sorted = [...raw].sort((a, b) =>
       toDecimalOrZero(a[0]).comparedTo(toDecimalOrZero(b[0])),
     );
-    const sliced = sorted.slice(0, 8);
+    const sliced = sorted.slice(0, 9);
 
     let dRunningTotal = new Decimal(0);
     const withTotals = sliced.map(([p, q]) => {
@@ -34,7 +34,7 @@ export const OrderbookLadder: React.FC<OrderbookLadderProps> = ({
     return withTotals.reverse();
   }, [orderbook.asks]);
 
-  // sort bids descending by price with Decimal so best bid sits nearest spread
+  // Sort bids descending by price with Decimal so best bid sits nearest spread
   const processedBids = useMemo(() => {
     const raw = orderbook.bids || [];
     if (raw.length === 0) return [];
@@ -42,7 +42,7 @@ export const OrderbookLadder: React.FC<OrderbookLadderProps> = ({
     const sorted = [...raw].sort((a, b) =>
       toDecimalOrZero(b[0]).comparedTo(toDecimalOrZero(a[0])),
     );
-    const sliced = sorted.slice(0, 8);
+    const sliced = sorted.slice(0, 9);
 
     let dRunningTotal = new Decimal(0);
     return sliced.map(([p, q]) => {
@@ -51,15 +51,23 @@ export const OrderbookLadder: React.FC<OrderbookLadderProps> = ({
     });
   }, [orderbook.bids]);
 
-  // compute max cumulative size for relative depth bar widths
-  const dMaxTotal = useMemo(() => {
+  // Compute max cumulative size for relative depth bar widths & bid/ask ratio
+  const { dMaxTotal, bidRatio, askRatio } = useMemo(() => {
     const topAsk = processedAsks[0];
     const bottomBid = processedBids[processedBids.length - 1];
     const dMaxAsk = topAsk ? toDecimalOrZero(topAsk.total) : new Decimal(0);
     const dMaxBid = bottomBid
       ? toDecimalOrZero(bottomBid.total)
       : new Decimal(0);
-    return Decimal.max(dMaxAsk, dMaxBid, new Decimal("0.001"));
+    const dSum = dMaxAsk.plus(dMaxBid);
+    const bPct = dSum.gt(0)
+      ? dMaxBid.dividedBy(dSum).times(100).toNumber()
+      : 50;
+    return {
+      dMaxTotal: Decimal.max(dMaxAsk, dMaxBid, new Decimal("0.001")),
+      bidRatio: bPct,
+      askRatio: 100 - bPct,
+    };
   }, [processedAsks, processedBids]);
 
   const bestAskRow = processedAsks[processedAsks.length - 1];
@@ -75,7 +83,7 @@ export const OrderbookLadder: React.FC<OrderbookLadderProps> = ({
         )
       : "0.00";
 
-  // sanity-check lastTradedPrice against live markPrice before displaying
+  // Sanity-check lastTradedPrice against live markPrice before displaying
   const dMark = safeDecimal(markPrice) ?? new Decimal(0);
   const dRawLast = safeDecimal(orderbook.lastTradedPrice) ?? new Decimal(0);
   const isLastSane =
@@ -85,21 +93,16 @@ export const OrderbookLadder: React.FC<OrderbookLadderProps> = ({
 
   return (
     <div className="flex h-full flex-col bg-panel text-xs select-none">
-      <div className="shrink-0 flex h-8 items-center justify-between border-b border-borderDark px-3 font-semibold text-slate-400">
-        <span>Order Book (L2)</span>
-        <span className="text-[10px] text-slate-500 font-mono">Real-time</span>
-      </div>
-
-      <div className="shrink-0 grid grid-cols-3 px-3 py-1 text-[10px] font-semibold text-slate-500">
+      <div className="shrink-0 grid grid-cols-3 border-b border-borderDark px-3 py-1.5 text-[11px] font-medium text-slate-500">
         <span>Price (USDC)</span>
         <span className="text-right">Size</span>
         <span className="text-right">Total</span>
       </div>
 
-      {/* Asks (Red) */}
-      <div className="flex flex-1 min-h-[140px] flex-col justify-end overflow-hidden">
+      {/* Asks (Crimson) */}
+      <div className="flex flex-1 min-h-[110px] flex-col justify-end overflow-hidden py-0.5">
         {processedAsks.length === 0 ? (
-          <div className="flex h-20 items-center justify-center text-[11px] text-slate-600">
+          <div className="flex h-24 items-center justify-center text-[11px] text-slate-600">
             No resting asks
           </div>
         ) : (
@@ -113,16 +116,17 @@ export const OrderbookLadder: React.FC<OrderbookLadderProps> = ({
                 type="button"
                 key={`ask-${ask.price}`}
                 onClick={() => onSelectPrice?.(ask.price)}
-                className="group relative grid w-full grid-cols-3 cursor-pointer px-3 py-0.5 text-left font-mono text-[11px] hover:bg-surface"
+                title="Click to copy price to Order Entry"
+                className="group relative grid w-full grid-cols-3 cursor-pointer px-3 py-[3px] text-left font-mono text-[11px] hover:bg-surface/80"
               >
                 <span
                   className="absolute right-0 top-0 bottom-0 bg-ask-dim transition-[width] duration-75 ease-out pointer-events-none"
                   style={{ width: `${depthPct}%` }}
                 />
-                <span className="relative z-10 text-ask font-medium">
+                <span className="relative z-10 text-ask font-medium group-hover:underline">
                   {formatPrice(ask.price, activeMarket?.tickSize)}
                 </span>
-                <span className="relative z-10 text-right text-slate-300">
+                <span className="relative z-10 text-right text-slate-200">
                   {formatQty(ask.qty, activeMarket?.stepSize)}
                 </span>
                 <span className="relative z-10 text-right text-slate-400">
@@ -135,7 +139,7 @@ export const OrderbookLadder: React.FC<OrderbookLadderProps> = ({
       </div>
 
       {/* Mid-Market Spread Banner */}
-      <div className="shrink-0 flex items-center justify-between border-y border-borderDark bg-canvas px-3 py-1 font-mono text-xs">
+      <div className="shrink-0 flex items-center justify-between border-y border-borderDark bg-canvas/80 px-3 py-1.5 font-mono text-xs">
         <div className="flex items-center gap-2">
           <span className="text-sm font-bold text-white">
             $
@@ -144,17 +148,24 @@ export const OrderbookLadder: React.FC<OrderbookLadderProps> = ({
               maximumFractionDigits: 2,
             })}
           </span>
-          <span className="text-[10px] text-slate-500">Last</span>
+          {dMark.gt(0) && (
+            <span className="text-[10px] text-slate-400">
+              Mark $
+              {dMark
+                .toNumber()
+                .toLocaleString(undefined, { maximumFractionDigits: 2 })}
+            </span>
+          )}
         </div>
         <div className="text-[10px] text-slate-400">
-          Spread: <span className="text-white">${spread}</span>
+          Spread <span className="text-slate-200 font-semibold">${spread}</span>
         </div>
       </div>
 
-      {/* Bids (Green) */}
-      <div className="flex flex-1 min-h-[140px] flex-col overflow-hidden">
+      {/* Bids (Emerald) */}
+      <div className="flex flex-1 min-h-[110px] flex-col overflow-hidden py-0.5">
         {processedBids.length === 0 ? (
-          <div className="flex h-20 items-center justify-center text-[11px] text-slate-600">
+          <div className="flex h-24 items-center justify-center text-[11px] text-slate-600">
             No resting bids
           </div>
         ) : (
@@ -168,16 +179,17 @@ export const OrderbookLadder: React.FC<OrderbookLadderProps> = ({
                 type="button"
                 key={`bid-${bid.price}`}
                 onClick={() => onSelectPrice?.(bid.price)}
-                className="group relative grid w-full grid-cols-3 cursor-pointer px-3 py-0.5 text-left font-mono text-[11px] hover:bg-surface"
+                title="Click to copy price to Order Entry"
+                className="group relative grid w-full grid-cols-3 cursor-pointer px-3 py-[3px] text-left font-mono text-[11px] hover:bg-surface/80"
               >
                 <span
                   className="absolute right-0 top-0 bottom-0 bg-bid-dim transition-[width] duration-75 ease-out pointer-events-none"
                   style={{ width: `${depthPct}%` }}
                 />
-                <span className="relative z-10 text-bid font-medium">
+                <span className="relative z-10 text-bid font-medium group-hover:underline">
                   {formatPrice(bid.price, activeMarket?.tickSize)}
                 </span>
-                <span className="relative z-10 text-right text-slate-300">
+                <span className="relative z-10 text-right text-slate-200">
                   {formatQty(bid.qty, activeMarket?.stepSize)}
                 </span>
                 <span className="relative z-10 text-right text-slate-400">
@@ -187,6 +199,24 @@ export const OrderbookLadder: React.FC<OrderbookLadderProps> = ({
             );
           })
         )}
+      </div>
+
+      {/* Bid / Ask Depth Ratio Bar */}
+      <div className="shrink-0 border-t border-borderDark bg-panel px-3 py-1.5">
+        <div className="mb-1 flex items-center justify-between font-mono text-[10px] font-medium">
+          <span className="text-bid">B {bidRatio.toFixed(0)}%</span>
+          <span className="text-ask">{askRatio.toFixed(0)}% S</span>
+        </div>
+        <div className="flex h-1 w-full overflow-hidden rounded-full bg-surface gap-0.5">
+          <div
+            className="h-full bg-bid transition-[width] duration-150"
+            style={{ width: `${bidRatio}%` }}
+          />
+          <div
+            className="h-full bg-ask transition-[width] duration-150"
+            style={{ width: `${askRatio}%` }}
+          />
+        </div>
       </div>
     </div>
   );

@@ -80,15 +80,15 @@ export const DepositModal: React.FC<DepositModalProps> = ({
         </button>
 
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent/10 text-accent">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface text-white">
             <ArrowDownCircle className="h-5 w-5" />
           </div>
           <div>
             <h2 className="text-lg font-bold text-white">
-              Deposit Collateral (USDC)
+              Virtual Margin Faucet (USDC)
             </h2>
             <p className="text-xs text-slate-400">
-              On-ramp test margin funds directly into your account
+              Credit simulated paper collateral directly into your trading engine balance
             </p>
           </div>
         </div>
@@ -125,7 +125,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                   step="any"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
-                  className="w-full rounded-lg border border-borderDark bg-canvas py-2.5 pl-3 pr-16 text-base font-mono font-semibold text-white focus:border-accent focus:outline-none"
+                  className="w-full rounded-lg border border-borderDark bg-canvas py-2.5 pl-3 pr-16 text-base font-mono font-semibold text-white focus:border-slate-500 focus:outline-none"
                 />
                 <span className="absolute right-3 top-2.5 text-xs font-semibold text-slate-400">
                   USDC
@@ -141,8 +141,8 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                   onClick={() => setAmount(preset)}
                   className={`rounded-lg border py-1.5 text-xs font-mono font-medium transition ${
                     amount === preset
-                      ? "border-accent bg-accent/10 text-accent"
-                      : "border-borderDark bg-surface text-slate-300 hover:border-slate-500"
+                      ? "border-white/25 bg-surface text-white"
+                      : "border-borderDark bg-canvas text-slate-300 hover:border-slate-500"
                   }`}
                 >
                   +${Number.parseInt(preset, 10).toLocaleString()}
@@ -153,9 +153,9 @@ export const DepositModal: React.FC<DepositModalProps> = ({
             <button
               type="submit"
               disabled={loading}
-              className="mt-2 w-full rounded-lg bg-bid py-2.5 text-sm font-semibold text-black shadow-lg shadow-bid/20 transition hover:bg-emerald-400 disabled:opacity-50"
+              className="mt-2 w-full rounded-xl bg-white py-2.5 text-sm font-bold text-black transition hover:bg-slate-200 disabled:opacity-50"
             >
-              {loading ? "Confirming On-Ramp..." : "Deposit Collateral"}
+              {loading ? "Confirming Paper Deposit..." : "Add Paper Margin"}
             </button>
           </form>
         )}

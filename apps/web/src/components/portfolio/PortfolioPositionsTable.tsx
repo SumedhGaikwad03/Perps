@@ -32,7 +32,7 @@ export const PortfolioPositionsTable: React.FC<
     <div className="rounded-xl border border-borderDark bg-panel overflow-hidden shadow-sm">
       <div className="flex items-center justify-between px-4 py-3 border-b border-borderDark bg-surface/40">
         <div className="flex items-center gap-2">
-          <Layers className="h-4 w-4 text-accent" />
+          <Layers className="h-4 w-4 text-slate-300" />
           <h2 className="text-xs font-bold text-white uppercase tracking-wider">
             Active Open Positions ({positions.length})
           </h2>
@@ -40,7 +40,7 @@ export const PortfolioPositionsTable: React.FC<
         <button
           type="button"
           onClick={() => onNavigateToLive()}
-          className="text-xs text-accent hover:underline font-bold"
+          className="text-xs text-slate-200 hover:text-white hover:underline font-bold"
         >
           Open New Trade →
         </button>
@@ -66,7 +66,7 @@ export const PortfolioPositionsTable: React.FC<
                 <th className="py-2.5 px-4 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-borderDark/40">
+            <tbody className="divide-y divide-borderDark">
               {positions.map((pos) => {
                 const marketIdStr = String(pos.marketId || "");
                 const marketObj = markets.find((m) => m.id === marketIdStr);
@@ -93,7 +93,7 @@ export const PortfolioPositionsTable: React.FC<
                       <button
                         type="button"
                         onClick={() => onNavigateToLive(symbol)}
-                        className="hover:text-accent hover:underline flex items-center gap-1"
+                        className="hover:text-bid hover:underline flex items-center gap-1"
                       >
                         <span>{symbol}</span>
                         <ArrowUpRight className="h-3 w-3 text-slate-500" />
