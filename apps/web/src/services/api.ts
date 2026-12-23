@@ -2,8 +2,17 @@ import axios from "axios";
 import { safeDecimal } from "common";
 import type { CandleBar, CandleInterval, TradeFill } from "../types";
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_URL || "http://localhost:3000/api/v1";
+export function resolveApiBaseUrl(
+  configured: string | undefined = import.meta.env.VITE_API_URL,
+  isProd = Boolean(import.meta.env.PROD),
+): string {
+  const trimmed = configured?.trim();
+  if (trimmed) return trimmed;
+  // Same-origin /api/v1 works behind a single reverse proxy (Caddy/Nginx) without build-time host hardcoding.
+  return isProd ? "/api/v1" : "http://localhost:3000/api/v1";
+}
+
+const API_BASE_URL = resolveApiBaseUrl();
 
 interface AuthInterceptorConfig {
   getToken: () => string | null;

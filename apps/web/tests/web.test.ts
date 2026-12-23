@@ -38,8 +38,8 @@ if (typeof globalThis.requestAnimationFrame === "undefined") {
   });
 }
 
-import { api } from "../src/services/api";
-import { WsStoreSync } from "../src/services/wsStoreSync";
+import { api, resolveApiBaseUrl } from "../src/services/api";
+import { resolveWsUrl, WsStoreSync } from "../src/services/wsStoreSync";
 import { loadStoredSession, useAuthStore } from "../src/stores/useAuthStore";
 import { useMarketStore } from "../src/stores/useMarketStore";
 import { useUserStore } from "../src/stores/useUserStore";
@@ -441,5 +441,39 @@ describe("apps/web WsStoreSync & persistent session guard", () => {
     } finally {
       api.defaults.adapter = originalAdapter;
     }
+  });
+});
+
+describe("production URL resolution", () => {
+  it("uses explicit env vars first, same-origin proxy paths in prod, and localhost in dev", () => {
+    expect(resolveApiBaseUrl("https://api.example.com/api/v1", true)).toBe(
+      "https://api.example.com/api/v1",
+    );
+    expect(resolveApiBaseUrl("", true)).toBe("/api/v1");
+    expect(resolveApiBaseUrl(undefined, false)).toBe(
+      "http://localhost:3000/api/v1",
+    );
+
+    expect(
+      resolveWsUrl("wss://ws.example.com", true, {
+        protocol: "https:",
+        host: "app.example.com",
+      }),
+    ).toBe("wss://ws.example.com");
+    expect(
+      resolveWsUrl("", true, {
+        protocol: "https:",
+        host: "1.2.3.4.sslip.io",
+      }),
+    ).toBe("wss://1.2.3.4.sslip.io/ws");
+    expect(
+      resolveWsUrl("", true, {
+        protocol: "http:",
+        host: "1.2.3.4:8080",
+      }),
+    ).toBe("ws://1.2.3.4:8080/ws");
+    expect(resolveWsUrl(undefined, false, undefined)).toBe(
+      "ws://localhost:3001",
+    );
   });
 });

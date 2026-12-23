@@ -31,6 +31,7 @@ import {
   authMiddleware,
   requireUserId,
 } from "../src/middleware/auth";
+import { evaluateHealth } from "../src/routes/health";
 import { mapCancelRejectionStatus } from "../src/routes/orders";
 import { computeMarket24hStats } from "../src/services/marketStats";
 import {
@@ -646,5 +647,27 @@ describe("apps/backend per-instance loopback pub/sub", () => {
     await Promise.all([inflight, drainPromise]);
     expect(drained).toBe(true);
     expect(getPendingLoopbackCount()).toBe(0);
+  });
+});
+
+describe("backend health check", () => {
+  it("reports ok when postgres and redis respond and degraded when either fails", async () => {
+    const healthy = await evaluateHealth({
+      checkPostgres: async () => [{ "?column?": 1 }],
+      checkRedis: async () => "PONG",
+    });
+    expect(healthy).toEqual({ ok: true, postgres: "up", redis: "up" });
+
+    const degradedRedis = await evaluateHealth({
+      checkPostgres: async () => [{ "?column?": 1 }],
+      checkRedis: async () => {
+        throw new Error("ECONNREFUSED");
+      },
+    });
+    expect(degradedRedis).toEqual({
+      ok: false,
+      postgres: "up",
+      redis: "down",
+    });
   });
 });

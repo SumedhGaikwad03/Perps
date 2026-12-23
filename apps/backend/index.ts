@@ -19,6 +19,7 @@ import {
 import { closeRedis, connectRedis } from "./src/services/redis";
 import { authRouter } from "./src/routes/auth";
 import { collateralRouter } from "./src/routes/collateral";
+import { healthRouter } from "./src/routes/health";
 import { marketRouter } from "./src/routes/markets";
 import { orderRouter } from "./src/routes/orders";
 import { userRouter } from "./src/routes/user";
@@ -57,6 +58,8 @@ app.use(
 
 app.use(express.json());
 
+app.use(healthRouter);
+app.use("/api/v1", healthRouter);
 app.use("/api/v1", authRouter);
 app.use("/api/v1", orderRouter);
 app.use("/api/v1", marketRouter);

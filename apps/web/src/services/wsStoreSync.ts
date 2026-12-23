@@ -15,7 +15,22 @@ import { useUserStore } from "../stores/useUserStore";
 import type { OrderbookData, TradeFill } from "../types";
 import { WsClient } from "./wsClient";
 
-const WS_URL = import.meta.env.VITE_WS_URL || "ws://localhost:3001";
+export function resolveWsUrl(
+  configured: string | undefined = import.meta.env.VITE_WS_URL,
+  isProd = Boolean(import.meta.env.PROD),
+  locationLike: { protocol: string; host: string } | undefined =
+    typeof window !== "undefined" ? window.location : undefined,
+): string {
+  const trimmed = configured?.trim();
+  if (trimmed) return trimmed;
+  if (isProd && locationLike?.host) {
+    const protocol = locationLike.protocol === "https:" ? "wss:" : "ws:";
+    return `${protocol}//${locationLike.host}/ws`;
+  }
+  return "ws://localhost:3001";
+}
+
+const WS_URL = resolveWsUrl();
 
 // bridges WebSocket gateway events to Zustand stores with requestAnimationFrame batching
 export class WsStoreSync {
