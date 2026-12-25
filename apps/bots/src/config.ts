@@ -1,11 +1,11 @@
+import { MM_USER_ID, TAKER_USER_ID } from "common";
 import jwt from "jsonwebtoken";
 
 export const API_BASE_URL =
 	process.env.BACKEND_URL || "http://localhost:3000/api/v1";
 export const WS_URL = process.env.WS_URL || "ws://localhost:3001";
 
-export const MM_USER_ID = "bot_market_maker";
-export const TAKER_USER_ID = "bot_retail_taker";
+export { MM_USER_ID, TAKER_USER_ID };
 
 // check lazily so unit tests can import this file without setting JWT_SECRET first
 export function getJwtSecret(): string {

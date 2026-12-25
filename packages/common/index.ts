@@ -312,6 +312,7 @@ export function getErrorMessage(err: unknown): string {
 // [DEMO - ISOLATED] Re-export isolated demo constants & helpers
 export * from "./demo";
 // [/DEMO]
+export * from "./rateLimit";
 export * from "./ws-protocol";
 
 
