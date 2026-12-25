@@ -1,10 +1,20 @@
 import type { ServerWebSocket } from "bun";
 import {
+	isExemptBotUser,
+	isRateLimitEnabled,
 	MARKET_FEED_PREFIXES,
 	type MarketFeedPrefix,
+	stepTokenBucket,
 	type WsClientMessage,
 } from "common";
-import { verifyUserToken } from "./config";
+import {
+	verifyUserToken,
+	WS_MAX_AUTH_FAILURES,
+	WS_MAX_CHANNELS_PER_SOCKET,
+	WS_MAX_RATE_VIOLATIONS,
+	WS_MESSAGE_BUCKET_CAPACITY,
+	WS_MESSAGE_BUCKET_WINDOW_MS,
+} from "./config";
 import {
 	addChannelSubscriber,
 	addUserSocket,
@@ -31,11 +41,40 @@ function extractValidChannels(channels: unknown[]): string[] {
 	return [...unique];
 }
 
+function consumeSocketMessageToken(
+	ws: ServerWebSocket<SocketData>,
+	nowMs: number,
+): boolean {
+	if (!isRateLimitEnabled() || isExemptBotUser(ws.data.userId)) {
+		return true;
+	}
+
+	const step = stepTokenBucket(
+		ws.data.msgBucket,
+		WS_MESSAGE_BUCKET_CAPACITY,
+		WS_MESSAGE_BUCKET_WINDOW_MS,
+		nowMs,
+	);
+	ws.data.msgBucket = step.nextState;
+	return step.allowed;
+}
+
 // Handle heartbeat ping, in-socket JWT auth, and validated market channel subscribe/unsubscribe commands
 export function handleWsMessage(
 	ws: ServerWebSocket<SocketData>,
 	rawMessage: string | Buffer,
+	nowMs = Date.now(),
 ): void {
+	if (!consumeSocketMessageToken(ws, nowMs)) {
+		const nextViolations = (ws.data.rateViolations ?? 0) + 1;
+		ws.data.rateViolations = nextViolations;
+		sendJson(ws, { type: "error", message: "rate limit exceeded" });
+		if (nextViolations >= WS_MAX_RATE_VIOLATIONS) {
+			ws.close?.(1008, "Rate limit exceeded");
+		}
+		return;
+	}
+
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(rawMessage.toString());
@@ -57,20 +96,25 @@ export function handleWsMessage(
 	}
 
 	if (data.action === "auth") {
-		if (typeof data.token !== "string" || !data.token) {
+		const tokenUserId =
+			typeof data.token === "string" && data.token
+				? verifyUserToken(data.token)
+				: null;
+
+		if (!tokenUserId) {
+			const nextFailures = (ws.data.authFailures ?? 0) + 1;
+			ws.data.authFailures = nextFailures;
 			sendJson(ws, { type: "error", message: "token not valid" });
+			if (isRateLimitEnabled() && nextFailures >= WS_MAX_AUTH_FAILURES) {
+				ws.close?.(1008, "Too many invalid auth attempts");
+			}
 			return;
 		}
 
-		const userId = verifyUserToken(data.token);
-		if (!userId){
-			sendJson(ws, { type: "error", message: "token not valid" });
-			return;
-		}
-
-		addUserSocket(userId, ws);
-		sendJson(ws, { type: "authenticated", userId });
-		return;	
+		ws.data.authFailures = 0;
+		addUserSocket(tokenUserId, ws);
+		sendJson(ws, { type: "authenticated", userId: tokenUserId });
+		return;
 	}
 
 	if (data.action === "subscribe") {
@@ -79,6 +123,18 @@ export function handleWsMessage(
 			return;
 		}
 		const validChannels = extractValidChannels(data.channels);
+		if (isRateLimitEnabled() && !isExemptBotUser(ws.data.userId)) {
+			let newCount = 0;
+			for (const ch of validChannels) {
+				if (!ws.data.subscriptions.has(ch)) {
+					newCount += 1;
+				}
+			}
+			if (ws.data.subscriptions.size + newCount > WS_MAX_CHANNELS_PER_SOCKET) {
+				sendJson(ws, { type: "error", message: "subscription limit exceeded" });
+				return;
+			}
+		}
 		for (const ch of validChannels) {
 			addChannelSubscriber(ch, ws);
 		}

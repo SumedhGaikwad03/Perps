@@ -1,9 +1,18 @@
 // Main entrypoint for the WebSocket gateway: validates config, wires Redis Pub/Sub, and starts Bun.serve
-import { getJwtSecret, PORT, verifyUserToken } from "./src/config";
+import {
+	getJwtSecret,
+	PORT,
+	resolveWsClientIp,
+	verifyUserToken,
+	WS_IDLE_TIMEOUT_SEC,
+	WS_MAX_PAYLOAD_BYTES,
+} from "./src/config";
 import { handleWsMessage } from "./src/handlers";
 import { closeRedis, connectRedisPubSub } from "./src/redis";
 import {
+	addIpSocket,
 	addUserSocket,
+	canAcceptIpSocket,
 	clearSocketSubscriptions,
 	type SocketData,
 	sendJson,
@@ -20,11 +29,23 @@ const server = Bun.serve<SocketData>({
 		const url = new URL(req.url);
 		const token = url.searchParams.get("token");
 		const userId = token ? (verifyUserToken(token) ?? undefined) : undefined;
+		const clientIp = resolveWsClientIp(
+			srv.requestIP(req)?.address,
+			req.headers.get("x-forwarded-for"),
+		);
+
+		if (!canAcceptIpSocket(clientIp, userId)) {
+			return new Response("Too many WebSocket connections", {
+				status: 429,
+				headers: { "Retry-After": "10" },
+			});
+		}
 
 		const upgraded = srv.upgrade(req, {
 			data: {
 				id: crypto.randomUUID(),
 				userId,
+				clientIp,
 				subscriptions: new Set<string>(),
 			},
 		});
@@ -35,7 +56,14 @@ const server = Bun.serve<SocketData>({
 	},
 
 	websocket: {
+		maxPayloadLength: WS_MAX_PAYLOAD_BYTES,
+		idleTimeout: WS_IDLE_TIMEOUT_SEC,
+		perMessageDeflate: false,
+
 		open(ws) {
+			if (ws.data.clientIp) {
+				addIpSocket(ws.data.clientIp, ws);
+			}
 			if (ws.data.userId) {
 				addUserSocket(ws.data.userId, ws);
 			}

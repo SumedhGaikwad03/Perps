@@ -1,11 +1,21 @@
 import type { ServerWebSocket } from "bun";
-import type { WsServerMessage } from "common";
+import {
+	isExemptBotUser,
+	isRateLimitEnabled,
+	type TokenBucketState,
+	type WsServerMessage,
+} from "common";
+import { WS_MAX_SOCKETS_PER_IP } from "./config";
 
 // Per-connection state stored on Bun's ServerWebSocket.data
 export interface SocketData {
 	id: string;
 	userId?: string;
+	clientIp?: string;
 	subscriptions: Set<string>;
+	msgBucket?: TokenBucketState;
+	rateViolations?: number;
+	authFailures?: number;
 }
 
 // channel -> set of sockets listening to that market feed (e.g. depth:BTC_USD_PERP)
@@ -16,6 +26,43 @@ export const channelSubscribers = new Map<
 
 // userId -> set of authenticated sockets belonging to that user (supports multiple tabs or bots)
 export const userSockets = new Map<string, Set<ServerWebSocket<SocketData>>>();
+
+// clientIp -> active WebSocket connections for per-IP connection capping
+export const ipSockets = new Map<string, Set<ServerWebSocket<SocketData>>>();
+
+export function canAcceptIpSocket(clientIp: string, userId?: string): boolean {
+	if (!isRateLimitEnabled() || isExemptBotUser(userId)) {
+		return true;
+	}
+	const existing = ipSockets.get(clientIp);
+	return (existing?.size ?? 0) < WS_MAX_SOCKETS_PER_IP;
+}
+
+export function addIpSocket(
+	clientIp: string,
+	ws: ServerWebSocket<SocketData>,
+): void {
+	ws.data.clientIp = clientIp;
+	let sockets = ipSockets.get(clientIp);
+	if (!sockets) {
+		sockets = new Set();
+		ipSockets.set(clientIp, sockets);
+	}
+	sockets.add(ws);
+}
+
+export function removeIpSocket(ws: ServerWebSocket<SocketData>): void {
+	const clientIp = ws.data.clientIp;
+	if (!clientIp) return;
+
+	const sockets = ipSockets.get(clientIp);
+	if (!sockets) return;
+
+	sockets.delete(ws);
+	if (sockets.size === 0) {
+		ipSockets.delete(clientIp);
+	}
+}
 
 // Shared guard so we never call ws.send on a closing or closed socket
 export function sendJson(
@@ -98,6 +145,7 @@ export function clearSocketSubscriptions(
 		removeUserSocket(ws.data.userId, ws);
 		ws.data.userId = undefined;
 	}
+	removeIpSocket(ws);
 }
 
 function sendToOpenSockets(
@@ -115,8 +163,7 @@ function sendToOpenSockets(
 			channel: channelLabel,
 			data: JSON.parse(rawMessage),
 		});
-	}
-	catch (err) {
+	} catch (err) {
 		console.error(`[WS] Invalid JSON on ${logTag}:`, err);
 		return;
 	}
