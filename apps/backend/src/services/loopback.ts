@@ -8,9 +8,19 @@ import { createClient } from "redis";
 import {
   ENGINE_STREAM_KEY,
   LOOPBACK_TIMEOUT_MS,
+  MAX_PENDING_LOOPBACK,
   SHUTDOWN_DRAIN_TIMEOUT_MS,
   getRedisUrl,
 } from "../config";
+
+export class LoopbackOverloadError extends Error {
+  constructor(
+    message = "Exchange engine is busy. Please retry shortly.",
+  ) {
+    super(message);
+    this.name = "LoopbackOverloadError";
+  }
+}
 import { closeRedisClient } from "./redis";
 import type {
   EngineLoopbackRejected,
@@ -50,6 +60,10 @@ export function getInstanceId(): string {
 
 export function getPendingLoopbackCount(): number {
   return loopBackResolves.size;
+}
+
+export function resetLoopbackShutdownState(): void {
+  isShuttingDown = false;
 }
 
 export function isLoopbackRejected(
@@ -141,9 +155,13 @@ export async function initLoopback(): Promise<void> {
 export function loopback(
   message: toEngine,
   timeoutMs = LOOPBACK_TIMEOUT_MS,
+  maxPending = MAX_PENDING_LOOPBACK,
 ): Promise<EngineLoopbackReply> {
   if (isShuttingDown) {
     return Promise.reject(new Error("Backend is shutting down"));
+  }
+  if (loopBackResolves.size >= maxPending) {
+    return Promise.reject(new LoopbackOverloadError());
   }
 
   return new Promise((resolve, reject) => {

@@ -8,6 +8,10 @@ import {
 } from "common";
 import { isLoopbackRejected, loopback } from "../services/loopback";
 import { adminMiddleware } from "../middleware/auth";
+import {
+  adminActionRateLimit,
+  marketReadRateLimit,
+} from "../middleware/rateLimit";
 import { redisClient, safeJsonParse } from "../services/redis";
 import {
   DEFAULT_MARKET_SNAPSHOT,
@@ -54,7 +58,7 @@ async function resolveMarketIdOrSendError(
 }
 
 // public dashboard endpoint showing live exchange reserve balance
-marketRouter.get("/insurance-fund", async (_req, res) => {
+marketRouter.get("/insurance-fund", marketReadRateLimit, async (_req, res) => {
   const balance = await fetchInsuranceFundBalance();
   return res.status(200).json({
     success: true,
@@ -66,7 +70,7 @@ marketRouter.get("/insurance-fund", async (_req, res) => {
 });
 
 // reads L2 depth directly from redis so orderbook polls never touch the matching stream
-marketRouter.get("/market/depth", async (req, res) => {
+marketRouter.get("/market/depth", marketReadRateLimit, async (req, res) => {
   const hasInvalidQueryParam = [
     req.query.marketId,
     req.query.id,
@@ -113,7 +117,7 @@ marketRouter.get("/market/depth", async (req, res) => {
 });
 
 // public OHLCV candles aggregated directly from Fill table so charts load real history cleanly
-marketRouter.get("/market/candles", async (req, res) => {
+marketRouter.get("/market/candles", marketReadRateLimit, async (req, res) => {
   const parsed = validateCandlesQuery(req.query);
   if (!parsed.ok) {
     return sendError(res, parsed.status, parsed.message);
@@ -167,7 +171,7 @@ marketRouter.get("/market/candles", async (req, res) => {
 });
 
 // public recent matched fills endpoint so the trade tape initializes from Postgres on market load
-marketRouter.get("/market/trades", async (req, res) => {
+marketRouter.get("/market/trades", marketReadRateLimit, async (req, res) => {
   const parsed = validateRecentTradesQuery(req.query);
   if (!parsed.ok) {
     return sendError(res, parsed.status, parsed.message);
@@ -201,7 +205,7 @@ marketRouter.get("/market/trades", async (req, res) => {
 });
 
 // returns all markets with live snapshots and 24h fill metrics
-marketRouter.get("/markets", async (_req, res) => {
+marketRouter.get("/markets", marketReadRateLimit, async (_req, res) => {
   const markets = await prisma.market.findMany({
     orderBy: { symbol: "asc" },
   });
@@ -271,7 +275,7 @@ marketRouter.get("/markets", async (_req, res) => {
 });
 
 // live system and markets status endpoint
-marketRouter.get("/live", async (_req, res) => {
+marketRouter.get("/live", marketReadRateLimit, async (_req, res) => {
   const markets = await prisma.market.findMany({
     orderBy: { symbol: "asc" },
   });
@@ -316,7 +320,11 @@ async function rollbackCreatedMarket(
   });
 }
 
-marketRouter.post("/admin/market", adminMiddleware, async (req, res) => {
+marketRouter.post(
+  "/admin/market",
+  adminActionRateLimit,
+  adminMiddleware,
+  async (req, res) => {
   const parsed = validateCreateMarketBody(req.body);
   if (!parsed.ok) {
     return sendError(res, parsed.status, parsed.message);

@@ -3,13 +3,18 @@ import { Router } from "express";
 import { REDIS_HASH_DATA_FIELD, redisHashKeys, safeDecimal } from "common";
 import { TRADE_HISTORY_LIMIT } from "../config";
 import { authMiddleware, requireUserId } from "../middleware/auth";
+import { userReadRateLimit } from "../middleware/rateLimit";
 import { redisClient, safeJsonParse } from "../services/redis";
 import type { LiveOpenOrderRecord } from "../types";
 
 export const userRouter = Router();
 
 // fetches live user balances, open positions, and resting orders straight from redis
-userRouter.get("/live", authMiddleware, async (req, res) => {
+userRouter.get(
+  "/live",
+  authMiddleware,
+  userReadRateLimit,
+  async (req, res) => {
   const userId = requireUserId(req, res);
   if (!userId) return;
 
@@ -70,7 +75,11 @@ userRouter.get("/live", authMiddleware, async (req, res) => {
 });
 
 // fetches recent matched fills for this user from postgres so redis stays lean
-userRouter.get("/tradeHistory", authMiddleware, async (req, res) => {
+userRouter.get(
+  "/tradeHistory",
+  authMiddleware,
+  userReadRateLimit,
+  async (req, res) => {
   const userId = requireUserId(req, res);
   if (!userId) return;
 

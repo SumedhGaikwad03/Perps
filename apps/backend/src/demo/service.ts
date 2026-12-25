@@ -3,6 +3,7 @@ import type { toEngine } from "common";
 import { prisma } from "db";
 import jwt from "jsonwebtoken";
 import { ENGINE_STREAM_KEY, getJwtSecret } from "../config";
+import { createFixedWindowLimiter } from "../middleware/rateLimit";
 import { isLoopbackRejected, loopback, loopbackClient } from "../services/loopback";
 import type { EngineLoopbackReply } from "../types";
 import {
@@ -11,23 +12,24 @@ import {
 	DEMO_INITIAL_MARGIN,
 	DEMO_JWT_EXPIRES_IN,
 	DEMO_RATE_LIMIT_MAX,
+	DEMO_RATE_LIMIT_MAX_BUCKETS,
 	DEMO_RATE_LIMIT_WINDOW_MS,
 	DEMO_TTL_MS,
 	DEMO_USER_PREFIX,
 	isDemoUsername,
 } from "./config";
 
-interface RateBucket {
-	count: number;
-	resetAt: number;
-}
+export const demoRateLimiter = createFixedWindowLimiter({
+	maxRequests: DEMO_RATE_LIMIT_MAX,
+	windowMs: DEMO_RATE_LIMIT_WINDOW_MS,
+	maxBuckets: DEMO_RATE_LIMIT_MAX_BUCKETS,
+});
 
-const demoRateBuckets = new Map<string, RateBucket>();
 let cleanupTimer: ReturnType<typeof setInterval> | null = null;
 let isSweepRunning = false;
 
 export function clearDemoRateLimits(): void {
-	demoRateBuckets.clear();
+	demoRateLimiter.clear();
 }
 
 export function isDemoExpired(
@@ -43,31 +45,11 @@ export function checkDemoRateLimit(
 	clientKey: string,
 	nowMs = Date.now(),
 ): { allowed: boolean; retryAfterSec: number } {
-	// Prune expired buckets opportunistically so the map stays bounded.
-	for (const [key, bucket] of demoRateBuckets.entries()) {
-		if (bucket.resetAt <= nowMs) {
-			demoRateBuckets.delete(key);
-		}
-	}
-
-	const existing = demoRateBuckets.get(clientKey);
-	if (!existing || existing.resetAt <= nowMs) {
-		demoRateBuckets.set(clientKey, {
-			count: 1,
-			resetAt: nowMs + DEMO_RATE_LIMIT_WINDOW_MS,
-		});
-		return { allowed: true, retryAfterSec: 0 };
-	}
-
-	if (existing.count >= DEMO_RATE_LIMIT_MAX) {
-		return {
-			allowed: false,
-			retryAfterSec: Math.max(1, Math.ceil((existing.resetAt - nowMs) / 1000)),
-		};
-	}
-
-	existing.count += 1;
-	return { allowed: true, retryAfterSec: 0 };
+	const result = demoRateLimiter.consume(clientKey, nowMs);
+	return {
+		allowed: result.allowed,
+		retryAfterSec: result.retryAfterSec,
+	};
 }
 
 export function buildDemoUsername(): string {

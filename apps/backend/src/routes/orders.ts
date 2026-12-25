@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { authMiddleware, requireUserId } from "../middleware/auth";
+import { tradingOrderRateLimit } from "../middleware/rateLimit";
 import {
   dispatchLoopback,
   sendError,
@@ -19,7 +20,11 @@ export function mapCancelRejectionStatus(error: string): number {
   return CANCEL_NOT_FOUND_ERRORS.has(error) ? 404 : 400;
 }
 
-orderRouter.post("/order", authMiddleware, async (req, res) => {
+orderRouter.post(
+  "/order",
+  authMiddleware,
+  tradingOrderRateLimit,
+  async (req, res) => {
   const userId = requireUserId(req, res);
   if (!userId) return;
 
@@ -71,7 +76,11 @@ orderRouter.post("/order", authMiddleware, async (req, res) => {
   });
 });
 
-orderRouter.delete("/order/:orderId", authMiddleware, async (req, res) => {
+orderRouter.delete(
+  "/order/:orderId",
+  authMiddleware,
+  tradingOrderRateLimit,
+  async (req, res) => {
   const userId = requireUserId(req, res);
   if (!userId) return;
 
@@ -106,7 +115,11 @@ orderRouter.delete("/order/:orderId", authMiddleware, async (req, res) => {
 });
 
 // submits an aggressive reduceOnly order for the user's open position
-orderRouter.post("/exitPosition", authMiddleware, async (req, res) => {
+orderRouter.post(
+  "/exitPosition",
+  authMiddleware,
+  tradingOrderRateLimit,
+  async (req, res) => {
   const userId = requireUserId(req, res);
   if (!userId) return;
 

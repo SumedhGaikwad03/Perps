@@ -33,24 +33,31 @@ function constantTimeMatches(candidate: string, expected: string): boolean {
   return timingSafeEqual(candidateDigest, expectedDigest);
 }
 
-export function authMiddleware(
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) {
+// extracts userId from request JWT headers without throwing when absent or invalid
+export function verifyJwtFromRequest(req: Request): string | null {
   // accept both custom token header and standard Bearer authorization
   const authHeader = getStringHeader(req, "authorization").trim();
   const bearerMatch = /^Bearer\s+(.+)$/i.exec(authHeader);
   const token =
     getStringHeader(req, "token").trim() || (bearerMatch?.[1]?.trim() ?? "");
 
-  if (!token) {
-    return res.status(403).json({ message: "Incorrect token" });
-  }
+  if (!token) return null;
 
   const decoded = verifyJwtToken(token, getJwtSecret());
   if (typeof decoded?.userId === "string" && decoded.userId.trim() !== "") {
-    req.userId = decoded.userId;
+    return decoded.userId;
+  }
+  return null;
+}
+
+export function authMiddleware(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const userId = verifyJwtFromRequest(req);
+  if (userId) {
+    req.userId = userId;
     return next();
   }
 

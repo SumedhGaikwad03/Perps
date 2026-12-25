@@ -6,12 +6,15 @@ import express, {
 import cors from "cors";
 import { requireDb } from "db";
 import {
+  JSON_BODY_LIMIT,
   getAdminSecret,
   getCorsOrigins,
   getJwtSecret,
   getPort,
 } from "./src/config";
+import { globalApiRateLimit } from "./src/middleware/rateLimit";
 import {
+  LoopbackOverloadError,
   closeLoopback,
   drainLoopback,
   initLoopback,
@@ -33,6 +36,8 @@ import { userRouter } from "./src/routes/user";
 import { sendError } from "./src/validation";
 
 const app = express();
+// Trust X-Forwarded-For only from local reverse proxy (Caddy on 127.0.0.1 / ::1)
+app.set("trust proxy", "loopback");
 const corsOrigins = getCorsOrigins();
 
 app.use(
@@ -60,12 +65,19 @@ app.use(
       "x-admin-token",
       "admin_secret",
     ],
+    exposedHeaders: [
+      "Retry-After",
+      "RateLimit-Limit",
+      "RateLimit-Remaining",
+      "RateLimit-Reset",
+    ],
   }),
 );
 
-app.use(express.json());
+app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
 app.use(healthRouter);
+app.use("/api/v1", globalApiRateLimit);
 app.use("/api/v1", healthRouter);
 app.use("/api/v1", authRouter);
 // [DEMO - ISOLATED] Mounts POST /api/v1/demo-login separately from core authRouter
@@ -78,6 +90,18 @@ app.use("/api/v1/user", userRouter);
 
 // global express 5 error handler: log full error server-side without leaking stack/db details
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (
+    typeof err === "object" &&
+    err !== null &&
+    (("type" in err && (err as { type?: unknown }).type === "entity.too.large") ||
+      ("status" in err && (err as { status?: unknown }).status === 413))
+  ) {
+    return sendError(res, 413, "Request body too large");
+  }
+  if (err instanceof LoopbackOverloadError) {
+    res.setHeader("Retry-After", "1");
+    return sendError(res, 503, err.message);
+  }
   if (err instanceof SyntaxError && "body" in err) {
     return sendError(res, 400, "Invalid JSON body");
   }

@@ -9,7 +9,11 @@ import {
   type orderSide,
   type toEngine,
 } from "common";
-import { isLoopbackRejected, loopback } from "./services/loopback";
+import {
+  LoopbackOverloadError,
+  isLoopbackRejected,
+  loopback,
+} from "./services/loopback";
 import type { EngineLoopbackSuccess } from "./types";
 
 export interface ValidatedCreateOrder {
@@ -546,7 +550,17 @@ export async function dispatchLoopback(
     includeResultOnReject?: boolean;
   },
 ): Promise<{ ok: true; data: EngineLoopbackSuccess } | { ok: false }> {
-  const reply = await loopback(command);
+  let reply: Awaited<ReturnType<typeof loopback>>;
+  try {
+    reply = await loopback(command);
+  } catch (err) {
+    if (err instanceof LoopbackOverloadError) {
+      res.setHeader("Retry-After", "1");
+      sendError(res, 503, err.message);
+      return { ok: false };
+    }
+    throw err;
+  }
   if (isLoopbackRejected(reply)) {
     const message =
       reply.error ||

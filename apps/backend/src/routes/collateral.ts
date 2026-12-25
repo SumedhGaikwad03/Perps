@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { authMiddleware, requireUserId } from "../middleware/auth";
+import { collateralRateLimit } from "../middleware/rateLimit";
 import {
   dispatchLoopback,
   sendError,
@@ -8,7 +9,11 @@ import {
 
 export const collateralRouter = Router();
 
-collateralRouter.post("/onRamp", authMiddleware, async (req, res) => {
+collateralRouter.post(
+  "/onRamp",
+  authMiddleware,
+  collateralRateLimit,
+  async (req, res) => {
   const userId = requireUserId(req, res);
   if (!userId) return;
 
@@ -37,7 +42,11 @@ collateralRouter.post("/onRamp", authMiddleware, async (req, res) => {
   });
 });
 
-collateralRouter.post("/offRamp", authMiddleware, async (req, res) => {
+collateralRouter.post(
+  "/offRamp",
+  authMiddleware,
+  collateralRateLimit,
+  async (req, res) => {
   const userId = requireUserId(req, res);
   if (!userId) return;
 

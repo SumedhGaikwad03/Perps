@@ -1,21 +1,17 @@
 import { Router } from "express";
+import { createRateLimitMiddleware } from "../middleware/rateLimit";
 import { sendError } from "../validation";
-import { checkDemoRateLimit, createDemoAccountSession } from "./service";
+import { createDemoAccountSession, demoRateLimiter } from "./service";
 
 export const demoRouter = Router();
 
-demoRouter.post("/demo-login", async (req, res) => {
-	const clientKey = req.ip || req.socket.remoteAddress || "unknown";
-	const limit = checkDemoRateLimit(clientKey);
-	if (!limit.allowed) {
-		res.setHeader("Retry-After", String(limit.retryAfterSec));
-		return sendError(
-			res,
-			429,
-			"Too many demo accounts created from this IP. Please try again shortly.",
-		);
-	}
+const demoLoginRateLimit = createRateLimitMiddleware({
+	limiter: demoRateLimiter,
+	message:
+		"Too many demo accounts created from this IP. Please try again shortly.",
+});
 
+demoRouter.post("/demo-login", demoLoginRateLimit, async (_req, res) => {
 	try {
 		const session = await createDemoAccountSession();
 		return res.status(201).json(session);

@@ -10,4 +10,5 @@ export {
 
 export const DEMO_RATE_LIMIT_MAX = 5;
 export const DEMO_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+export const DEMO_RATE_LIMIT_MAX_BUCKETS = 5_000;
 export const DEMO_CLEANUP_BATCH_SIZE = 50;

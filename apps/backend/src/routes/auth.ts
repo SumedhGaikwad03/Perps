@@ -7,6 +7,7 @@ import { getJwtSecret } from "../config";
 import { isDemoExpired } from "../demo/service";
 // [/DEMO]
 import { authMiddleware } from "../middleware/auth";
+import { signinRateLimit, signupRateLimit } from "../middleware/rateLimit";
 import {
   isPrismaUniqueError,
   resolveMeSession,
@@ -16,7 +17,7 @@ import {
 
 export const authRouter = Router();
 
-authRouter.post("/signup", async (req, res) => {
+authRouter.post("/signup", signupRateLimit, async (req, res) => {
   const parsed = validateAuthBody(req.body);
   if (!parsed.ok) {
     return sendError(res, parsed.status, parsed.message);
@@ -68,7 +69,7 @@ authRouter.post("/signup", async (req, res) => {
   }
 });
 
-authRouter.post("/signin", async (req, res) => {
+authRouter.post("/signin", signinRateLimit, async (req, res) => {
   const parsed = validateAuthBody(req.body);
   if (!parsed.ok) {
     return sendError(res, parsed.status, parsed.message);

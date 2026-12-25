@@ -3,6 +3,8 @@ export const DEFAULT_REDIS_URL = "redis://localhost:6379";
 
 export const LOOPBACK_TIMEOUT_MS = 10_000;
 export const SHUTDOWN_DRAIN_TIMEOUT_MS = LOOPBACK_TIMEOUT_MS + 1_000;
+export const MAX_PENDING_LOOPBACK = 500;
+export const JSON_BODY_LIMIT = "32kb";
 export const ENGINE_STREAM_KEY = "engine";
 export const TRADE_HISTORY_LIMIT = 50;
 
