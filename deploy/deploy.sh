@@ -50,6 +50,7 @@ sudo mkdir -p /etc/systemd/system/caddy.service.d
 sudo tee /etc/systemd/system/caddy.service.d/perps.conf >/dev/null <<EOF
 [Service]
 Environment="PERPS_DOMAIN=${PERPS_DOMAIN}"
+Environment="PERPS_CADDY_SITE=${PERPS_CADDY_SITE:-${PERPS_DOMAIN}}"
 Environment="PERPS_WEB_DIST=${ROOT_DIR}/apps/web/dist"
 EOF
 sudo cp "deploy/Caddyfile" /etc/caddy/Caddyfile
