@@ -13,7 +13,11 @@ import type React from "react";
 import { useState } from "react";
 import { useMarketStore } from "../../stores/useMarketStore";
 import type { Market } from "../../types";
-import { formatFundingRatePct } from "../../utils/format";
+import {
+  formatFundingRatePct,
+  formatUsd,
+  getTickDecimals,
+} from "../../utils/format";
 import { TokenBadge } from "../common/TokenBadge";
 
 interface MarketsPageProps {
@@ -152,7 +156,11 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
             </div>
             <div className="mt-1 text-[11px] text-slate-400 font-mono">
               {activePairPrice !== null
-                ? `$${activePairPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+                ? formatUsd(
+                    activePairPrice,
+                    getTickDecimals(activeMarket?.tickSize),
+                    getTickDecimals(activeMarket?.tickSize),
+                  )
                 : "—"}
             </div>
           </div>
@@ -249,6 +257,7 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
                     const highNum = toDecimalOrZero(m.high24h).toNumber();
                     const lowNum = toDecimalOrZero(m.low24h).toNumber();
                     const volNum = toDecimalOrZero(m.volume24h).toNumber();
+                    const priceDecimals = getTickDecimals(m.tickSize);
 
                     return (
                       <tr
@@ -278,7 +287,7 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
 
                         <td className="py-3 px-4 font-bold text-white text-sm">
                           {priceNum > 0
-                            ? `$${priceNum.toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+                            ? formatUsd(priceNum, priceDecimals, priceDecimals)
                             : "—"}
                         </td>
 
@@ -301,23 +310,18 @@ export const MarketsPage: React.FC<MarketsPageProps> = ({
                         <td className="py-3 px-4 text-slate-300">
                           <div>
                             {highNum > 0
-                              ? `$${highNum.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+                              ? formatUsd(highNum, priceDecimals, priceDecimals)
                               : "—"}
                           </div>
                           <div className="text-[10px] text-slate-500">
                             {lowNum > 0
-                              ? `$${lowNum.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+                              ? formatUsd(lowNum, priceDecimals, priceDecimals)
                               : "—"}
                           </div>
                         </td>
 
                         <td className="py-3 px-4 text-slate-300">
-                          <div>
-                            $
-                            {volNum.toLocaleString(undefined, {
-                              maximumFractionDigits: 2,
-                            })}
-                          </div>
+                          <div>{formatUsd(volNum, 2, 2)}</div>
                           <div className="text-[10px] text-slate-500 font-sans">
                             USDC
                           </div>

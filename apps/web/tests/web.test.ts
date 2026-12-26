@@ -52,7 +52,11 @@ import {
   formatFundingRatePct,
   formatPrice,
   formatQty,
+  formatSignedUsd,
+  formatUsd,
+  getTickDecimals,
   normalizeDecimal,
+  resolveDisplayPerpPrice,
   snapToStep,
   snapToTick,
 } from "../src/utils/format";
@@ -85,6 +89,36 @@ describe("apps/web format utilities", () => {
     expect(formatFundingRatePct("0.00025")).toBe("+0.0250%");
     expect(formatFundingRatePct("-0.0005")).toBe("-0.0500%");
     expect(formatFundingRatePct(null)).toBe("+0.0000%");
+  });
+
+  it("formats currency cleanly without $- artifacts and guards stale perp prices", () => {
+    expect(formatUsd("-19.54")).toBe("-$19.54");
+    expect(formatUsd("-0.0001")).toBe("$0.00");
+    expect(formatUsd(197.496, 2, 2)).toBe("$197.50");
+    expect(formatSignedUsd("12.345")).toBe("+$12.35");
+    expect(formatSignedUsd("-0.79")).toBe("-$0.79");
+    expect(formatSignedUsd("-0.001")).toBe("+$0.00");
+    expect(getTickDecimals("1")).toBe(2);
+    expect(getTickDecimals("0.1")).toBe(2);
+    expect(getTickDecimals("0.0001")).toBe(4);
+
+    // Rejects >25% off-mark stale prices and falls back cleanly
+    expect(
+      resolveDisplayPerpPrice({
+        liveTradePrice: "80000",
+        orderbookLastPrice: "50100",
+        marketLastPrice: "50000",
+        markPrice: "50000",
+      }),
+    ).toBe(50100);
+    expect(
+      resolveDisplayPerpPrice({
+        liveTradePrice: "80000",
+        orderbookLastPrice: "80000",
+        marketLastPrice: "80000",
+        markPrice: "50000",
+      }),
+    ).toBe(50000);
   });
 });
 

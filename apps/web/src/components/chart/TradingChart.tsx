@@ -15,6 +15,12 @@ import {
   mergeTradeIntoCandles,
   TIMEFRAME_SECONDS,
 } from "../../utils/candles";
+import {
+  formatSignedUsd,
+  formatUsd,
+  getTickDecimals,
+  resolveDisplayPerpPrice,
+} from "../../utils/format";
 
 const TIMEFRAMES: CandleInterval[] = ["1m", "5m", "15m", "1h", "4h", "1D"];
 
@@ -38,19 +44,20 @@ export const TradingChart: React.FC = () => {
 
   const dLiveTrade = safeDecimal(latestTrade?.price);
   const dBookLast = safeDecimal(orderbookLastPrice);
-  const dMarketLast = safeDecimal(activeMarket?.lastTradedPrice);
   const dMark = safeDecimal(markPrice);
+  const priceDecimals = getTickDecimals(activeMarket?.tickSize);
 
-  const currentMark = dMark?.gt(0) ? dMark.toNumber() : 0;
-  const currentPerpPrice = dLiveTrade?.gt(0)
-    ? dLiveTrade.toNumber()
-    : dBookLast?.gt(0)
-      ? dBookLast.toNumber()
-      : dMarketLast?.gt(0)
-        ? dMarketLast.toNumber()
-        : currentMark;
+  const currentMark = dMark?.gt(0)
+    ? dMark.toNumber()
+    : (safeDecimal(activeMarket?.markPrice)?.toNumber() ?? 0);
+  const currentPerpPrice = resolveDisplayPerpPrice({
+    liveTradePrice: latestTrade?.price,
+    orderbookLastPrice,
+    marketLastPrice: activeMarket?.lastTradedPrice,
+    markPrice: currentMark > 0 ? String(currentMark) : markPrice,
+  });
 
-  const spread =
+  const basis =
     currentMark > 0 && currentPerpPrice > 0
       ? currentPerpPrice - currentMark
       : null;
@@ -92,7 +99,23 @@ export const TradingChart: React.FC = () => {
     chartRef.current = chart;
     candleSeriesRef.current = candleSeries;
 
+    // Ensure lightweight-charts resizes immediately when mobile tabs unhide the container
+    const resizeChart = () => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        chart.resize(Math.floor(rect.width), Math.floor(rect.height));
+        chart.timeScale().fitContent();
+      }
+    };
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => resizeChart())
+        : null;
+    observer?.observe(container);
+    resizeChart();
+
     return () => {
+      observer?.disconnect();
       chart.remove();
       chartRef.current = null;
       candleSeriesRef.current = null;
@@ -219,7 +242,7 @@ export const TradingChart: React.FC = () => {
             <span className="text-slate-400">Perp:</span>
             <span className="font-bold text-white">
               {currentPerpPrice > 0
-                ? `$${currentPerpPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                ? formatUsd(currentPerpPrice, priceDecimals, priceDecimals)
                 : "—"}
             </span>
           </div>
@@ -228,20 +251,19 @@ export const TradingChart: React.FC = () => {
             <span className="text-slate-400">Mark:</span>
             <span className="text-slate-300">
               {currentMark > 0
-                ? `$${currentMark.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                ? formatUsd(currentMark, priceDecimals, priceDecimals)
                 : "—"}
             </span>
           </div>
 
-          {spread !== null && Math.abs(spread) > 0.01 && (
+          {basis !== null && Math.abs(basis) > 0.01 && (
             <div
+              title="Perp Last Price minus Mark Price"
               className={`hidden lg:flex items-center gap-1 font-semibold ${
-                spread >= 0 ? "text-bid" : "text-ask"
+                basis >= 0 ? "text-bid" : "text-ask"
               }`}
             >
-              <span>
-                Spread: {spread >= 0 ? "+" : ""}${spread.toFixed(2)}
-              </span>
+              <span>Basis: {formatSignedUsd(basis, 2)}</span>
             </div>
           )}
 
@@ -253,8 +275,8 @@ export const TradingChart: React.FC = () => {
       </div>
 
       {/* Chart Canvas */}
-      <div className="relative min-h-0 min-w-0 flex-1 w-full h-full overflow-hidden">
-        <div ref={chartContainerRef} className="w-full h-full" />
+      <div className="relative min-h-[340px] lg:min-h-0 min-w-0 flex-1 w-full overflow-hidden">
+        <div ref={chartContainerRef} className="absolute inset-0" />
         {!hasCandles && !isLoadingHistory && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-slate-500">
             No historical trades yet — awaiting first fill

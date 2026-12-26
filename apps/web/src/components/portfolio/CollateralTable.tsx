@@ -20,7 +20,7 @@ export const CollateralTable: React.FC<CollateralTableProps> = ({
 }) => {
   return (
     <div className="rounded-xl border border-borderDark bg-panel overflow-hidden shadow-sm">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-borderDark bg-surface/40">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-borderDark bg-surface/40">
         <div className="flex items-center gap-2">
           <Wallet className="h-4 w-4 text-slate-300" />
           <h2 className="text-xs font-bold text-white uppercase tracking-wider">
@@ -48,7 +48,7 @@ export const CollateralTable: React.FC<CollateralTableProps> = ({
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full text-left font-mono text-xs">
+        <table className="w-full min-w-[640px] text-left font-mono text-xs">
           <thead>
             <tr className="border-b border-borderDark text-[11px] uppercase tracking-wider text-slate-400 bg-surface/20">
               <th className="py-2.5 px-4">Asset</th>

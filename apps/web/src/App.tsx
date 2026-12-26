@@ -72,6 +72,10 @@ export const App: React.FC = () => {
         window.history.pushState({}, "", targetUrl);
       }
 
+      if (page === "markets") {
+        void useMarketStore.getState().fetchMarkets();
+      }
+
       if (symbol) {
         const target = markets.find(
           (m) => m.symbol === symbol || m.id === symbol,
@@ -147,7 +151,13 @@ export const App: React.FC = () => {
 
     void init();
 
+    // Refresh 24h market stats and non-active market prices periodically so /live and /markets stay in sync
+    const marketsTimer = setInterval(() => {
+      void useMarketStore.getState().fetchMarkets();
+    }, 5000);
+
     return () => {
+      clearInterval(marketsTimer);
       wsStoreSync.disconnect();
     };
   }, [setMarkets]);
@@ -210,8 +220,8 @@ export const App: React.FC = () => {
             {/* Left: Chart */}
             <div
               className={`${
-                mobileSection === "chart" ? "flex min-h-[400px]" : "hidden"
-              } lg:flex flex-1 min-w-0 min-h-0 relative flex-col overflow-hidden rounded-xl border border-borderDark bg-panel`}
+                mobileSection === "chart" ? "flex h-[440px] sm:h-[500px]" : "hidden"
+              } lg:flex lg:h-auto lg:flex-1 lg:min-w-0 lg:min-h-0 relative flex-col overflow-hidden rounded-xl border border-borderDark bg-panel`}
             >
               <TradingChart />
             </div>
@@ -219,8 +229,8 @@ export const App: React.FC = () => {
             {/* Middle: Orderbook & Trades */}
             <div
               className={`${
-                mobileSection === "book" ? "flex min-h-[440px]" : "hidden"
-              } lg:flex w-full lg:w-72 xl:w-[300px] shrink-0 min-h-0 flex-col overflow-hidden rounded-xl border border-borderDark bg-panel`}
+                mobileSection === "book" ? "flex h-[560px] sm:h-[580px]" : "hidden"
+              } lg:flex lg:h-auto w-full lg:w-72 xl:w-[300px] shrink-0 lg:min-h-0 flex-col overflow-hidden rounded-xl border border-borderDark bg-panel`}
             >
               <div className="shrink-0 flex h-10 items-center gap-1 border-b border-borderDark bg-panel px-2 text-xs">
                 <button

@@ -2,7 +2,13 @@ import { Decimal, safeDecimal, toDecimalOrZero } from "common";
 import type React from "react";
 import { useMemo } from "react";
 import { useMarketStore } from "../../stores/useMarketStore";
-import { formatPrice, formatQty } from "../../utils/format";
+import {
+  formatPrice,
+  formatQty,
+  formatUsd,
+  getTickDecimals,
+  resolveDisplayPerpPrice,
+} from "../../utils/format";
 
 interface OrderbookLadderProps {
   onSelectPrice?: (price: string) => void;
@@ -83,13 +89,13 @@ export const OrderbookLadder: React.FC<OrderbookLadderProps> = ({
         )
       : "0.00";
 
-  // Sanity-check lastTradedPrice against live markPrice before displaying
   const dMark = safeDecimal(markPrice) ?? new Decimal(0);
-  const dRawLast = safeDecimal(orderbook.lastTradedPrice) ?? new Decimal(0);
-  const isLastSane =
-    dRawLast.gt(0) &&
-    (dMark.isZero() || dRawLast.minus(dMark).abs().dividedBy(dMark).lte("0.25"));
-  const displayLastPrice = (isLastSane ? dRawLast : dMark).toNumber();
+  const priceDecimals = getTickDecimals(activeMarket?.tickSize);
+  const displayLastPrice = resolveDisplayPerpPrice({
+    orderbookLastPrice: orderbook.lastTradedPrice,
+    marketLastPrice: activeMarket?.lastTradedPrice,
+    markPrice: dMark.toString(),
+  });
 
   return (
     <div className="flex h-full flex-col bg-panel text-xs select-none">
@@ -142,18 +148,11 @@ export const OrderbookLadder: React.FC<OrderbookLadderProps> = ({
       <div className="shrink-0 flex items-center justify-between border-y border-borderDark bg-canvas/80 px-3 py-1.5 font-mono text-xs">
         <div className="flex items-center gap-2">
           <span className="text-sm font-bold text-white">
-            $
-            {displayLastPrice.toLocaleString(undefined, {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            })}
+            {formatUsd(displayLastPrice, priceDecimals, priceDecimals)}
           </span>
           {dMark.gt(0) && (
             <span className="text-[10px] text-slate-400">
-              Mark $
-              {dMark
-                .toNumber()
-                .toLocaleString(undefined, { maximumFractionDigits: 2 })}
+              Mark {formatUsd(dMark.toNumber(), priceDecimals, priceDecimals)}
             </span>
           )}
         </div>

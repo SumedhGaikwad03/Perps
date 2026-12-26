@@ -153,20 +153,24 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
     <div className="flex flex-1 flex-col overflow-y-auto bg-canvas p-4 sm:p-6 lg:p-8 font-sans">
       <div className="mx-auto w-full max-w-7xl space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
-              <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-                Portfolio &amp; Margin Account
-              </h1>
-              <span className="rounded-md bg-surface px-2 py-0.5 text-xs font-mono text-slate-300">
-                {user?.username}
-              </span>
-              {isDemoAccount && (
-                <span className="rounded border border-bid/30 bg-bid/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-bid">
-                  Demo
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-400" />
+                <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white">
+                  Portfolio &amp; Margin Account
+                </h1>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="rounded-md bg-surface px-2 py-0.5 text-xs font-mono text-slate-300">
+                  {user?.username}
                 </span>
-              )}
+                {isDemoAccount && (
+                  <span className="rounded border border-bid/30 bg-bid/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-bid">
+                    Demo
+                  </span>
+                )}
+              </div>
             </div>
             <p className="mt-1 text-xs sm:text-sm text-slate-400">
               Cross-margin collateral allocation, risk utilization, and
@@ -174,12 +178,12 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleRefresh}
               disabled={isRefreshing}
-              className="flex items-center gap-1.5 rounded-lg border border-borderDark bg-panel px-3 py-2 text-xs font-bold text-slate-300 hover:border-slate-500 hover:text-white transition disabled:opacity-50"
+              className="whitespace-nowrap flex items-center gap-1.5 rounded-lg border border-borderDark bg-panel px-3 py-2 text-xs font-bold text-slate-300 hover:border-slate-500 hover:text-white transition disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${
@@ -192,7 +196,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
             <button
               type="button"
               onClick={onOpenDeposit}
-              className="flex items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-xs font-bold text-black hover:bg-slate-200 transition"
+              className="whitespace-nowrap flex items-center gap-1.5 rounded-lg bg-white px-4 py-2 text-xs font-bold text-black hover:bg-slate-200 transition"
             >
               <ArrowDownLeft className="h-4 w-4" />
               <span>Deposit Collateral</span>
@@ -202,7 +206,7 @@ export const PortfolioPage: React.FC<PortfolioPageProps> = ({
               <button
                 type="button"
                 onClick={onOpenWithdraw}
-                className="flex items-center gap-1.5 rounded-lg border border-ask/30 bg-ask/10 px-4 py-2 text-xs font-bold text-ask hover:bg-ask hover:text-white transition"
+                className="whitespace-nowrap flex items-center gap-1.5 rounded-lg border border-ask/30 bg-ask/10 px-4 py-2 text-xs font-bold text-ask hover:bg-ask hover:text-white transition"
               >
                 <ArrowUpRight className="h-4 w-4" />
                 <span>Withdraw / Off-Ramp</span>

@@ -4,7 +4,12 @@ import { getApiErrorMessage, orderService } from "../../services/api";
 import { useMarketStore } from "../../stores/useMarketStore";
 import { useUserStore } from "../../stores/useUserStore";
 import type { Position } from "../../types";
-import { formatQty } from "../../utils/format";
+import {
+  formatQty,
+  formatSignedUsd,
+  formatUsd,
+  getTickDecimals,
+} from "../../utils/format";
 import {
   calculatePositionMetrics,
   resolvePositionMarkPrice,
@@ -169,49 +174,46 @@ export const PositionsTable: React.FC = () => {
             const isProfitable = pnl >= 0;
             const isClosing = closingMarketId === pos.marketId;
 
+            const priceDecimals = getTickDecimals(marketObj?.tickSize);
+
             return (
               <tr key={marketIdStr || symbol} className="hover:bg-surface/50">
-                <td className="py-2 px-3 font-bold text-white">{symbol}</td>
-                <td className="py-2 px-3">
+                <td className="py-2 px-3 font-bold text-white whitespace-nowrap">
+                  {symbol}
+                </td>
+                <td className="py-2 px-3 whitespace-nowrap">
                   <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                    className={`inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-bold ${
                       isLong ? "bg-bid/10 text-bid" : "bg-ask/10 text-ask"
                     }`}
                   >
                     {pos.side} {pos.leverage}x
                   </span>
                 </td>
-                <td className="py-2 px-3 text-slate-200">
+                <td className="py-2 px-3 text-slate-200 whitespace-nowrap">
                   {formatQty(pos.qty, marketObj?.stepSize)}
                 </td>
-                <td className="py-2 px-3 text-slate-300">
-                  ${entryNum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                <td className="py-2 px-3 text-slate-300 whitespace-nowrap">
+                  {formatUsd(entryNum, priceDecimals, priceDecimals)}
                 </td>
-                <td className="py-2 px-3 text-slate-300">
-                  ${markToUse.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                <td className="py-2 px-3 text-slate-300 whitespace-nowrap">
+                  {formatUsd(markToUse, priceDecimals, priceDecimals)}
                 </td>
-                <td className="py-2 px-3 text-ask">
-                  $
-                  {finalLiqPrice.toLocaleString(undefined, {
-                    minimumFractionDigits: 2,
-                  })}
+                <td className="py-2 px-3 text-ask whitespace-nowrap">
+                  {formatUsd(finalLiqPrice, priceDecimals, priceDecimals)}
                 </td>
-                <td className="py-2 px-3 text-slate-300">
-                  $
-                  {marginNum.toLocaleString(undefined, {
-                    minimumFractionDigits: 2,
-                  })}
+                <td className="py-2 px-3 text-slate-300 whitespace-nowrap">
+                  {formatUsd(marginNum, 2, 2)}
                 </td>
                 <td
-                  className={`py-2 px-3 font-bold ${
+                  className={`py-2 px-3 font-bold whitespace-nowrap ${
                     isProfitable ? "text-bid" : "text-ask"
                   }`}
                 >
-                  {isProfitable ? "+" : ""}${pnl.toFixed(2)} (
-                  {isProfitable ? "+" : ""}
+                  {formatSignedUsd(pnl, 2)} ({isProfitable ? "+" : ""}
                   {roe.toFixed(2)}%)
                 </td>
-                <td className="py-2 px-3 text-right">
+                <td className="py-2 px-3 text-right whitespace-nowrap">
                   <button
                     type="button"
                     disabled={isClosing}

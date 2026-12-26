@@ -65,12 +65,12 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({
 
   return (
     <div className="flex h-full flex-col bg-panel">
-      <div className="shrink-0 flex h-10 items-center justify-between border-b border-borderDark px-3">
-        <div className="flex items-center gap-1 text-xs font-semibold">
+      <div className="shrink-0 flex flex-col gap-2 sm:flex-row sm:h-10 sm:items-center sm:justify-between border-b border-borderDark px-3 py-2 sm:py-0">
+        <div className="flex items-center gap-1 overflow-x-auto text-xs font-semibold">
           <button
             type="button"
             onClick={() => handleTabChange("positions")}
-            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition ${
+            className={`whitespace-nowrap flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition ${
               activeTab === "positions"
                 ? "bg-surface text-white"
                 : "text-slate-400 hover:bg-surface/50 hover:text-slate-200"
@@ -91,7 +91,7 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({
           <button
             type="button"
             onClick={() => handleTabChange("orders")}
-            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition ${
+            className={`whitespace-nowrap flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition ${
               activeTab === "orders"
                 ? "bg-surface text-white"
                 : "text-slate-400 hover:bg-surface/50 hover:text-slate-200"
@@ -112,7 +112,7 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({
           <button
             type="button"
             onClick={() => handleTabChange("trades")}
-            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition ${
+            className={`whitespace-nowrap flex items-center gap-1.5 rounded-lg px-2.5 py-1 transition ${
               activeTab === "trades"
                 ? "bg-surface text-white"
                 : "text-slate-400 hover:bg-surface/50 hover:text-slate-200"
@@ -127,35 +127,38 @@ export const BottomTabs: React.FC<BottomTabsProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-3 font-mono text-[11px] text-slate-400">
-          <div>
-            <span>Equity: </span>
-            <b className="text-white">
-              $
-              {summary.totalEquity.toLocaleString(undefined, {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
-            </b>
+        <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-3 border-t border-borderDark/60 pt-1.5 sm:border-t-0 sm:pt-0 font-mono text-[11px] text-slate-400 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+            <div className="whitespace-nowrap">
+              <span>Equity: </span>
+              <b className="text-white">
+                $
+                {summary.totalEquity.toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </b>
+            </div>
+            <div className="h-3 w-px bg-borderDark" />
+            <div className="whitespace-nowrap">
+              <span>Avail: </span>
+              <b className="text-bid">
+                $
+                {summary.availableCollateral.toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </b>
+            </div>
           </div>
           <div className="hidden sm:block h-3 w-px bg-borderDark" />
-          <div className="hidden sm:block">
-            <span>Avail: </span>
-            <b className="text-bid">
-              $
-              {summary.availableCollateral.toLocaleString(undefined, {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
-            </b>
-          </div>
-          <div className="h-3 w-px bg-borderDark" />
           <button
             type="button"
             onClick={onNavigateToPortfolio}
-            className="font-sans text-slate-300 hover:text-white transition font-semibold flex items-center gap-1"
+            className="whitespace-nowrap shrink-0 font-sans text-slate-300 hover:text-white transition font-semibold flex items-center gap-1"
           >
-            <span>Portfolio & Balances</span>
+            <span className="sm:hidden">Portfolio</span>
+            <span className="hidden sm:inline">Portfolio &amp; Balances</span>
             <span>→</span>
           </button>
         </div>

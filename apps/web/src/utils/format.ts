@@ -72,3 +72,82 @@ export function formatFundingRatePct(
   const pct = dRate.times(100);
   return `${pct.gte(0) ? "+" : ""}${pct.toFixed(4)}%`;
 }
+
+// returns standard display decimal places (>= 2, or finer if market tickSize has > 2 decimals)
+export function getTickDecimals(tickSize?: string): number {
+  const dTick = safeDecimal(tickSize);
+  if (dTick?.gt(0)) {
+    return Math.max(2, Math.min(6, dTick.decimalPlaces()));
+  }
+  return 2;
+}
+
+// formats a USD figure with minus before '$' (e.g. -$19.54 instead of $-19.54)
+export function formatUsd(
+  value: string | number | undefined | null,
+  minDecimals = 2,
+  maxDecimals = 2,
+): string {
+  const dVal = safeDecimal(value);
+  if (!dVal) return "$0.00";
+  const roundedZero = Math.abs(dVal.toNumber()) < 0.5 * 10 ** -maxDecimals;
+  if (roundedZero) {
+    return `$${(0).toLocaleString(undefined, {
+      minimumFractionDigits: minDecimals,
+      maximumFractionDigits: maxDecimals,
+    })}`;
+  }
+  const absFormatted = dVal
+    .abs()
+    .toNumber()
+    .toLocaleString(undefined, {
+      minimumFractionDigits: minDecimals,
+      maximumFractionDigits: maxDecimals,
+    });
+  return dVal.isNeg() ? `-$${absFormatted}` : `$${absFormatted}`;
+}
+
+// formats signed USD deltas such as PnL or Perp/Mark basis (+$1.25 / -$0.79)
+export function formatSignedUsd(
+  value: string | number | undefined | null,
+  decimals = 2,
+): string {
+  const dVal = safeDecimal(value);
+  if (!dVal) return "+$0.00";
+  const absVal = dVal.abs().toNumber();
+  const isZero = absVal < 0.5 * 10 ** -decimals;
+  const formatted = (isZero ? 0 : absVal).toLocaleString(undefined, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+  if (isZero || !dVal.isNeg()) {
+    return `+$${formatted}`;
+  }
+  return `-$${formatted}`;
+}
+
+// resolves consistent live perp last price guarded against stale (>25% off-mark) ticks
+export function resolveDisplayPerpPrice(params: {
+  liveTradePrice?: string | null;
+  orderbookLastPrice?: string | null;
+  marketLastPrice?: string | null;
+  markPrice?: string | null;
+}): number {
+  const dMark = safeDecimal(params.markPrice);
+  const candidates = [
+    params.liveTradePrice,
+    params.orderbookLastPrice,
+    params.marketLastPrice,
+  ];
+  for (const raw of candidates) {
+    const dCandidate = safeDecimal(raw);
+    if (!dCandidate?.gt(0)) continue;
+    if (
+      !dMark?.gt(0) ||
+      dCandidate.minus(dMark).abs().dividedBy(dMark).lte("0.25")
+    ) {
+      return dCandidate.toNumber();
+    }
+  }
+  return dMark?.gt(0) ? dMark.toNumber() : 0;
+}

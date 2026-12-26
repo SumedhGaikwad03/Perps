@@ -2,7 +2,11 @@ import { safeDecimal } from "common";
 import { Clock } from "lucide-react";
 import type React from "react";
 import type { Market, OpenOrder } from "../../types";
-import { formatQty } from "../../utils/format";
+import {
+  formatQty,
+  formatUsd,
+  getTickDecimals,
+} from "../../utils/format";
 import { getOpenOrderLockedMargin } from "../../utils/marginMath";
 
 interface PortfolioOpenOrdersTableProps {
@@ -24,7 +28,7 @@ export const PortfolioOpenOrdersTable: React.FC<
 }) => {
   return (
     <div className="rounded-xl border border-borderDark bg-panel overflow-hidden shadow-sm">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-borderDark bg-surface/40">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-borderDark bg-surface/40">
         <div className="flex items-center gap-2">
           <Clock className="h-4 w-4 text-slate-300" />
           <h2 className="text-xs font-bold text-white uppercase tracking-wider">
@@ -33,10 +37,7 @@ export const PortfolioOpenOrdersTable: React.FC<
         </div>
         {activeOpenOrders.length > 0 && (
           <span className="text-xs font-mono text-slate-400">
-            Total Margin Held: $
-            {orderMargin.toLocaleString(undefined, {
-              maximumFractionDigits: 2,
-            })}
+            Total Margin Held: {formatUsd(orderMargin, 2, 2)}
           </span>
         )}
       </div>
@@ -47,7 +48,7 @@ export const PortfolioOpenOrdersTable: React.FC<
             No active resting limit orders.
           </div>
         ) : (
-          <table className="w-full text-left font-mono text-xs">
+          <table className="w-full min-w-[680px] text-left font-mono text-xs">
             <thead>
               <tr className="border-b border-borderDark text-[11px] uppercase tracking-wider text-slate-400 bg-surface/20">
                 <th className="py-2.5 px-4">Order ID</th>
@@ -88,9 +89,13 @@ export const PortfolioOpenOrdersTable: React.FC<
                         {isBuy ? "BUY" : "SELL"}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-slate-200">
+                    <td className="py-3 px-4 text-slate-200 whitespace-nowrap">
                       {dPrice?.gt(0)
-                        ? `$${dPrice.toNumber().toLocaleString()}`
+                        ? formatUsd(
+                            dPrice.toNumber(),
+                            getTickDecimals(marketObj?.tickSize),
+                            getTickDecimals(marketObj?.tickSize),
+                          )
                         : "MARKET"}
                     </td>
                     <td className="py-3 px-4 text-slate-300">

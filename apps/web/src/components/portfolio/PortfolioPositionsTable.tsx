@@ -1,7 +1,12 @@
 import { ArrowUpRight, Layers } from "lucide-react";
 import type React from "react";
 import type { Market, Position } from "../../types";
-import { formatQty } from "../../utils/format";
+import {
+  formatQty,
+  formatSignedUsd,
+  formatUsd,
+  getTickDecimals,
+} from "../../utils/format";
 import {
   calculatePositionMetrics,
   resolvePositionMarkPrice,
@@ -52,7 +57,7 @@ export const PortfolioPositionsTable: React.FC<
             No open positions currently held.
           </div>
         ) : (
-          <table className="w-full text-left font-mono text-xs">
+          <table className="w-full min-w-[760px] text-left font-mono text-xs">
             <thead>
               <tr className="border-b border-borderDark text-[11px] uppercase tracking-wider text-slate-400 bg-surface/20">
                 <th className="py-2.5 px-4">Market</th>
@@ -83,13 +88,14 @@ export const PortfolioPositionsTable: React.FC<
                   calculatePositionMetrics(pos, markToUse);
                 const isPosProfitable = pnl >= 0;
                 const isClosing = closingMarketId === pos.marketId;
+                const priceDecimals = getTickDecimals(marketObj?.tickSize);
 
                 return (
                   <tr
                     key={marketIdStr || symbol}
                     className="hover:bg-surface/50"
                   >
-                    <td className="py-3 px-4 font-bold text-white">
+                    <td className="py-3 px-4 font-bold text-white whitespace-nowrap">
                       <button
                         type="button"
                         onClick={() => onNavigateToLive(symbol)}
@@ -99,9 +105,9 @@ export const PortfolioPositionsTable: React.FC<
                         <ArrowUpRight className="h-3 w-3 text-slate-500" />
                       </button>
                     </td>
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-4 whitespace-nowrap">
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        className={`inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-bold ${
                           isLong
                             ? "bg-bid/10 text-bid"
                             : "bg-ask/10 text-ask"
@@ -110,43 +116,30 @@ export const PortfolioPositionsTable: React.FC<
                         {pos.side} {pos.leverage}x
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-slate-200">
+                    <td className="py-3 px-4 text-slate-200 whitespace-nowrap">
                       {formatQty(pos.qty, marketObj?.stepSize)}
                     </td>
-                    <td className="py-3 px-4 text-slate-300">
-                      $
-                      {entryNum.toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                      })}
+                    <td className="py-3 px-4 text-slate-300 whitespace-nowrap">
+                      {formatUsd(entryNum, priceDecimals, priceDecimals)}
                     </td>
-                    <td className="py-3 px-4 text-slate-300">
-                      $
-                      {markToUse.toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                      })}
+                    <td className="py-3 px-4 text-slate-300 whitespace-nowrap">
+                      {formatUsd(markToUse, priceDecimals, priceDecimals)}
                     </td>
-                    <td className="py-3 px-4 text-ask font-semibold">
-                      $
-                      {finalLiq.toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                      })}
+                    <td className="py-3 px-4 text-ask font-semibold whitespace-nowrap">
+                      {formatUsd(finalLiq, priceDecimals, priceDecimals)}
                     </td>
-                    <td className="py-3 px-4 text-slate-300">
-                      $
-                      {marginNum.toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                      })}
+                    <td className="py-3 px-4 text-slate-300 whitespace-nowrap">
+                      {formatUsd(marginNum, 2, 2)}
                     </td>
                     <td
-                      className={`py-3 px-4 font-bold ${
+                      className={`py-3 px-4 font-bold whitespace-nowrap ${
                         isPosProfitable ? "text-bid" : "text-ask"
                       }`}
                     >
-                      {isPosProfitable ? "+" : ""}${pnl.toFixed(2)} (
-                      {isPosProfitable ? "+" : ""}
+                      {formatSignedUsd(pnl, 2)} ({isPosProfitable ? "+" : ""}
                       {roe.toFixed(2)}%)
                     </td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
                       <button
                         type="button"
                         disabled={isClosing}

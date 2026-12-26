@@ -1,5 +1,6 @@
 import { Layers, PieChart, Shield, TrendingUp, Wallet } from "lucide-react";
 import type React from "react";
+import { formatSignedUsd } from "../../utils/format";
 import type { PortfolioSummary } from "../../utils/marginMath";
 
 interface PortfolioSummaryCardsProps {
@@ -104,11 +105,7 @@ export const PortfolioSummaryCards: React.FC<PortfolioSummaryCardsProps> = ({
               isProfitable ? "text-bid" : "text-ask"
             }`}
           >
-            {isProfitable ? "+" : ""}$
-            {totalUnrealizedPnl.toLocaleString(undefined, {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            })}
+            {formatSignedUsd(totalUnrealizedPnl, 2)}
           </div>
           <div className="mt-1 text-[11px] text-slate-400">
             {positionsCount} active position{positionsCount === 1 ? "" : "s"}
@@ -181,10 +178,18 @@ export const PortfolioSummaryCards: React.FC<PortfolioSummaryCardsProps> = ({
             />
           </div>
           <div className="flex justify-between text-[10px] text-slate-500 font-mono">
-            <span>0% (Empty)</span>
-            <span>50% (Recommended Target)</span>
-            <span>80% (Warning)</span>
-            <span>100% (Liquidation Threshold)</span>
+            <span>
+              0% <span className="hidden sm:inline">(Empty)</span>
+            </span>
+            <span>
+              50% <span className="hidden sm:inline">(Recommended Target)</span>
+            </span>
+            <span>
+              80% <span className="hidden sm:inline">(Warning)</span>
+            </span>
+            <span>
+              100% <span className="hidden sm:inline">(Liquidation Threshold)</span>
+            </span>
           </div>
         </div>
       </div>
