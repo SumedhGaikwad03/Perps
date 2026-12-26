@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT_DIR}"
+export PATH="${HOME}/.bun/bin:/usr/local/bin:${PATH}"
 
 if [[ ! -f ".env" ]]; then
   echo "Missing ${ROOT_DIR}/.env. Run: cp .env.example .env and fill in your production values."
@@ -43,6 +44,10 @@ chmod -R o+rX "${ROOT_DIR}/apps/web/dist"
 
 echo "==> Starting/reloading Bun services with PM2..."
 pm2 startOrRestart "deploy/ecosystem.config.cjs" --update-env
+if pm2 describe perps-bots >/dev/null 2>&1; then
+  echo "==> Reloading running perps-bots with PM2..."
+  pm2 startOrRestart "deploy/ecosystem.bots.config.cjs" --update-env
+fi
 pm2 save
 
 echo "==> Configuring and reloading Caddy..."
@@ -55,7 +60,10 @@ Environment="PERPS_WEB_DIST=${ROOT_DIR}/apps/web/dist"
 EOF
 sudo cp "deploy/Caddyfile" /etc/caddy/Caddyfile
 sudo systemctl daemon-reload
-sudo caddy validate --config /etc/caddy/Caddyfile
+sudo PERPS_DOMAIN="${PERPS_DOMAIN}" \
+  PERPS_CADDY_SITE="${PERPS_CADDY_SITE:-${PERPS_DOMAIN}}" \
+  PERPS_WEB_DIST="${ROOT_DIR}/apps/web/dist" \
+  caddy validate --config /etc/caddy/Caddyfile
 sudo systemctl restart caddy
 
 echo "==> Verifying backend health..."
