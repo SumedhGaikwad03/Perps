@@ -56,7 +56,7 @@ jobs:
           bun test --cwd apps/bots
 
   deploy:
-    name: Deploy to Oracle VM
+    name: Deploy to Production VM
     needs: ci
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -64,31 +64,31 @@ jobs:
     steps:
       - name: Deploy over SSH
         env:
-          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
-          ORACLE_USER: ${{ secrets.ORACLE_USER }}
-          ORACLE_PORT: ${{ secrets.ORACLE_PORT }}
-          ORACLE_APP_DIR: ${{ secrets.ORACLE_APP_DIR }}
-          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_APP_DIR: ${{ secrets.DEPLOY_APP_DIR }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
-          if [ -z "${ORACLE_HOST:-}" ] || [ -z "${ORACLE_SSH_KEY:-}" ]; then
-            echo "ORACLE_HOST / ORACLE_SSH_KEY secrets not configured yet; skipping CD."
+          if [ -z "${DEPLOY_HOST:-}" ] || [ -z "${DEPLOY_SSH_KEY:-}" ]; then
+            echo "DEPLOY_HOST / DEPLOY_SSH_KEY secrets not configured yet; skipping CD."
             exit 0
           fi
 
-          REMOTE_USER="${ORACLE_USER:-ubuntu}"
-          REMOTE_PORT="${ORACLE_PORT:-22}"
-          APP_DIR="${ORACLE_APP_DIR:-/opt/perps/Perps}"
+          REMOTE_USER="${DEPLOY_USER:-ubuntu}"
+          REMOTE_PORT="${DEPLOY_PORT:-22}"
+          APP_DIR="${DEPLOY_APP_DIR:-/opt/perps/Perps}"
 
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
-          printf '%s\n' "${ORACLE_SSH_KEY}" > ~/.ssh/oracle_vm
-          chmod 600 ~/.ssh/oracle_vm
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > ~/.ssh/deploy_vm
+          chmod 600 ~/.ssh/deploy_vm
 
-          ssh -i ~/.ssh/oracle_vm \
+          ssh -i ~/.ssh/deploy_vm \
             -p "${REMOTE_PORT}" \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=accept-new \
-            "${REMOTE_USER}@${ORACLE_HOST}" \
+            "${REMOTE_USER}@${DEPLOY_HOST}" \
             "set -euo pipefail; cd '${APP_DIR}'; git fetch origin main; git checkout main; git pull --ff-only origin main; bash deploy/deploy.sh"
 
-          rm -f ~/.ssh/oracle_vm
+          rm -f ~/.ssh/deploy_vm

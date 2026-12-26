@@ -58,7 +58,7 @@ if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
   ufw allow 443/tcp
 fi
 
-# Oracle Cloud Ubuntu images often ship with an iptables REJECT rule blocking 80/443.
+# Cloud Ubuntu images may ship with an iptables REJECT rule blocking 80/443.
 for port in 80 443; do
   if ! iptables -C INPUT -p tcp -m state --state NEW -m tcp --dport "${port}" -j ACCEPT >/dev/null 2>&1; then
     iptables -I INPUT 1 -p tcp -m state --state NEW -m tcp --dport "${port}" -j ACCEPT || true
