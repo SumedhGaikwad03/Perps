@@ -15,6 +15,64 @@ export interface MarketLiveSnapshot {
   fundingRate: string;
 }
 
+export interface RawCandleRow {
+  time: bigint | number | string;
+  open: number | string;
+  high: number | string;
+  low: number | string;
+  close: number | string;
+  volume: number | string;
+}
+
+export interface NormalizedCandle {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export function normalizeCandleRows(
+  rows: ReadonlyArray<RawCandleRow>,
+): NormalizedCandle[] {
+  return rows.map((row) => ({
+    time: Number(row.time),
+    open: Number(row.open),
+    high: Number(row.high),
+    low: Number(row.low),
+    close: Number(row.close),
+    volume: Number(row.volume),
+  }));
+}
+
+export function formatRecentTradeRows(
+  fills: ReadonlyArray<{
+    price: string;
+    qty: string;
+    createdAt: Date;
+    maker_order_id: string;
+    taker_order_id: string;
+    taker_order: { orderSide: string } | null;
+  }>,
+): Array<{
+  price: string;
+  qty: string;
+  timestamp: number;
+  side: "BUY" | "SELL";
+  makerOrderId: string;
+  takerOrderId: string;
+}> {
+  return fills.map((fill) => ({
+    price: fill.price,
+    qty: fill.qty,
+    timestamp: fill.createdAt.getTime(),
+    side: fill.taker_order?.orderSide === "BID" ? "BUY" : "SELL",
+    makerOrderId: fill.maker_order_id,
+    takerOrderId: fill.taker_order_id,
+  }));
+}
+
 export const DEFAULT_MARKET_SNAPSHOT: MarketLiveSnapshot = {
   lastTradedPrice: "0",
   markPrice: "0",

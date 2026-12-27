@@ -50,4 +50,13 @@ export async function disconnectDb(): Promise<void> {
   }
 }
 
+export function isPrismaUniqueError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "P2002"
+  );
+}
+
 export { Prisma, PrismaClient };

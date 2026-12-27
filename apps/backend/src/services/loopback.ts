@@ -4,6 +4,7 @@ import {
   type EngineResponsePayload,
   type toEngine,
 } from "common";
+import type { Response } from "express";
 import { createClient } from "redis";
 import {
   ENGINE_STREAM_KEY,
@@ -12,6 +13,7 @@ import {
   SHUTDOWN_DRAIN_TIMEOUT_MS,
   getRedisUrl,
 } from "../config";
+import { sendError, trySendKnownHttpError } from "../http";
 import { closeRedisClient } from "./redis";
 
 export type EngineLoopbackSuccess = Record<string, unknown> | string | null;
@@ -24,11 +26,35 @@ export interface EngineLoopbackRejected {
 export type EngineLoopbackReply = EngineLoopbackSuccess | EngineLoopbackRejected;
 
 export class LoopbackOverloadError extends Error {
+  readonly statusCode = 503;
+  readonly retryAfterSec = 1;
+
   constructor(
     message = "Exchange engine is busy. Please retry shortly.",
   ) {
     super(message);
     this.name = "LoopbackOverloadError";
+  }
+}
+
+export class LoopbackTimeoutError extends Error {
+  readonly statusCode = 504;
+  readonly loopbackId: string;
+
+  constructor(loopbackId: string, timeoutMs: number) {
+    super(`Engine loopback timed out after ${timeoutMs}ms for id ${loopbackId}`);
+    this.name = "LoopbackTimeoutError";
+    this.loopbackId = loopbackId;
+  }
+}
+
+export class LoopbackProtocolError extends Error {
+  readonly loopbackId: string;
+
+  constructor(loopbackId: string, message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "LoopbackProtocolError";
+    this.loopbackId = loopbackId;
   }
 }
 
@@ -135,7 +161,13 @@ export function handleLoopbackMessage(rawMessage: string): void {
       error: parsed.error || "ENGINE_REJECTED_ORDER",
     });
   } else {
-    pending.reject(new Error(parsed.error || "Engine rejected request"));
+    pending.reject(
+      new LoopbackProtocolError(
+        parsed.loopbackId,
+        parsed.error || "Engine rejected request",
+        { cause: parsed },
+      ),
+    );
   }
 }
 
@@ -178,11 +210,7 @@ export function loopback(
     // arm the timeout before xAdd so stalled redis writes cant hang requests forever
     const timer = setTimeout(() => {
       const timedOut = takePending(loopbackId);
-      timedOut?.reject(
-        new Error(
-          `Engine loopback timed out after ${timeoutMs}ms for id ${loopbackId}`,
-        ),
-      );
+      timedOut?.reject(new LoopbackTimeoutError(loopbackId, timeoutMs));
     }, timeoutMs);
 
     loopBackResolves.set(loopbackId, { resolve, reject, timer });
@@ -228,4 +256,43 @@ export async function closeLoopback(): Promise<void> {
     closeRedisClient(subscriber),
     closeRedisClient(loopbackClient),
   ]);
+}
+
+// Dispatches an engine command and handles overload/timeout/rejection mapping without hiding unexpected errors.
+export async function dispatchLoopback(
+  res: Response,
+  command: toEngine,
+  options?: {
+    defaultRejectionMessage?: string;
+    mapRejectionStatus?: (error: string) => number;
+    includeResultOnReject?: boolean;
+  },
+): Promise<{ ok: true; data: EngineLoopbackSuccess } | { ok: false }> {
+  let reply: EngineLoopbackReply;
+  try {
+    reply = await loopback(command);
+  } catch (err) {
+    if (err instanceof LoopbackOverloadError || err instanceof LoopbackTimeoutError) {
+      trySendKnownHttpError(res, err);
+      return { ok: false };
+    }
+    throw err;
+  }
+  if (isLoopbackRejected(reply)) {
+    const message =
+      reply.error ||
+      options?.defaultRejectionMessage ||
+      "Request rejected by engine";
+    const status = options?.mapRejectionStatus
+      ? options.mapRejectionStatus(reply.error)
+      : 400;
+
+    if (options?.includeResultOnReject) {
+      res.status(status).json({ message, result: reply });
+    } else {
+      sendError(res, status, message);
+    }
+    return { ok: false };
+  }
+  return { ok: true, data: reply };
 }

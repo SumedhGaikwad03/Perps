@@ -5,16 +5,10 @@ import express, {
 } from "express";
 import cors from "cors";
 import { requireDb } from "db";
-import {
-  JSON_BODY_LIMIT,
-  getAdminSecret,
-  getCorsOrigins,
-  getJwtSecret,
-  getPort,
-} from "./src/config";
+import { getPort, getAdminSecret, getCorsOrigins, getJwtSecret, JSON_BODY_LIMIT } from "./src/config";
+import { sendUnexpectedError } from "./src/http";
 import { globalApiRateLimit } from "./src/middleware/rateLimit";
 import {
-  LoopbackOverloadError,
   closeLoopback,
   drainLoopback,
   initLoopback,
@@ -33,7 +27,6 @@ import { healthRouter } from "./src/routes/health";
 import { marketRouter } from "./src/routes/markets";
 import { orderRouter } from "./src/routes/orders";
 import { userRouter } from "./src/routes/user";
-import { sendError } from "./src/validation";
 
 const app = express();
 // Trust X-Forwarded-For only from local reverse proxy (Caddy on 127.0.0.1 / ::1)
@@ -88,26 +81,9 @@ app.use("/api/v1", marketRouter);
 app.use("/api/v1", collateralRouter);
 app.use("/api/v1/user", userRouter);
 
-// global express 5 error handler: log full error server-side without leaking stack/db details
+// global express 5 error handler: delegates known HTTP/RPC transport errors without leaking stack/db details
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  if (
-    typeof err === "object" &&
-    err !== null &&
-    (("type" in err && (err as { type?: unknown }).type === "entity.too.large") ||
-      ("status" in err && (err as { status?: unknown }).status === 413))
-  ) {
-    return sendError(res, 413, "Request body too large");
-  }
-  if (err instanceof LoopbackOverloadError) {
-    res.setHeader("Retry-After", "1");
-    return sendError(res, 503, err.message);
-  }
-  if (err instanceof SyntaxError && "body" in err) {
-    return sendError(res, 400, "Invalid JSON body");
-  }
-  console.error("[Backend Error]", err);
-  if (res.headersSent) return;
-  return sendError(res, 500, "Internal Server Error");
+  sendUnexpectedError(res, err);
 });
 
 async function startServer(): Promise<void> {

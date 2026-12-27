@@ -1,6 +1,6 @@
 import { Router } from "express";
+import { sendError } from "../http";
 import { createRateLimitMiddleware } from "../middleware/rateLimit";
-import { sendError } from "../validation";
 import { createDemoAccountSession, demoRateLimiter } from "./service";
 
 export const demoRouter = Router();

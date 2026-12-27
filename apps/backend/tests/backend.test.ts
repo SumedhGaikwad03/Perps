@@ -18,6 +18,7 @@ import {
   getRedisUrl,
 } from "../src/config";
 import {
+  dispatchLoopback,
   drainLoopback,
   getInstanceId,
   getPendingLoopbackCount,
@@ -31,18 +32,17 @@ import {
   authMiddleware,
   requireUserId,
 } from "../src/middleware/auth";
+import { resolveMeSession } from "../src/routes/auth";
 import { evaluateHealth } from "../src/routes/health";
 import { mapCancelRejectionStatus } from "../src/routes/orders";
 import {
   computeMarket24hStats,
   computePriceChangePercent24h,
-} from "../src/services/marketStats";
-import {
-  dispatchLoopback,
   formatRecentTradeRows,
   normalizeCandleRows,
+} from "../src/services/marketStats";
+import {
   parseQueryString,
-  resolveMeSession,
   validateCancelOrderInput,
   validateCandlesQuery,
   validateCreateMarketBody,

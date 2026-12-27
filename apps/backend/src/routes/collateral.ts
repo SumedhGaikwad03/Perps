@@ -1,11 +1,9 @@
 import { Router } from "express";
+import { sendError } from "../http";
 import { authMiddleware, requireUserId } from "../middleware/auth";
 import { collateralRateLimit } from "../middleware/rateLimit";
-import {
-  dispatchLoopback,
-  sendError,
-  validateCollateralBody,
-} from "../validation";
+import { dispatchLoopback } from "../services/loopback";
+import { validateCollateralBody } from "../validation";
 
 export const collateralRouter = Router();
 

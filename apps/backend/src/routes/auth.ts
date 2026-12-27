@@ -1,19 +1,33 @@
 // [DEMO - ISOLATED] Helpers to reserve demo_ prefix & expire demo sessions
 import { isDemoUsername } from "common";
-import { prisma } from "db";
-import { Router } from "express";
+import { isPrismaUniqueError, prisma } from "db";
+import { Router, type Response } from "express";
 import jwt from "jsonwebtoken";
 import { getJwtSecret } from "../config";
 import { isDemoExpired } from "../demo/service";
 // [/DEMO]
+import { sendError } from "../http";
 import { authMiddleware } from "../middleware/auth";
 import { signinRateLimit, signupRateLimit } from "../middleware/rateLimit";
-import {
-  isPrismaUniqueError,
-  resolveMeSession,
-  sendError,
-  validateAuthBody,
-} from "../validation";
+import { validateAuthBody } from "../validation";
+
+export async function resolveMeSession(
+  userId: string | undefined,
+  res: Response,
+  findUserById: (id: string) => Promise<{ id: string; username: string } | null>,
+) {
+  if (!userId) {
+    return sendError(res, 401, "Unauthorized");
+  }
+  const user = await findUserById(userId);
+  if (!user) {
+    return sendError(res, 401, "Session is no longer valid");
+  }
+  return res.status(200).json({
+    id: user.id,
+    username: user.username,
+  });
+}
 
 export const authRouter = Router();
 

@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import jwt, { type JwtPayload } from "jsonwebtoken";
 import { getAdminSecret, getJwtSecret } from "../config";
-import { sendError } from "../validation";
+import { sendError } from "../http";
 
 const EXPECTED_JWT_ERRORS = new Set([
   "JsonWebTokenError",

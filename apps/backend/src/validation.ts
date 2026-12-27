@@ -1,4 +1,3 @@
-import type { Response } from "express";
 import {
   MAX_LEVERAGE,
   SUPPORTED_BASE_TOKEN,
@@ -7,14 +6,7 @@ import {
   type OrderType,
   type TimeInForce,
   type orderSide,
-  type toEngine,
 } from "common";
-import {
-  type EngineLoopbackSuccess,
-  LoopbackOverloadError,
-  isLoopbackRejected,
-  loopback,
-} from "./services/loopback";
 
 export interface ValidatedCreateOrder {
   marketId: string;
@@ -31,19 +23,6 @@ export type ValidationResult<T> =
   | { ok: true; data: T }
   | { ok: false; status: number; message: string };
 
-export function sendError(res: Response, status: number, message: string) {
-  return res.status(status).json({ message });
-}
-
-export function isPrismaUniqueError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === "P2002"
-  );
-}
-
 // rejects array/object query params like ?symbol[]=BTC before hitting prisma
 export function parseQueryString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -59,24 +38,6 @@ export const CANDLE_INTERVAL_SECONDS = {
 } as const;
 
 export type CandleInterval = keyof typeof CANDLE_INTERVAL_SECONDS;
-
-export interface RawCandleRow {
-  time: bigint | number | string;
-  open: number | string;
-  high: number | string;
-  low: number | string;
-  close: number | string;
-  volume: number | string;
-}
-
-export interface NormalizedCandle {
-  time: number;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number;
-}
 
 function parseClampedQueryLimit(
   rawLimit: unknown,
@@ -100,9 +61,9 @@ function parseClampedQueryLimit(
   return { ok: true, data: Math.min(maxLimit, Math.max(1, parsed)) };
 }
 
-function validateMarketTargetQuery(
+export function validateMarketTargetQuery(
   rawQuery: unknown,
-  extraKeys: ReadonlyArray<string>,
+  extraKeys: ReadonlyArray<string> = [],
 ): ValidationResult<{ marketId: string; symbol: string }> {
   const query = isObjectRecord(rawQuery) ? rawQuery : {};
   const keys = ["marketId", "id", "symbol", ...extraKeys];
@@ -173,64 +134,6 @@ export function validateRecentTradesQuery(rawQuery: unknown): ValidationResult<{
       limit: limitRes.data,
     },
   };
-}
-
-export function normalizeCandleRows(
-  rows: ReadonlyArray<RawCandleRow>,
-): NormalizedCandle[] {
-  return rows.map((row) => ({
-    time: Number(row.time),
-    open: Number(row.open),
-    high: Number(row.high),
-    low: Number(row.low),
-    close: Number(row.close),
-    volume: Number(row.volume),
-  }));
-}
-
-export function formatRecentTradeRows(
-  fills: ReadonlyArray<{
-    price: string;
-    qty: string;
-    createdAt: Date;
-    maker_order_id: string;
-    taker_order_id: string;
-    taker_order: { orderSide: string } | null;
-  }>,
-): Array<{
-  price: string;
-  qty: string;
-  timestamp: number;
-  side: "BUY" | "SELL";
-  makerOrderId: string;
-  takerOrderId: string;
-}> {
-  return fills.map((fill) => ({
-    price: fill.price,
-    qty: fill.qty,
-    timestamp: fill.createdAt.getTime(),
-    side: fill.taker_order?.orderSide === "BID" ? "BUY" : "SELL",
-    makerOrderId: fill.maker_order_id,
-    takerOrderId: fill.taker_order_id,
-  }));
-}
-
-export async function resolveMeSession(
-  userId: string | undefined,
-  res: Response,
-  findUserById: (id: string) => Promise<{ id: string; username: string } | null>,
-) {
-  if (!userId) {
-    return sendError(res, 401, "Unauthorized");
-  }
-  const user = await findUserById(userId);
-  if (!user) {
-    return sendError(res, 401, "Session is no longer valid");
-  }
-  return res.status(200).json({
-    id: user.id,
-    username: user.username,
-  });
 }
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
@@ -538,44 +441,4 @@ export function validateCreateMarketBody(
       stepSize: stepSizeStr,
     },
   };
-}
-
-// dispatches an engine command and handles standard rejection mapping while keeping route contracts intact
-export async function dispatchLoopback(
-  res: Response,
-  command: toEngine,
-  options?: {
-    defaultRejectionMessage?: string;
-    mapRejectionStatus?: (error: string) => number;
-    includeResultOnReject?: boolean;
-  },
-): Promise<{ ok: true; data: EngineLoopbackSuccess } | { ok: false }> {
-  let reply: Awaited<ReturnType<typeof loopback>>;
-  try {
-    reply = await loopback(command);
-  } catch (err) {
-    if (err instanceof LoopbackOverloadError) {
-      res.setHeader("Retry-After", "1");
-      sendError(res, 503, err.message);
-      return { ok: false };
-    }
-    throw err;
-  }
-  if (isLoopbackRejected(reply)) {
-    const message =
-      reply.error ||
-      options?.defaultRejectionMessage ||
-      "Request rejected by engine";
-    const status = options?.mapRejectionStatus
-      ? options.mapRejectionStatus(reply.error)
-      : 400;
-
-    if (options?.includeResultOnReject) {
-      res.status(status).json({ message, result: reply });
-    } else {
-      sendError(res, status, message);
-    }
-    return { ok: false };
-  }
-  return { ok: true, data: reply };
 }
