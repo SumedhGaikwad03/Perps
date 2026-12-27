@@ -7,7 +7,7 @@ import {
   validateCancelOrderInput,
   validateCreateOrderBody,
   validateExitPositionBody,
-} from "../validation";
+} from "./orders.validation";
 
 export const orderRouter = Router();
 

@@ -25,7 +25,7 @@ import {
   validateCreateMarketBody,
   validateMarketTargetQuery,
   validateRecentTradesQuery,
-} from "../validation";
+} from "./markets.validation";
 
 export const marketRouter = Router();
 

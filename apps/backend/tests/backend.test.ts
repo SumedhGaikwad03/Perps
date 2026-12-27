@@ -29,7 +29,12 @@ import {
   loopbackClient,
   resetLoopbackShutdownState,
 } from "../src/services/loopback";
-import { sendUnexpectedError } from "../src/http";
+import {
+  isInvalidJsonSyntaxError,
+  isPayloadTooLargeError,
+  sendUnexpectedError,
+  trySendKnownHttpError,
+} from "../src/http";
 import {
   adminMiddleware,
   authMiddleware,
@@ -50,16 +55,18 @@ import {
   normalizeCandleRows,
 } from "../src/services/marketStats";
 import { safeJsonParse } from "../src/services/redis";
+import { parseQueryString } from "../src/validation";
 import {
-  parseQueryString,
-  validateCancelOrderInput,
   validateCandlesQuery,
   validateCreateMarketBody,
-  validateCreateOrderBody,
-  validateExitPositionBody,
   validateMarketTargetQuery,
   validateRecentTradesQuery,
-} from "../src/validation";
+} from "../src/routes/markets.validation";
+import {
+  validateCancelOrderInput,
+  validateCreateOrderBody,
+  validateExitPositionBody,
+} from "../src/routes/orders.validation";
 
 const TEST_JWT_SECRET = "backend-test-jwt-secret";
 const TEST_ADMIN_SECRET = "backend-test-admin-secret";
@@ -789,6 +796,17 @@ describe("backend boundary safety & error mapping", () => {
     const mock = createMockResponse();
     sendUnexpectedError(mock.res, new LoopbackTimeoutError("id-1", 100));
     expect(mock.getStatus()).toBe(504);
+
+    expect(isPayloadTooLargeError({ type: "entity.too.large" })).toBe(true);
+    expect(isPayloadTooLargeError({ status: 413 })).toBe(true);
+    expect(isPayloadTooLargeError(new Error("other"))).toBe(false);
+
+    const bodySyntaxErr = Object.assign(new SyntaxError("bad"), { body: "" });
+    expect(isInvalidJsonSyntaxError(bodySyntaxErr)).toBe(true);
+    expect(isInvalidJsonSyntaxError(new SyntaxError("bad"))).toBe(false);
+
+    const headersSentRes = { headersSent: true } as Response;
+    expect(trySendKnownHttpError(headersSentRes, bodySyntaxErr)).toBe(true);
 
     let rolledBack = false;
     xAddSpy.mockRestore();
