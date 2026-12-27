@@ -46,6 +46,45 @@ export function normalizeCandleRows(
   }));
 }
 
+export async function fetchMarketCandles(
+  marketId: string,
+  bucketSeconds: number,
+  limit: number,
+): Promise<NormalizedCandle[]> {
+  // Guard text-to-float casts in CASE WHEN alone so Postgres never evaluates casts before regex filtering.
+  const rows = await prisma.$queryRaw<RawCandleRow[]>`
+    WITH valid_fills AS (
+      SELECT
+        (FLOOR(EXTRACT(EPOCH FROM "createdAt"))::bigint / ${bucketSeconds}::bigint) * ${bucketSeconds}::bigint AS bucket,
+        CASE WHEN price ~ '^[0-9]+(\\.[0-9]+)?$' THEN price::double precision ELSE NULL END AS p,
+        CASE WHEN qty ~ '^[0-9]+(\\.[0-9]+)?$' THEN qty::double precision ELSE NULL END AS q,
+        "createdAt",
+        id
+      FROM "Fill"
+      WHERE "marketId" = ${marketId}
+    ),
+    candles AS (
+      SELECT
+        bucket,
+        (ARRAY_AGG(p ORDER BY "createdAt" ASC, id ASC))[1] AS open,
+        MAX(p) AS high,
+        MIN(p) AS low,
+        (ARRAY_AGG(p ORDER BY "createdAt" DESC, id DESC))[1] AS close,
+        SUM(q) AS volume
+      FROM valid_fills
+      WHERE p > 0 AND q > 0
+      GROUP BY bucket
+      ORDER BY bucket DESC
+      LIMIT ${limit}
+    )
+    SELECT bucket AS time, open, high, low, close, volume
+    FROM candles
+    ORDER BY bucket ASC
+  `;
+
+  return normalizeCandleRows(rows);
+}
+
 export function formatRecentTradeRows(
   fills: ReadonlyArray<{
     price: string;

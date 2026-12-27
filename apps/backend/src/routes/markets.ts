@@ -16,13 +16,12 @@ import {
 import { redisClient, safeJsonParse } from "../services/redis";
 import {
   DEFAULT_MARKET_SNAPSHOT,
-  type RawCandleRow,
   computeMarket24hStats,
   computePriceChangePercent24h,
   fetchInsuranceFundBalance,
+  fetchMarketCandles,
   fetchMarketsSnapshotData,
   formatRecentTradeRows,
-  normalizeCandleRows,
 } from "../services/marketStats";
 import {
   validateCandlesQuery,
@@ -122,45 +121,16 @@ marketRouter.get("/market/candles", marketReadRateLimit, async (req, res) => {
   if (!resolved.ok) {
     return sendError(res, resolved.status, resolved.message);
   }
-  const targetMarketId = resolved.marketId;
 
-  const { bucketSeconds, limit } = parsed.data;
-
-  const rows = await prisma.$queryRaw<RawCandleRow[]>`
-    WITH valid_fills AS (
-      SELECT
-        (FLOOR(EXTRACT(EPOCH FROM "createdAt"))::bigint / ${bucketSeconds}::bigint) * ${bucketSeconds}::bigint AS bucket,
-        CASE WHEN price ~ '^[0-9]+(\\.[0-9]+)?$' THEN price::double precision ELSE NULL END AS p,
-        CASE WHEN qty ~ '^[0-9]+(\\.[0-9]+)?$' THEN qty::double precision ELSE NULL END AS q,
-        "createdAt",
-        id
-      FROM "Fill"
-      WHERE "marketId" = ${targetMarketId}
-        AND price ~ '^[0-9]+(\\.[0-9]+)?$'
-        AND qty ~ '^[0-9]+(\\.[0-9]+)?$'
-    ),
-    candles AS (
-      SELECT
-        bucket,
-        (ARRAY_AGG(p ORDER BY "createdAt" ASC, id ASC))[1] AS open,
-        MAX(p) AS high,
-        MIN(p) AS low,
-        (ARRAY_AGG(p ORDER BY "createdAt" DESC, id DESC))[1] AS close,
-        SUM(q) AS volume
-      FROM valid_fills
-      WHERE p > 0 AND q > 0
-      GROUP BY bucket
-      ORDER BY bucket DESC
-      LIMIT ${limit}
-    )
-    SELECT bucket AS time, open, high, low, close, volume
-    FROM candles
-    ORDER BY bucket ASC
-  `;
+  const candles = await fetchMarketCandles(
+    resolved.marketId,
+    parsed.data.bucketSeconds,
+    parsed.data.limit,
+  );
 
   return res.status(200).json({
     success: true,
-    data: normalizeCandleRows(rows),
+    data: candles,
   });
 });
 
