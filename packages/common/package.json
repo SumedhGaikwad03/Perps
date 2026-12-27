@@ -3,7 +3,16 @@
   "module": "index.ts",
   "exports": {
     ".": "./index.ts",
-    "./": "./index.ts"
+    "./": "./index.ts",
+    "./decimal": "./decimal.ts",
+    "./errors": "./errors.ts",
+    "./trading": "./trading.ts",
+    "./demo": "./demo.ts",
+    "./engine": "./engine.ts",
+    "./db-events": "./db-events.ts",
+    "./redis": "./redis.ts",
+    "./ws": "./ws-protocol.ts",
+    "./rate-limit": "./rateLimit.ts"
   },
   "type": "module",
   "private": true,

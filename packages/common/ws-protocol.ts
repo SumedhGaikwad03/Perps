@@ -1,6 +1,6 @@
-import type { OrderType, TimeInForce, Tradefill, orderSide } from "./index";
+import type { OrderType, TimeInForce, Tradefill, orderSide } from "./trading";
 
-// Canonical WebSocket + Redis Pub/Sub & Snapshot contract shared across engine, ws, backend, web, and bots.
+// Canonical WebSocket protocol contract shared across ws gateway, backend responses, web UI, and bots.
 
 export const MARKET_FEED_PREFIXES = ["depth", "trades", "markPrice"] as const;
 export type MarketFeedPrefix = (typeof MARKET_FEED_PREFIXES)[number];
@@ -10,38 +10,10 @@ export type TradesChannel = `trades:${string}`;
 export type MarkPriceChannel = `markPrice:${string}`;
 export type MarketChannel = DepthChannel | TradesChannel | MarkPriceChannel;
 
-export const MARKET_PUBSUB_PATTERNS: string[] = [
-  "pub:depth:*",
-  "pub:trades:*",
-  "pub:markPrice:*",
-];
-
-export const USER_PUBSUB_PATTERN = "pub:user:*" as const;
-export const REDIS_HASH_DATA_FIELD = "data" as const;
-
 export const wsChannels = {
   depth: (target: string): DepthChannel => `depth:${target}`,
   trades: (target: string): TradesChannel => `trades:${target}`,
   markPrice: (target: string): MarkPriceChannel => `markPrice:${target}`,
-} as const;
-
-export const redisPubChannels = {
-  depth: (target: string): `pub:depth:${string}` => `pub:depth:${target}`,
-  trades: (target: string): `pub:trades:${string}` => `pub:trades:${target}`,
-  markPrice: (target: string): `pub:markPrice:${string}` => `pub:markPrice:${target}`,
-  user: (userId: string): `pub:user:${string}` => `pub:user:${userId}`,
-  backend: (instanceId: string): `pub:backend:${string}` => `pub:backend:${instanceId}`,
-  toWsChannel: (redisChannel: string): string => redisChannel.replace(/^pub:/, ""),
-  toUserId: (redisChannel: string): string => redisChannel.replace(/^pub:user:/, ""),
-} as const;
-
-export const redisHashKeys = {
-  marketDepth: (target: string): `market:${string}:depth` => `market:${target}:depth`,
-  marketMarkPrice: (target: string): `market:${string}:markPrice` => `market:${target}:markPrice`,
-  marketMarkPrices: "market:markPrices" as const,
-  userBalances: (userId: string): `user:${string}:balances` => `user:${userId}:balances`,
-  userPositions: (userId: string): `user:${string}:positions` => `user:${userId}:positions`,
-  userOpenOrders: (userId: string): `user:${string}:open_orders` => `user:${userId}:open_orders`,
 } as const;
 
 // Client -> Server WebSocket messages
