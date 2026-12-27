@@ -1,5 +1,5 @@
-import { isDemoUsername, type DemoUserPurgedPayload } from "common";
-import type * as Payloads from "common";
+import { isDemoUsername, type DemoUserPurgedPayload } from "common/demo";
+import type * as Payloads from "common/db-events";
 import type { Prisma } from "db";
 import type { CoalescedEntry } from "../types";
 

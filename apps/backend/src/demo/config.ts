@@ -1,4 +1,4 @@
-import { DEMO_TTL_MS, isDemoUsername } from "common";
+import { DEMO_TTL_MS, isDemoUsername } from "common/demo";
 
 // Isolated configuration constants and pure TTL helper for portfolio demo accounts.
 export {
@@ -8,7 +8,7 @@ export {
 	DEMO_TTL_MS,
 	DEMO_USER_PREFIX,
 	isDemoUsername,
-} from "common";
+} from "common/demo";
 
 export const DEMO_RATE_LIMIT_MAX = 5;
 export const DEMO_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;

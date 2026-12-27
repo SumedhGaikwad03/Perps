@@ -1,4 +1,4 @@
-import { safeDecimal } from "common";
+import { safeDecimal } from "common/decimal";
 import type React from "react";
 import { useState } from "react";
 import { orderService } from "../../services/api";

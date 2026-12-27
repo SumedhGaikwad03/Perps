@@ -1,11 +1,8 @@
 import { Router } from "express";
 import { isPrismaUniqueError, prisma } from "db";
-import {
-  INSURANCE_FUND_USER_ID,
-  REDIS_HASH_DATA_FIELD,
-  redisHashKeys,
-  type DepthSnapshotPayload,
-} from "common";
+import { REDIS_HASH_DATA_FIELD, redisHashKeys } from "common/redis";
+import { INSURANCE_FUND_USER_ID } from "common/trading";
+import type { DepthSnapshotPayload } from "common/ws";
 import { sendError } from "../http";
 import { dispatchLoopback } from "../services/loopback";
 import { adminMiddleware } from "../middleware/auth";

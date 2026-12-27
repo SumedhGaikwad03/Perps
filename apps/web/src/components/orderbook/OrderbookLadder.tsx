@@ -1,4 +1,4 @@
-import { Decimal, safeDecimal, toDecimalOrZero } from "common";
+import { Decimal, safeDecimal, toDecimalOrZero } from "common/decimal";
 import type React from "react";
 import { useMemo } from "react";
 import { useMarketStore } from "../../stores/useMarketStore";

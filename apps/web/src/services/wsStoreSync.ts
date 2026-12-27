@@ -1,14 +1,14 @@
+import { safeDecimal } from "common/decimal";
 import {
   isControlMessage,
   isDepthMessage,
   isMarkPriceMessage,
   isTradesMessage,
   isUserMessage,
-  safeDecimal,
   type TradeTapeFill,
   type WsServerMessage,
   wsChannels,
-} from "common";
+} from "common/ws";
 import { useAuthStore } from "../stores/useAuthStore";
 import { useMarketStore } from "../stores/useMarketStore";
 import { useUserStore } from "../stores/useUserStore";

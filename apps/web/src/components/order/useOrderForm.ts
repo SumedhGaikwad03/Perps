@@ -1,4 +1,5 @@
-import { Decimal, MAX_LEVERAGE, safeDecimal, toDecimalOrZero } from "common";
+import { Decimal, safeDecimal, toDecimalOrZero } from "common/decimal";
+import { MAX_LEVERAGE } from "common/trading";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { getApiErrorMessage, orderService } from "../../services/api";

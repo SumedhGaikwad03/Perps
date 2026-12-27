@@ -1,4 +1,4 @@
-import { Decimal, safeDecimal, toDecimalOrZero } from "common";
+import { Decimal, safeDecimal, toDecimalOrZero } from "common/decimal";
 import {
   DEFAULT_MMR,
   type Market,

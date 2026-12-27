@@ -1,4 +1,4 @@
-import type { OrderbookLevelTuple } from "common";
+import type { OrderbookLevelTuple } from "common/ws";
 
 export type CandleInterval = "1m" | "5m" | "15m" | "1h" | "4h" | "1D";
 

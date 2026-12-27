@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { AxiosAdapter, InternalAxiosRequestConfig } from "axios";
-import type { WsClientMessage, WsServerMessage } from "common";
+import type { WsClientMessage, WsServerMessage } from "common/ws";
 
 // Provide minimal browser globals before importing stores/wsStoreSync in Bun test environment.
 const mockStorage = new Map<string, string>();

@@ -1,4 +1,4 @@
-import { safeDecimal, toDecimalOrZero } from "common";
+import { safeDecimal, toDecimalOrZero } from "common/decimal";
 import { ShieldCheck } from "lucide-react";
 import type React from "react";
 import { useFundingCountdown } from "../../hooks/useFundingCountdown";

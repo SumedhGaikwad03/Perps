@@ -3,8 +3,8 @@ import {
 	isExemptBotUser,
 	isRateLimitEnabled,
 	type TokenBucketState,
-	type WsServerMessage,
-} from "common";
+} from "common/rate-limit";
+import type { WsServerMessage } from "common/ws";
 import { WS_MAX_SOCKETS_PER_IP } from "./config";
 
 // Per-connection state stored on Bun's ServerWebSocket.data

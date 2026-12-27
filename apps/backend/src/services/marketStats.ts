@@ -1,12 +1,8 @@
 import { prisma } from "db";
-import {
-  Decimal,
-  INSURANCE_FUND_USER_ID,
-  REDIS_HASH_DATA_FIELD,
-  redisHashKeys,
-  safeDecimal,
-  type DepthSnapshotPayload,
-} from "common";
+import { Decimal, safeDecimal } from "common/decimal";
+import { REDIS_HASH_DATA_FIELD, redisHashKeys } from "common/redis";
+import { INSURANCE_FUND_USER_ID } from "common/trading";
+import type { DepthSnapshotPayload } from "common/ws";
 import { redisClient, safeJsonParse } from "./redis";
 
 export interface MarketLiveSnapshot {

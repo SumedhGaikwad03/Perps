@@ -2,7 +2,7 @@ import {
 	MARKET_PUBSUB_PATTERNS,
 	redisPubChannels,
 	USER_PUBSUB_PATTERN,
-} from "common";
+} from "common/redis";
 import { createClient } from "redis";
 import { broadcastForChannel, broadcastForUser } from "./registries";
 

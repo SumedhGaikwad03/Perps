@@ -5,7 +5,7 @@ import {
 	normalizeIp,
 	stepTokenBucket,
 	type TokenBucketState,
-} from "common";
+} from "common/rate-limit";
 import type { NextFunction, Request, Response } from "express";
 import {
 	getAuthenticatedUserId,

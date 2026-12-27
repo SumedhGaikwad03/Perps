@@ -1,9 +1,6 @@
 import { randomUUIDv7 } from "bun";
-import {
-  redisPubChannels,
-  type EngineResponsePayload,
-  type toEngine,
-} from "common";
+import type { EngineResponsePayload, toEngine } from "common/engine";
+import { redisPubChannels } from "common/redis";
 import type { Response } from "express";
 import { createClient } from "redis";
 import {

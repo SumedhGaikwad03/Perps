@@ -1,4 +1,5 @@
-import { MAX_LEVERAGE, safeDecimal } from "common";
+import { safeDecimal } from "common/decimal";
+import { MAX_LEVERAGE } from "common/trading";
 import { ArrowDownRight, ArrowUpRight, Sparkles } from "lucide-react";
 import type React from "react";
 import { useAuthStore } from "../../stores/useAuthStore";

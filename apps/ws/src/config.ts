@@ -1,4 +1,4 @@
-import { normalizeIp } from "common";
+import { normalizeIp } from "common/rate-limit";
 import jwt, { type JwtPayload } from "jsonwebtoken";
 
 const parsedPort = Number(process.env.WS_PORT);

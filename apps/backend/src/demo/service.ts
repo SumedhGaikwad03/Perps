@@ -1,5 +1,5 @@
 import { randomUUIDv7 } from "bun";
-import type { toEngine } from "common";
+import type { toEngine } from "common/engine";
 import { prisma } from "db";
 import jwt from "jsonwebtoken";
 import { ENGINE_STREAM_KEY, getJwtSecret } from "../config";

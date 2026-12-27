@@ -1,4 +1,4 @@
-import { toDecimalOrZero } from "common";
+import { toDecimalOrZero } from "common/decimal";
 import type React from "react";
 
 interface OrderMarginSummaryProps {

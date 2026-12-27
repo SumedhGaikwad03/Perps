@@ -1,12 +1,12 @@
+import { safeDecimal } from "common/decimal";
 import {
   MAX_LEVERAGE,
   SUPPORTED_BASE_TOKEN,
-  safeDecimal,
   type BaseToken,
   type OrderType,
   type TimeInForce,
   type orderSide,
-} from "common";
+} from "common/trading";
 
 export interface ValidatedCreateOrder {
   marketId: string;

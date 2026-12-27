@@ -1,4 +1,4 @@
-import { Decimal, safeDecimal } from "common";
+import { Decimal, safeDecimal } from "common/decimal";
 import { useEffect, useState } from "react";
 import { useMarketStore } from "../stores/useMarketStore";
 import { formatFundingRatePct } from "../utils/format";

@@ -1,4 +1,4 @@
-import { safeDecimal } from "common";
+import { safeDecimal } from "common/decimal";
 import { ArrowDownCircle, CheckCircle2, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";

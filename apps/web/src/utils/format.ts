@@ -1,4 +1,4 @@
-import { Decimal, safeDecimal } from "common";
+import { Decimal, safeDecimal } from "common/decimal";
 
 // snaps a numeric string/number to the nearest tickSize or stepSize increment using Decimal precision
 export function snapToIncrement(

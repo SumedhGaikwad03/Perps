@@ -4,7 +4,7 @@ import type {
   UTCTimestamp,
 } from "lightweight-charts";
 import { ColorType, createChart } from "lightweight-charts";
-import { safeDecimal } from "common";
+import { safeDecimal } from "common/decimal";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { marketService } from "../../services/api";

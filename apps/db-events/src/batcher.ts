@@ -1,5 +1,5 @@
-import type * as Payloads from "common";
-import { getErrorMessage } from "common";
+import type * as Payloads from "common/db-events";
+import { getErrorMessage } from "common/errors";
 import type { Prisma } from "db";
 import { coalesceStreamBatch } from "./coalesce";
 import { MAX_ENTRY_RETRIES, TX_MAX_WAIT_MS, TX_TIMEOUT_MS } from "./config";

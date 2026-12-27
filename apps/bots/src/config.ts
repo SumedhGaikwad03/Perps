@@ -1,4 +1,4 @@
-import { MM_USER_ID, TAKER_USER_ID } from "common";
+import { MM_USER_ID, TAKER_USER_ID } from "common/rate-limit";
 import jwt from "jsonwebtoken";
 
 export const API_BASE_URL =

@@ -1,5 +1,5 @@
 import axios from "axios";
-import { safeDecimal } from "common";
+import { safeDecimal } from "common/decimal";
 import type { CandleBar, CandleInterval, TradeFill } from "../types";
 
 export function resolveApiBaseUrl(

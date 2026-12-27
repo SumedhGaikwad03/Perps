@@ -1,5 +1,5 @@
 import axios, { type AxiosInstance } from "axios";
-import { Decimal, safeDecimal } from "common";
+import { Decimal, safeDecimal } from "common/decimal";
 import { API_BASE_URL } from "./config";
 
 export interface BotMarket {

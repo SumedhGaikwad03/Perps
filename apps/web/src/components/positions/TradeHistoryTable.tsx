@@ -1,4 +1,4 @@
-import { toDecimalOrZero } from "common";
+import { toDecimalOrZero } from "common/decimal";
 import { RefreshCw } from "lucide-react";
 import type React from "react";
 import { useState } from "react";

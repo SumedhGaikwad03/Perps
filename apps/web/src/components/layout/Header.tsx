@@ -1,4 +1,5 @@
-import { isDemoUsername, toDecimalOrZero } from "common";
+import { toDecimalOrZero } from "common/decimal";
+import { isDemoUsername } from "common/demo";
 import {
   Cpu,
   LogOut,

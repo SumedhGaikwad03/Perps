@@ -1,4 +1,4 @@
-import { safeDecimal } from "common";
+import { safeDecimal } from "common/decimal";
 import { create } from "zustand";
 import { marketService } from "../services/api";
 import type { Market, OrderbookData, TradeFill } from "../types";

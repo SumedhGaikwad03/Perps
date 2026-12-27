@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
-import { MM_USER_ID, TAKER_USER_ID } from "common";
+import { MM_USER_ID, TAKER_USER_ID } from "common/rate-limit";
 import express from "express";
 import jwt from "jsonwebtoken";
 import { JSON_BODY_LIMIT, MAX_PENDING_LOOPBACK } from "../src/config";

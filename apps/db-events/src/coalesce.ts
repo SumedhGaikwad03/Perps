@@ -1,4 +1,4 @@
-import type * as Payloads from "common";
+import type * as Payloads from "common/db-events";
 // [DEMO - ISOLATED] Clears superseded snapshots when a demo account is purged
 import { clearStaleDemoSnapshots } from "./handlers/demo";
 // [/DEMO]

@@ -1,5 +1,5 @@
 // Redis stream consumer for persisting batched engine events into PostgreSQL.
-import { getErrorMessage } from "common";
+import { getErrorMessage } from "common/errors";
 import { disconnectDb, prisma, requireDb } from "db";
 import { createClient } from "redis";
 import { processStreamBatch } from "./src/batcher";

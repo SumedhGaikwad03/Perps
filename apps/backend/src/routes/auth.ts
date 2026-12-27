@@ -1,5 +1,5 @@
 // [DEMO - ISOLATED] Helpers to reserve demo_ prefix & expire demo sessions
-import { isDemoUsername } from "common";
+import { isDemoUsername } from "common/demo";
 import { isPrismaUniqueError, prisma } from "db";
 import { Router, type Response } from "express";
 import jwt from "jsonwebtoken";

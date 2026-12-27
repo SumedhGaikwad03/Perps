@@ -1,4 +1,4 @@
-import type * as Payloads from "common";
+import type * as Payloads from "common/db-events";
 import type { Prisma } from "db";
 
 export async function handleOrderAccepted(

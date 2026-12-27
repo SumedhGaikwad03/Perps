@@ -1,4 +1,5 @@
-import { Decimal, MAX_LEVERAGE, safeDecimal } from "common";
+import { Decimal, safeDecimal } from "common/decimal";
+import { MAX_LEVERAGE } from "common/trading";
 import type { Market, Position } from "../types";
 
 // shared market filter matching strictly by marketId, falling back to exact symbol only when marketId is missing

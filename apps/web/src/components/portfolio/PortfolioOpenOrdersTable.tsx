@@ -1,4 +1,4 @@
-import { safeDecimal } from "common";
+import { safeDecimal } from "common/decimal";
 import { Clock } from "lucide-react";
 import type React from "react";
 import type { Market, OpenOrder } from "../../types";

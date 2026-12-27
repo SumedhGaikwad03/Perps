@@ -1,4 +1,4 @@
-import type { WsClientMessage, WsServerMessage } from "common";
+import type { WsClientMessage, WsServerMessage } from "common/ws";
 
 type VoidListener = () => void;
 type MessageListener = (msg: WsServerMessage) => void;

@@ -1,4 +1,5 @@
-import { Decimal, safeDecimal, type Tradefill } from "common";
+import { Decimal, safeDecimal } from "common/decimal";
+import type { Tradefill } from "common/trading";
 
 export interface CandidateFillRow {
   id: string;

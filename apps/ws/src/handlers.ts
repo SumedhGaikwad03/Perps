@@ -2,11 +2,13 @@ import type { ServerWebSocket } from "bun";
 import {
 	isExemptBotUser,
 	isRateLimitEnabled,
+	stepTokenBucket,
+} from "common/rate-limit";
+import {
 	MARKET_FEED_PREFIXES,
 	type MarketFeedPrefix,
-	stepTokenBucket,
 	type WsClientMessage,
-} from "common";
+} from "common/ws";
 import {
 	verifyUserToken,
 	WS_MAX_AUTH_FAILURES,

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { DEMO_INITIAL_MARGIN, DEMO_TTL_MS, isDemoUsername } from "common";
+import { DEMO_INITIAL_MARGIN, DEMO_TTL_MS, isDemoUsername } from "common/demo";
 import {
 	DEMO_RATE_LIMIT_MAX,
 	DEMO_RATE_LIMIT_WINDOW_MS,

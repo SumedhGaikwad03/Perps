@@ -1,4 +1,4 @@
-import { isDemoUsername } from "common";
+import { isDemoUsername } from "common/demo";
 import {
   AlertTriangle,
   ArrowDownLeft,

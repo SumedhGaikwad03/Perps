@@ -1,12 +1,12 @@
+import { getErrorMessage } from "common/errors";
 import {
-	getErrorMessage,
 	isControlMessage,
 	isMarkPriceMessage,
 	isUserMessage,
 	type WsClientMessage,
 	type WsServerMessage,
 	wsChannels,
-} from "common";
+} from "common/ws";
 import {
 	type BotMarket,
 	ExchangeClient,

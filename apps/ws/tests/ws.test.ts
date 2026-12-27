@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import type { ServerWebSocket } from "bun";
-import { MM_USER_ID } from "common";
+import { MM_USER_ID } from "common/rate-limit";
 import jwt from "jsonwebtoken";
 import {
 	resolveWsClientIp,
