@@ -7,7 +7,7 @@ import { getJwtSecret } from "../config";
 import { isDemoExpired } from "../demo/config";
 // [/DEMO]
 import { sendError } from "../http";
-import { authMiddleware } from "../middleware/auth";
+import { authMiddleware, getAuthenticatedUserId } from "../middleware/auth";
 import { signinRateLimit, signupRateLimit } from "../middleware/rateLimit";
 import { validateAuthBody } from "../validation";
 
@@ -116,7 +116,10 @@ authRouter.post("/signin", signinRateLimit, async (req, res) => {
 
 // verifies JWT session against Postgres so client auto-logs out after DB resets or deleted users
 authRouter.get("/me", authMiddleware, async (req, res) => {
-  return resolveMeSession(req.userId, res, async (id) => {
+  return resolveMeSession(
+    getAuthenticatedUserId(req) ?? undefined,
+    res,
+    async (id) => {
     const user = await prisma.user.findUnique({
       where: { id },
       select: {

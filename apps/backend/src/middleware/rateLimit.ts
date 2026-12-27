@@ -7,7 +7,11 @@ import {
 	type TokenBucketState,
 } from "common";
 import type { NextFunction, Request, Response } from "express";
-import { verifyJwtFromRequest } from "./auth";
+import {
+	getAuthenticatedUserId,
+	setAuthenticatedUserId,
+	verifyJwtFromRequest,
+} from "./auth";
 
 export {
 	EXEMPT_BOT_USER_IDS,
@@ -51,10 +55,11 @@ export function getClientIp(req: Request): string {
 }
 
 export function isExemptBotRequest(req: Request): boolean {
-	if (isExemptBotUser(req.userId)) return true;
+	const existingUserId = getAuthenticatedUserId(req);
+	if (existingUserId && isExemptBotUser(existingUserId)) return true;
 	const tokenUserId = verifyJwtFromRequest(req);
 	if (tokenUserId && isExemptBotUser(tokenUserId)) {
-		req.userId = tokenUserId;
+		setAuthenticatedUserId(req, tokenUserId);
 		return true;
 	}
 	return false;
@@ -329,17 +334,21 @@ export const signinRateLimit = createRateLimitMiddleware({
 export const tradingOrderRateLimit = createRateLimitMiddleware({
 	limiter: tradingOrderLimiter,
 	message: "Order rate limit exceeded. Please slow down and try again.",
-	keyGenerator: (req) =>
-		req.userId ? `user:${req.userId}` : `ip:${getClientIp(req)}`,
-	skip: (req) => isExemptBotUser(req.userId),
+	keyGenerator: (req) => {
+		const userId = getAuthenticatedUserId(req);
+		return userId ? `user:${userId}` : `ip:${getClientIp(req)}`;
+	},
+	skip: (req) => isExemptBotUser(getAuthenticatedUserId(req) ?? undefined),
 });
 
 export const collateralRateLimit = createRateLimitMiddleware({
 	limiter: collateralLimiter,
 	message: "Too many deposit or withdrawal requests. Please wait a moment.",
-	keyGenerator: (req) =>
-		req.userId ? `user:${req.userId}` : `ip:${getClientIp(req)}`,
-	skip: (req) => isExemptBotUser(req.userId),
+	keyGenerator: (req) => {
+		const userId = getAuthenticatedUserId(req);
+		return userId ? `user:${userId}` : `ip:${getClientIp(req)}`;
+	},
+	skip: (req) => isExemptBotUser(getAuthenticatedUserId(req) ?? undefined),
 });
 
 export const marketReadRateLimit = createRateLimitMiddleware({
@@ -351,9 +360,11 @@ export const marketReadRateLimit = createRateLimitMiddleware({
 export const userReadRateLimit = createRateLimitMiddleware({
 	limiter: userReadLimiter,
 	message: "Too many account requests. Please slow down.",
-	keyGenerator: (req) =>
-		req.userId ? `user:${req.userId}` : `ip:${getClientIp(req)}`,
-	skip: (req) => isExemptBotUser(req.userId),
+	keyGenerator: (req) => {
+		const userId = getAuthenticatedUserId(req);
+		return userId ? `user:${userId}` : `ip:${getClientIp(req)}`;
+	},
+	skip: (req) => isExemptBotUser(getAuthenticatedUserId(req) ?? undefined),
 });
 
 export const adminActionRateLimit = createRateLimitMiddleware({

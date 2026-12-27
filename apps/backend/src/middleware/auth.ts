@@ -15,6 +15,20 @@ const verifiedJwtCache = new WeakMap<
   { token: string; userId: string | null }
 >();
 
+// Per-request identity store keeps authenticated userId off global Express.Request types.
+const requestUserIds = new WeakMap<Request, string>();
+
+export function setAuthenticatedUserId(req: Request, userId: string): void {
+  const trimmed = userId.trim();
+  if (trimmed) {
+    requestUserIds.set(req, trimmed);
+  }
+}
+
+export function getAuthenticatedUserId(req: Request): string | null {
+  return requestUserIds.get(req) ?? null;
+}
+
 function getStringHeader(req: Request, name: string): string {
   const value = req.headers[name];
   return typeof value === "string" ? value : "";
@@ -70,7 +84,7 @@ export function authMiddleware(
 ) {
   const userId = verifyJwtFromRequest(req);
   if (userId) {
-    req.userId = userId;
+    setAuthenticatedUserId(req, userId);
     return next();
   }
 
@@ -93,10 +107,11 @@ export function adminMiddleware(
   return res.status(403).json({ message: "Token is invalid" });
 }
 
-// extracts verified userId from protected routes without non-null assertions or repeated checks
+// extracts verified userId from protected routes without global Request mutation
 export function requireUserId(req: Request, res: Response): string | null {
-  if (typeof req.userId === "string" && req.userId.trim() !== "") {
-    return req.userId;
+  const userId = getAuthenticatedUserId(req);
+  if (userId) {
+    return userId;
   }
   sendError(res, 401, "Unauthorized");
   return null;

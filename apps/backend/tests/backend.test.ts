@@ -33,7 +33,9 @@ import { sendUnexpectedError } from "../src/http";
 import {
   adminMiddleware,
   authMiddleware,
+  getAuthenticatedUserId,
   requireUserId,
+  setAuthenticatedUserId,
   verifyJwtFromRequest,
 } from "../src/middleware/auth";
 import { isExemptBotRequest } from "../src/middleware/rateLimit";
@@ -375,7 +377,7 @@ describe("apps/backend auth middleware", () => {
       nextCalled = true;
     }) as NextFunction);
     expect(nextCalled).toBe(true);
-    expect(reqValid.userId).toBe("user-123");
+    expect(getAuthenticatedUserId(reqValid)).toBe("user-123");
 
     // Verify per-request JWT verification is cached across rate-limiter + authMiddleware.
     const verifySpy = spyOn(jwt, "verify");
@@ -387,7 +389,7 @@ describe("apps/backend auth middleware", () => {
       expect(verifyJwtFromRequest(cachedReq)).toBe("user-123");
       const mockCached = createMockResponse();
       authMiddleware(cachedReq, mockCached.res, (() => {}) as NextFunction);
-      expect(cachedReq.userId).toBe("user-123");
+      expect(getAuthenticatedUserId(cachedReq)).toBe("user-123");
       expect(verifySpy).toHaveBeenCalledTimes(1);
     } finally {
       verifySpy.mockRestore();
@@ -425,7 +427,7 @@ describe("apps/backend auth middleware", () => {
         ok = true;
       }) as NextFunction);
       expect(ok).toBe(true);
-      expect(req.userId).toBeUndefined();
+      expect(getAuthenticatedUserId(req)).toBeNull();
     }
 
     for (const headers of [
@@ -451,9 +453,9 @@ describe("apps/backend auth middleware", () => {
     expect(missingMock.getStatus()).toBe(401);
 
     const okMock = createMockResponse();
-    expect(
-      requireUserId({ userId: "user-1" } as Request, okMock.res),
-    ).toBe("user-1");
+    const okReq = {} as Request;
+    setAuthenticatedUserId(okReq, "user-1");
+    expect(requireUserId(okReq, okMock.res)).toBe("user-1");
   });
 
   it("resolveMeSession verifies user existence and rejects deleted/missing users with 401", async () => {
