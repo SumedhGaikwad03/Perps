@@ -8,7 +8,12 @@ import {
   type DepthSnapshotPayload,
 } from "common";
 import { redisClient, safeJsonParse } from "./redis";
-import type { MarketLiveSnapshot } from "../types";
+
+export interface MarketLiveSnapshot {
+  lastTradedPrice: string;
+  markPrice: string;
+  fundingRate: string;
+}
 
 export const DEFAULT_MARKET_SNAPSHOT: MarketLiveSnapshot = {
   lastTradedPrice: "0",

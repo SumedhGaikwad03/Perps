@@ -10,11 +10,11 @@ import {
   type toEngine,
 } from "common";
 import {
+  type EngineLoopbackSuccess,
   LoopbackOverloadError,
   isLoopbackRejected,
   loopback,
 } from "./services/loopback";
-import type { EngineLoopbackSuccess } from "./types";
 
 export interface ValidatedCreateOrder {
   marketId: string;

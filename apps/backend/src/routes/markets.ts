@@ -6,7 +6,11 @@ import {
   redisHashKeys,
   type DepthSnapshotPayload,
 } from "common";
-import { isLoopbackRejected, loopback } from "../services/loopback";
+import {
+  type EngineLoopbackReply,
+  isLoopbackRejected,
+  loopback,
+} from "../services/loopback";
 import { adminMiddleware } from "../middleware/auth";
 import {
   adminActionRateLimit,
@@ -20,7 +24,6 @@ import {
   fetchInsuranceFundBalance,
   fetchMarketsSnapshotData,
 } from "../services/marketStats";
-import type { EngineLoopbackReply } from "../types";
 import {
   type RawCandleRow,
   formatRecentTradeRows,

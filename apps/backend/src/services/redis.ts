@@ -33,11 +33,21 @@ export async function closeRedis(): Promise<void> {
   await closeRedisClient(redisClient);
 }
 
-// parses cached redis json safely so malformed entries never crash route handlers
-export function safeJsonParse<T>(raw: string | null | undefined): T | null {
+// parses cached redis json safely so malformed entries or non-object scalars never crash route handlers
+export function safeJsonParse<T extends object>(
+  raw: string | null | undefined,
+  guard?: (value: Record<string, unknown>) => boolean,
+): T | null {
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as T;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
+    if (guard && !guard(parsed as Record<string, unknown>)) {
+      return null;
+    }
+    return parsed as T;
   } catch (err) {
     console.warn("[Backend Redis] Failed to parse cached JSON:", err);
     return null;

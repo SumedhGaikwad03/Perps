@@ -12,6 +12,16 @@ import {
   SHUTDOWN_DRAIN_TIMEOUT_MS,
   getRedisUrl,
 } from "../config";
+import { closeRedisClient } from "./redis";
+
+export type EngineLoopbackSuccess = Record<string, unknown> | string | null;
+
+export interface EngineLoopbackRejected {
+  status: "REJECTED";
+  error: string;
+}
+
+export type EngineLoopbackReply = EngineLoopbackSuccess | EngineLoopbackRejected;
 
 export class LoopbackOverloadError extends Error {
   constructor(
@@ -21,12 +31,6 @@ export class LoopbackOverloadError extends Error {
     this.name = "LoopbackOverloadError";
   }
 }
-import { closeRedisClient } from "./redis";
-import type {
-  EngineLoopbackRejected,
-  EngineLoopbackReply,
-  EngineLoopbackSuccess,
-} from "../types";
 
 // unique id per backend process so engine pub/sub replies always return to the caller holding the promise
 const INSTANCE_ID = randomUUIDv7();

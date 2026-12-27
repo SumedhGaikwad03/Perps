@@ -1,13 +1,27 @@
 import { prisma } from "db";
 import { Router } from "express";
-import { REDIS_HASH_DATA_FIELD, redisHashKeys, safeDecimal } from "common";
+import {
+  REDIS_HASH_DATA_FIELD,
+  redisHashKeys,
+  safeDecimal,
+  type UserBalanceSnapshot,
+  type UserOpenOrderSnapshot,
+  type UserPositionSnapshot,
+} from "common";
 import { TRADE_HISTORY_LIMIT } from "../config";
 import { authMiddleware, requireUserId } from "../middleware/auth";
 import { userReadRateLimit } from "../middleware/rateLimit";
 import { redisClient, safeJsonParse } from "../services/redis";
-import type { LiveOpenOrderRecord } from "../types";
 
 export const userRouter = Router();
+
+function isValidBalanceRecord(obj: Record<string, unknown>): boolean {
+  return (
+    (typeof obj.available_bal === "string" ||
+      typeof obj.available_bal === "number") &&
+    (typeof obj.locked_bal === "string" || typeof obj.locked_bal === "number")
+  );
+}
 
 // fetches live user balances, open positions, and resting orders straight from redis
 userRouter.get(
@@ -26,8 +40,10 @@ userRouter.get(
 
   const openOrders = rawOpenOrders
     ? Object.values(rawOpenOrders)
-        .map((openString) => safeJsonParse<LiveOpenOrderRecord>(openString))
-        .filter((o): o is LiveOpenOrderRecord => {
+        .map((openString) =>
+          safeJsonParse<Partial<UserOpenOrderSnapshot>>(openString),
+        )
+        .filter((o): o is Partial<UserOpenOrderSnapshot> => {
           if (!o) return false;
           if (o.status === "FILLED" || o.status === "CANCELLED") return false;
           const dQty = safeDecimal(o.qty ?? "0");
@@ -39,19 +55,27 @@ userRouter.get(
         })
     : [];
 
-  const balances = safeJsonParse<{
-    available_bal: string;
-    locked_bal: string;
-  }>(rawBalances) ?? {
-    available_bal: "0",
-    locked_bal: "0",
-  };
+  const parsedBalances = safeJsonParse<UserBalanceSnapshot>(
+    rawBalances,
+    isValidBalanceRecord,
+  );
+  const balances: UserBalanceSnapshot = parsedBalances
+    ? {
+        available_bal: String(parsedBalances.available_bal),
+        locked_bal: String(parsedBalances.locked_bal),
+      }
+    : {
+        available_bal: "0",
+        locked_bal: "0",
+      };
 
   // skip stale zero-qty positions so UI hydration matches engine RAM
   const positions = rawPositions
     ? Object.values(rawPositions)
-        .map((posStr) => safeJsonParse<Record<string, unknown>>(posStr))
-        .filter((pos): pos is Record<string, unknown> => {
+        .map((posStr) =>
+          safeJsonParse<Partial<UserPositionSnapshot>>(posStr),
+        )
+        .filter((pos): pos is Partial<UserPositionSnapshot> => {
           if (!pos) return false;
           const rawQty =
             typeof pos.qty === "string" || typeof pos.qty === "number"
