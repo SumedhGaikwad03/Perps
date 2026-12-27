@@ -23,6 +23,13 @@ import {
 	isDemoUsername,
 } from "./config";
 
+export class DemoInitError extends Error {
+	constructor(message: string, options?: { cause?: unknown }) {
+		super(message, options);
+		this.name = "DemoInitError";
+	}
+}
+
 export const demoRateLimiter = createFixedWindowLimiter({
 	maxRequests: DEMO_RATE_LIMIT_MAX,
 	windowMs: DEMO_RATE_LIMIT_WINDOW_MS,
@@ -116,7 +123,9 @@ export async function createDemoAccountSession(
 		});
 
 		if (isLoopbackRejected(reply)) {
-			throw new Error(reply.error || "Failed to credit demo margin");
+			throw new DemoInitError(reply.error || "Failed to credit demo margin", {
+				cause: reply,
+			});
 		}
 	} catch (err) {
 		await deps.deleteUserRollback(user.id).catch((rollbackErr) => {

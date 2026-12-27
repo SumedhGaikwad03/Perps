@@ -266,12 +266,14 @@ export async function dispatchLoopback(
     defaultRejectionMessage?: string;
     mapRejectionStatus?: (error: string) => number;
     includeResultOnReject?: boolean;
+    onFailure?: () => Promise<void> | void;
   },
 ): Promise<{ ok: true; data: EngineLoopbackSuccess } | { ok: false }> {
   let reply: EngineLoopbackReply;
   try {
     reply = await loopback(command);
   } catch (err) {
+    await options?.onFailure?.();
     if (err instanceof LoopbackOverloadError || err instanceof LoopbackTimeoutError) {
       trySendKnownHttpError(res, err);
       return { ok: false };
@@ -279,6 +281,7 @@ export async function dispatchLoopback(
     throw err;
   }
   if (isLoopbackRejected(reply)) {
+    await options?.onFailure?.();
     const message =
       reply.error ||
       options?.defaultRejectionMessage ||

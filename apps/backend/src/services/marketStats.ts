@@ -183,24 +183,43 @@ export async function fetchMarketsSnapshotData(
   return snapshots;
 }
 
-// reads live reserve balance from redis first (engine mirrors fees/liquidations there) and falls back to postgres
-export async function fetchInsuranceFundBalance(): Promise<string> {
-  try {
-    const raw = await redisClient.hGet(
+export interface InsuranceFundDeps {
+  readRedisBalance: () => Promise<string | null | undefined>;
+  readDbBalance: () => Promise<string | null | undefined>;
+}
+
+const defaultInsuranceFundDeps: InsuranceFundDeps = {
+  readRedisBalance: () =>
+    redisClient.hGet(
       redisHashKeys.userBalances(INSURANCE_FUND_USER_ID),
       REDIS_HASH_DATA_FIELD,
-    );
-    const parsed = safeJsonParse<{ available_bal?: string | number }>(raw);
-    if (parsed?.available_bal !== undefined) {
-      return String(parsed.available_bal);
-    }
-
+    ),
+  readDbBalance: async () => {
     const wallet = await prisma.wallet.findUnique({
       where: { userId: INSURANCE_FUND_USER_ID },
       select: { amountAvail: true },
     });
-    return wallet?.amountAvail ?? "0";
-  } catch {
-    return "0";
+    return wallet?.amountAvail;
+  },
+};
+
+// reads live reserve balance from redis first (degrading cleanly on redis error) and falls back to postgres
+export async function fetchInsuranceFundBalance(
+  deps: InsuranceFundDeps = defaultInsuranceFundDeps,
+): Promise<string> {
+  try {
+    const raw = await deps.readRedisBalance();
+    const parsed = safeJsonParse<{ available_bal?: string | number }>(raw);
+    if (parsed?.available_bal !== undefined) {
+      return String(parsed.available_bal);
+    }
+  } catch (err) {
+    console.warn(
+      "[Backend] Redis insurance fund lookup failed, falling back to Postgres:",
+      err,
+    );
   }
+
+  const dbAvail = await deps.readDbBalance();
+  return dbAvail ?? "0";
 }

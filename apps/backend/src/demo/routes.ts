@@ -1,7 +1,11 @@
 import { Router } from "express";
-import { sendError } from "../http";
+import { sendError, trySendKnownHttpError } from "../http";
 import { createRateLimitMiddleware } from "../middleware/rateLimit";
-import { createDemoAccountSession, demoRateLimiter } from "./service";
+import {
+	DemoInitError,
+	createDemoAccountSession,
+	demoRateLimiter,
+} from "./service";
 
 export const demoRouter = Router();
 
@@ -16,11 +20,15 @@ demoRouter.post("/demo-login", demoLoginRateLimit, async (_req, res) => {
 		const session = await createDemoAccountSession();
 		return res.status(201).json(session);
 	} catch (err) {
-		console.error("[Demo Login Error]", err);
-		return sendError(
-			res,
-			503,
-			"Demo trading session could not be initialized right now.",
-		);
+		if (trySendKnownHttpError(res, err)) return;
+		if (err instanceof DemoInitError) {
+			console.error("[Demo Login Error]", err);
+			return sendError(
+				res,
+				503,
+				"Demo trading session could not be initialized right now.",
+			);
+		}
+		throw err;
 	}
 });

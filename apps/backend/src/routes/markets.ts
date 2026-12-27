@@ -7,11 +7,7 @@ import {
   type DepthSnapshotPayload,
 } from "common";
 import { sendError } from "../http";
-import {
-  type EngineLoopbackReply,
-  isLoopbackRejected,
-  loopback,
-} from "../services/loopback";
+import { dispatchLoopback } from "../services/loopback";
 import { adminMiddleware } from "../middleware/auth";
 import {
   adminActionRateLimit,
@@ -29,23 +25,24 @@ import {
   normalizeCandleRows,
 } from "../services/marketStats";
 import {
-  parseQueryString,
   validateCandlesQuery,
   validateCreateMarketBody,
+  validateMarketTargetQuery,
   validateRecentTradesQuery,
 } from "../validation";
 
 export const marketRouter = Router();
 
-async function resolveMarketIdOrSendError(
-  res: Parameters<typeof sendError>[0],
+async function resolveMarketId(
   marketId: string,
   symbol: string,
-): Promise<string | null> {
-  if (marketId) return marketId;
+): Promise<
+  | { ok: true; marketId: string }
+  | { ok: false; status: number; message: string }
+> {
+  if (marketId) return { ok: true, marketId };
   if (!symbol) {
-    sendError(res, 400, "marketId or symbol is required");
-    return null;
+    return { ok: false, status: 400, message: "marketId or symbol is required" };
   }
 
   const market = await prisma.market.findUnique({
@@ -53,10 +50,9 @@ async function resolveMarketIdOrSendError(
     select: { id: true },
   });
   if (!market) {
-    res.status(404).json({ success: false, message: "Market not found" });
-    return null;
+    return { ok: false, status: 404, message: "Market not found" };
   }
-  return market.id;
+  return { ok: true, marketId: market.id };
 }
 
 // public dashboard endpoint showing live exchange reserve balance
@@ -73,25 +69,19 @@ marketRouter.get("/insurance-fund", marketReadRateLimit, async (_req, res) => {
 
 // reads L2 depth directly from redis so orderbook polls never touch the matching stream
 marketRouter.get("/market/depth", marketReadRateLimit, async (req, res) => {
-  const hasInvalidQueryParam = [
-    req.query.marketId,
-    req.query.id,
-    req.query.symbol,
-  ].some((val) => val !== undefined && typeof val !== "string");
-
-  if (hasInvalidQueryParam) {
-    return res.status(400).json({
-      success: false,
-      message: "Invalid query parameter",
-    });
+  const parsed = validateMarketTargetQuery(req.query);
+  if (!parsed.ok) {
+    return sendError(res, parsed.status, parsed.message);
   }
 
-  const targetMarketId = await resolveMarketIdOrSendError(
-    res,
-    parseQueryString(req.query.marketId) || parseQueryString(req.query.id),
-    parseQueryString(req.query.symbol),
+  const resolved = await resolveMarketId(
+    parsed.data.marketId,
+    parsed.data.symbol,
   );
-  if (!targetMarketId) return;
+  if (!resolved.ok) {
+    return sendError(res, resolved.status, resolved.message);
+  }
+  const targetMarketId = resolved.marketId;
 
   const rawDepth = await redisClient.hGet(
     redisHashKeys.marketDepth(targetMarketId),
@@ -125,12 +115,14 @@ marketRouter.get("/market/candles", marketReadRateLimit, async (req, res) => {
     return sendError(res, parsed.status, parsed.message);
   }
 
-  const targetMarketId = await resolveMarketIdOrSendError(
-    res,
+  const resolved = await resolveMarketId(
     parsed.data.marketId,
     parsed.data.symbol,
   );
-  if (!targetMarketId) return;
+  if (!resolved.ok) {
+    return sendError(res, resolved.status, resolved.message);
+  }
+  const targetMarketId = resolved.marketId;
 
   const { bucketSeconds, limit } = parsed.data;
 
@@ -179,12 +171,14 @@ marketRouter.get("/market/trades", marketReadRateLimit, async (req, res) => {
     return sendError(res, parsed.status, parsed.message);
   }
 
-  const targetMarketId = await resolveMarketIdOrSendError(
-    res,
+  const resolved = await resolveMarketId(
     parsed.data.marketId,
     parsed.data.symbol,
   );
-  if (!targetMarketId) return;
+  if (!resolved.ok) {
+    return sendError(res, resolved.status, resolved.message);
+  }
+  const targetMarketId = resolved.marketId;
 
   const fills = await prisma.fill.findMany({
     where: { marketId: targetMarketId },
@@ -354,9 +348,9 @@ marketRouter.post(
     return sendError(res, 409, "Market already exists");
   }
 
-  let engineReply: EngineLoopbackReply;
-  try {
-    engineReply = await loopback({
+  const rpc = await dispatchLoopback(
+    res,
+    {
       messageType: "CREATE_MARKET",
       marketId: createdMarket.id,
       imgUrl: createdMarket.imgUrl || "",
@@ -365,24 +359,18 @@ marketRouter.post(
       tickSize: createdMarket.tickSize,
       stepSize: createdMarket.stepSize,
       baseToken,
-    });
-  } catch (err) {
-    await rollbackCreatedMarket(createdMarket.id, "loopback error");
-    throw err;
-  }
-
-  if (isLoopbackRejected(engineReply)) {
-    await rollbackCreatedMarket(createdMarket.id, "engine rejected");
-    return sendError(
-      res,
-      400,
-      engineReply.error || "Engine rejected market creation",
-    );
-  }
+    },
+    {
+      defaultRejectionMessage: "Engine rejected market creation",
+      onFailure: () =>
+        rollbackCreatedMarket(createdMarket.id, "engine unavailable or rejected"),
+    },
+  );
+  if (!rpc.ok) return;
 
   return res.json({
     id: createdMarket.id,
     message: " well the market request has arrived as  ",
-    engineStatus: engineReply,
+    engineStatus: rpc.data,
   });
 });
