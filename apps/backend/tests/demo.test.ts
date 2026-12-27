@@ -7,10 +7,15 @@ import {
 import {
 	checkDemoRateLimit,
 	clearDemoRateLimits,
+	createDemoLoginHandler,
+} from "../src/demo/routes";
+import {
+	DemoInitError,
 	createDemoAccountSession,
 	isDemoExpired,
 	sweepExpiredDemoUsers,
 } from "../src/demo/service";
+import { LoopbackOverloadError } from "../src/services/loopback";
 
 describe("isolated backend demo service", () => {
 	afterEach(() => {
@@ -82,8 +87,65 @@ describe("isolated backend demo service", () => {
 					error: "ENGINE_DOWN",
 				}),
 			}),
-		).rejects.toThrow("ENGINE_DOWN");
+		).rejects.toThrow(DemoInitError);
 		expect(rolledBackId).toBe("u-demo-fail");
+	});
+
+	it("preserves LoopbackOverloadError Retry-After and maps DemoInitError vs bugs cleanly in demo-login handler", async () => {
+		const overloadHeaders: Record<string, string> = {};
+		let overloadStatus = 200;
+		let overloadBody: unknown;
+		const overloadRes = {
+			setHeader(k: string, v: string) {
+				overloadHeaders[k] = v;
+			},
+			status(code: number) {
+				overloadStatus = code;
+				return this;
+			},
+			json(payload: unknown) {
+				overloadBody = payload;
+				return this;
+			},
+		} as unknown as import("express").Response;
+
+		await createDemoLoginHandler(async () => {
+			throw new LoopbackOverloadError();
+		})({} as import("express").Request, overloadRes);
+		expect(overloadStatus).toBe(503);
+		expect(overloadHeaders["Retry-After"]).toBe("1");
+		expect(overloadBody).toEqual({
+			message: "Exchange engine is busy. Please retry shortly.",
+		});
+
+		let initStatus = 200;
+		let initBody: unknown;
+		const initRes = {
+			status(code: number) {
+				initStatus = code;
+				return this;
+			},
+			json(payload: unknown) {
+				initBody = payload;
+				return this;
+			},
+		} as unknown as import("express").Response;
+		await createDemoLoginHandler(async () => {
+			throw new DemoInitError("ON_RAMP_REJECTED", { cause: "bad" });
+		})({} as import("express").Request, initRes);
+		expect(initStatus).toBe(503);
+		expect(initBody).toEqual({
+			message: "Demo trading session could not be initialized right now.",
+		});
+
+		await expect(
+			createDemoLoginHandler(async () => {
+				throw new Error("DB crashed");
+			})(
+				{} as import("express").Request,
+				{} as import("express").Response,
+			),
+		).rejects.toThrow("DB crashed");
 	});
 
 	it("enqueues PURGE_DEMO_USER only for expired demo users when queue is open", async () => {

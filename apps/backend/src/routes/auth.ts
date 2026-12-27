@@ -4,7 +4,7 @@ import { isPrismaUniqueError, prisma } from "db";
 import { Router, type Response } from "express";
 import jwt from "jsonwebtoken";
 import { getJwtSecret } from "../config";
-import { isDemoExpired } from "../demo/service";
+import { isDemoExpired } from "../demo/config";
 // [/DEMO]
 import { sendError } from "../http";
 import { authMiddleware } from "../middleware/auth";

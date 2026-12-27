@@ -18,6 +18,7 @@ import {
   getRedisUrl,
 } from "../src/config";
 import {
+  LoopbackTimeoutError,
   dispatchLoopback,
   drainLoopback,
   getInstanceId,
@@ -26,21 +27,27 @@ import {
   isLoopbackRejected,
   loopback,
   loopbackClient,
+  resetLoopbackShutdownState,
 } from "../src/services/loopback";
+import { sendUnexpectedError } from "../src/http";
 import {
   adminMiddleware,
   authMiddleware,
   requireUserId,
+  verifyJwtFromRequest,
 } from "../src/middleware/auth";
+import { isExemptBotRequest } from "../src/middleware/rateLimit";
 import { resolveMeSession } from "../src/routes/auth";
 import { evaluateHealth } from "../src/routes/health";
 import { mapCancelRejectionStatus } from "../src/routes/orders";
 import {
   computeMarket24hStats,
   computePriceChangePercent24h,
+  fetchInsuranceFundBalance,
   formatRecentTradeRows,
   normalizeCandleRows,
 } from "../src/services/marketStats";
+import { safeJsonParse } from "../src/services/redis";
 import {
   parseQueryString,
   validateCancelOrderInput,
@@ -48,6 +55,7 @@ import {
   validateCreateMarketBody,
   validateCreateOrderBody,
   validateExitPositionBody,
+  validateMarketTargetQuery,
   validateRecentTradesQuery,
 } from "../src/validation";
 
@@ -222,6 +230,21 @@ describe("apps/backend validation", () => {
       },
     });
 
+    expect(
+      validateMarketTargetQuery({ id: "  mkt-depth  " }),
+    ).toEqual({
+      ok: true,
+      data: { marketId: "mkt-depth", symbol: "" },
+    });
+    expect(validateMarketTargetQuery({ marketId: ["a"] })).toMatchObject({
+      ok: false,
+      status: 400,
+    });
+    expect(validateMarketTargetQuery({})).toMatchObject({
+      ok: false,
+      status: 400,
+    });
+
     expect(parseQueryString(["BTC"])).toBe("");
     expect(parseQueryString("  BTC_USDC  ")).toBe("BTC_USDC");
   });
@@ -353,6 +376,22 @@ describe("apps/backend auth middleware", () => {
     }) as NextFunction);
     expect(nextCalled).toBe(true);
     expect(reqValid.userId).toBe("user-123");
+
+    // Verify per-request JWT verification is cached across rate-limiter + authMiddleware.
+    const verifySpy = spyOn(jwt, "verify");
+    try {
+      const cachedReq = {
+        headers: { authorization: `Bearer ${validToken}` },
+      } as unknown as Request;
+      expect(isExemptBotRequest(cachedReq)).toBe(false);
+      expect(verifyJwtFromRequest(cachedReq)).toBe("user-123");
+      const mockCached = createMockResponse();
+      authMiddleware(cachedReq, mockCached.res, (() => {}) as NextFunction);
+      expect(cachedReq.userId).toBe("user-123");
+      expect(verifySpy).toHaveBeenCalledTimes(1);
+    } finally {
+      verifySpy.mockRestore();
+    }
 
     for (const headers of [
       { token: numericClaim },
@@ -684,5 +723,100 @@ describe("backend health check", () => {
       postgres: "up",
       redis: "down",
     });
+  });
+});
+
+describe("backend boundary safety & error mapping", () => {
+  let xAddSpy: ReturnType<typeof spyOn> | null = null;
+
+  afterEach(() => {
+    xAddSpy?.mockRestore();
+    xAddSpy = null;
+  });
+
+  it("rejects non-object JSON values in safeJsonParse and enforces shape guards", () => {
+    expect(safeJsonParse('{"available_bal":"10"}')).toEqual({
+      available_bal: "10",
+    });
+    expect(safeJsonParse("123")).toBeNull();
+    expect(safeJsonParse("true")).toBeNull();
+    expect(safeJsonParse("null")).toBeNull();
+    expect(safeJsonParse("[1,2,3]")).toBeNull();
+    expect(
+      safeJsonParse(
+        '{"available_bal":10}',
+        (o) => typeof o.available_bal === "string",
+      ),
+    ).toBeNull();
+  });
+
+  it("falls back to Postgres on Redis failure in fetchInsuranceFundBalance without swallowing DB failures", async () => {
+    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const fallback = await fetchInsuranceFundBalance({
+        readRedisBalance: async () => {
+          throw new Error("Redis down");
+        },
+        readDbBalance: async () => "42.5",
+      });
+      expect(fallback).toBe("42.5");
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+
+    await expect(
+      fetchInsuranceFundBalance({
+        readRedisBalance: async () => null,
+        readDbBalance: async () => {
+          throw new Error("Postgres offline");
+        },
+      }),
+    ).rejects.toThrow("Postgres offline");
+  });
+
+  it("maps LoopbackTimeoutError to HTTP 504 and invokes onFailure before responding", async () => {
+    resetLoopbackShutdownState();
+    xAddSpy = spyOn(loopbackClient, "xAdd").mockImplementation(
+      () => new Promise<string>(() => {}),
+    );
+    await expect(
+      loopback({ messageType: "ON_RAMP", userId: "u1", amount: "10" }, 15),
+    ).rejects.toBeInstanceOf(LoopbackTimeoutError);
+
+    const mock = createMockResponse();
+    sendUnexpectedError(mock.res, new LoopbackTimeoutError("id-1", 100));
+    expect(mock.getStatus()).toBe(504);
+
+    let rolledBack = false;
+    xAddSpy.mockRestore();
+    xAddSpy = spyOn(loopbackClient, "xAdd").mockImplementation(
+      async (_stream, _id, fields) => {
+        const id = (fields as { loopbackId: string }).loopbackId;
+        queueMicrotask(() => {
+          handleLoopbackMessage(
+            JSON.stringify({
+              loopbackId: id,
+              status: "REJECTED",
+              error: "MARKET_ALREADY_EXISTS",
+            }),
+          );
+        });
+        return "1-0";
+      },
+    );
+    const rejMock = createMockResponse();
+    const res = await dispatchLoopback(
+      rejMock.res,
+      { messageType: "ON_RAMP", userId: "u1", amount: "1" },
+      {
+        onFailure: async () => {
+          rolledBack = true;
+        },
+      },
+    );
+    expect(res).toEqual({ ok: false });
+    expect(rolledBack).toBe(true);
+    expect(rejMock.getStatus()).toBe(400);
   });
 });

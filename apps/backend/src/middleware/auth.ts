@@ -10,6 +10,11 @@ const EXPECTED_JWT_ERRORS = new Set([
   "NotBeforeError",
 ]);
 
+const verifiedJwtCache = new WeakMap<
+  Request,
+  { token: string; userId: string | null }
+>();
+
 function getStringHeader(req: Request, name: string): string {
   const value = req.headers[name];
   return typeof value === "string" ? value : "";
@@ -33,7 +38,7 @@ function constantTimeMatches(candidate: string, expected: string): boolean {
   return timingSafeEqual(candidateDigest, expectedDigest);
 }
 
-// extracts userId from request JWT headers without throwing when absent or invalid
+// extracts userId from request JWT headers once per request (cached by request+token)
 export function verifyJwtFromRequest(req: Request): string | null {
   // accept both custom token header and standard Bearer authorization
   const authHeader = getStringHeader(req, "authorization").trim();
@@ -43,11 +48,19 @@ export function verifyJwtFromRequest(req: Request): string | null {
 
   if (!token) return null;
 
-  const decoded = verifyJwtToken(token, getJwtSecret());
-  if (typeof decoded?.userId === "string" && decoded.userId.trim() !== "") {
-    return decoded.userId;
+  const cached = verifiedJwtCache.get(req);
+  if (cached && cached.token === token) {
+    return cached.userId;
   }
-  return null;
+
+  const decoded = verifyJwtToken(token, getJwtSecret());
+  const userId =
+    typeof decoded?.userId === "string" && decoded.userId.trim() !== ""
+      ? decoded.userId
+      : null;
+
+  verifiedJwtCache.set(req, { token, userId });
+  return userId;
 }
 
 export function authMiddleware(

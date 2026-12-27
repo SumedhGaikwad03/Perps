@@ -3,7 +3,6 @@ import type { toEngine } from "common";
 import { prisma } from "db";
 import jwt from "jsonwebtoken";
 import { ENGINE_STREAM_KEY, getJwtSecret } from "../config";
-import { createFixedWindowLimiter } from "../middleware/rateLimit";
 import {
   type EngineLoopbackReply,
   isLoopbackRejected,
@@ -15,13 +14,12 @@ import {
 	DEMO_CLEANUP_INTERVAL_MS,
 	DEMO_INITIAL_MARGIN,
 	DEMO_JWT_EXPIRES_IN,
-	DEMO_RATE_LIMIT_MAX,
-	DEMO_RATE_LIMIT_MAX_BUCKETS,
-	DEMO_RATE_LIMIT_WINDOW_MS,
 	DEMO_TTL_MS,
 	DEMO_USER_PREFIX,
-	isDemoUsername,
+	isDemoExpired,
 } from "./config";
+
+export { isDemoExpired };
 
 export class DemoInitError extends Error {
 	constructor(message: string, options?: { cause?: unknown }) {
@@ -30,38 +28,8 @@ export class DemoInitError extends Error {
 	}
 }
 
-export const demoRateLimiter = createFixedWindowLimiter({
-	maxRequests: DEMO_RATE_LIMIT_MAX,
-	windowMs: DEMO_RATE_LIMIT_WINDOW_MS,
-	maxBuckets: DEMO_RATE_LIMIT_MAX_BUCKETS,
-});
-
 let cleanupTimer: ReturnType<typeof setInterval> | null = null;
 let isSweepRunning = false;
-
-export function clearDemoRateLimits(): void {
-	demoRateLimiter.clear();
-}
-
-export function isDemoExpired(
-	username: string,
-	createdAt: Date,
-	nowMs = Date.now(),
-): boolean {
-	if (!isDemoUsername(username)) return false;
-	return nowMs - createdAt.getTime() >= DEMO_TTL_MS;
-}
-
-export function checkDemoRateLimit(
-	clientKey: string,
-	nowMs = Date.now(),
-): { allowed: boolean; retryAfterSec: number } {
-	const result = demoRateLimiter.consume(clientKey, nowMs);
-	return {
-		allowed: result.allowed,
-		retryAfterSec: result.retryAfterSec,
-	};
-}
 
 export function buildDemoUsername(): string {
 	return `${DEMO_USER_PREFIX}${randomUUIDv7().replace(/-/g, "").slice(0, 12)}`;
