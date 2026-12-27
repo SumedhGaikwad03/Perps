@@ -51,11 +51,10 @@ sequenceDiagram
     WS-->>User: Broadcast updated depth, trades, and user balance/order update
 
     Note over Engine,Backend: 5. Loopback Resolution
-    Engine->>Redis: xAdd 'to-backend' { loopbackId, status: "SUCCESS", data }
+    Engine->>Redis: publish pub:backend:instanceId { loopbackId, status: "SUCCESS", data }
     Engine->>Redis: xAck 'engine' entry.id
-    Redis->>Backend: xReadGroup from 'to-backend' (Consumer: backend-instance-one)
+    Redis-->>Backend: Deliver pub:backend:instanceId message
     Backend->>Backend: Resolve deferred Promise for loopbackId
-    Backend->>Redis: xAck 'to-backend' entry.id
     Backend-->>User: HTTP 200 { orderId, message, result }
 
     Note over Engine,Postgres: 6. Asynchronous Persistence Path
@@ -94,8 +93,7 @@ To ensure seamless coordination and prevent missing dependencies, services must 
 
 ### Step 4: Gateways (`apps/backend` and `apps/ws`)
 * **`apps/backend`**:
-  - Connects to Redis and initializes consumer group `backend-consumer-group` on stream `to-backend`.
-  - Spawns background consumer loop for resolving loopback promises.
+  - Connects to Redis (`loopbackClient` + `subscriber`) and subscribes to per-instance Pub/Sub channel `pub:backend:<instanceId>` for loopback replies.
   - Binds HTTP server to port 3000.
 * **`apps/ws`**:
   - Connects to Redis Pub/Sub client and reader client.

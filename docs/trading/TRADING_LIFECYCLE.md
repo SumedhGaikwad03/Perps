@@ -46,7 +46,7 @@ sequenceDiagram
     Engine->>RedisMirror: hSet market:BTC_USDC:depth
     Engine->>RedisMirror: publish pub:depth:BTC_USDC
     
-    Engine->>REST: xAdd 'to-backend' { loopbackId, status: "SUCCESS", data }
+    Engine->>REST: publish pub:backend:<instanceId> { loopbackId, status: "SUCCESS", data }
     Engine->>RedisStreams: xAck 'engine'
     
     REST->>Trader: HTTP 200 { orderId, message, result }

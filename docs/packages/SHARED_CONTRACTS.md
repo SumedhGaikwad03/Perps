@@ -91,8 +91,8 @@ interface EngineStreamRecord {
   payload: string;    // Stringified toEngine JSON
 }
 
-// Entry in Redis Stream 'to-backend'
-interface BackendStreamRecord {
+// Published on Pub/Sub channel 'pub:backend:<instanceId>'
+interface EngineResponsePayload {
   loopbackId: string;
   status: "SUCCESS" | "REJECTED" | "ERROR";
   data?: string;      // Stringified JSON

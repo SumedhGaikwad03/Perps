@@ -9,7 +9,6 @@ This document details all event topics, stream keys, and Redis channels in the P
 | Stream Key | Consumer Group | Worker Name | Message Shape | Producer | Consumer |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`engine`** | `engine-consumer-group` | `engine-worker-1` | `{ loopbackId: string, payload: toEngine }` | `apps/backend` | `apps/engine` |
-| **`to-backend`** | `backend-consumer-group` | `backend-instance-one` | `{ loopbackId: string, status: string, data?: string, error?: string }` | `apps/engine` | `apps/backend` |
 | **`db-events`** | `db-consumer-group` | `db-worker-1` | `{ eventType: string, payload: string }` | `apps/engine` | `apps/db-events` |
 
 ---
@@ -18,6 +17,7 @@ This document details all event topics, stream keys, and Redis channels in the P
 
 | Channel Pattern | Payload Type | Purpose | Publisher | Subscriber |
 | :--- | :--- | :--- | :--- | :--- |
+| **`pub:backend:${instanceId}`** | `EngineResponsePayload` JSON | Per-instance loopback execution replies (`loopbackId`, `status`, `data`, `error`) | `apps/engine` | `apps/backend` |
 | **`pub:depth:${marketId}`** | L2 Orderbook Depth Snapshot | Broadcasts updated top-50 bids/asks and last traded price | `apps/engine` | `apps/ws` |
 | **`pub:depth:${symbol}`** | L2 Orderbook Depth Snapshot | Symbol-aliased depth broadcast (e.g. `pub:depth:BTC_USDC`) | `apps/engine` | `apps/ws` |
 | **`pub:trades:${marketId}`** | Execution Fill Array | Broadcasts public trade prints to trade tape | `apps/engine` | `apps/ws` |

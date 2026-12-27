@@ -58,12 +58,10 @@ Perps/
 │   │   ├── src/services/      # Axios API client & WebSocket manager
 │   │   └── src/stores/        # Zustand stores (Auth, Market, User)
 │   │
-│   └── docs/                  # Next.js Documentation App Scaffold
+│   └── bots/                  # Market-maker and retail taker liquidity bots
 │
 └── packages/
-    ├── common/                # Shared Types, Unions, and Event Contracts
+    ├── common/                # Shared Types, Unions, Rate-Limit Helpers, and Contracts
     ├── db/                    # Prisma 7 Schema, Migrations, Adapter Client
-    ├── eslint-config/         # Standardized ESLint presets
-    ├── typescript-config/     # Standardized tsconfig compiler presets
-    └── ui/                    # Shared React UI components (button, card, code)
+    └── typescript-config/     # Shared Bun/TypeScript compiler presets
 ```

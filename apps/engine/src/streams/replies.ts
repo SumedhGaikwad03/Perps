@@ -32,7 +32,7 @@ export async function ackStreamEntry(
   await clientRead.xAck(STREAM_KEY, ENGINE_GROUP, streamEntryId);
 }
 
-// Replies to `to-backend` and acknowledges the consumed engine stream entry together.
+// Publishes execution reply to `pub:backend:<instanceId>` and acknowledges the consumed engine stream entry together.
 export async function replyAndAck(
   clientRead: EngineAckClient,
   streamEntryId: string,

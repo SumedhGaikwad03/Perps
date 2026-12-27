@@ -13,7 +13,6 @@
   "devDependencies": {
     "@repo/typescript-config": "workspace:*",
     "@types/bun": "latest",
-    "@types/ws": "^8.18.2",
     "common": "workspace:*"
   },
   "peerDependencies": {
@@ -22,7 +21,6 @@
   "dependencies": {
     "db": "workspace:*",
     "decimal.js": "^10.6.0",
-    "redis": "^6.3.0",
-    "ws": "^8.22.1"
+    "redis": "^6.3.0"
   }
 }

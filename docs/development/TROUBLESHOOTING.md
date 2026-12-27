@@ -10,16 +10,15 @@ This document provides diagnosis and resolution procedures for common issues enc
 Console log displays:
 `[Engine Consumer Error]: NOGROUP No such key 'engine' or consumer group 'engine-consumer-group'`
 Or:
-`[Backend Consumer Error]: NOGROUP No such key 'to-backend'`
+`[db-worker] Unexpected stream loop error: NOGROUP No such key 'db-events'`
 
 ### Root Cause:
 Occurs if Redis was restarted, flushed (`FLUSHALL`), or if consumer loops attempted to read from streams before the stream keys or consumer groups were initialized.
 
 ### Resolution:
-All consumer loops in `apps/backend/loopback.ts`, `apps/engine/src/streams/consumer.ts`, and `apps/db-events/index.ts` include automatic `NOGROUP` error recovery logic that catches this error and automatically calls `xGroupCreate(..., { MKSTREAM: true })`. If manual recreation is required via CLI:
+Consumer loops in `apps/engine/src/streams/consumer.ts` and `apps/db-events/index.ts` catch `NOGROUP` and recreate groups automatically via `xGroupCreate(..., { MKSTREAM: true })`. If manual recreation is required via CLI:
 ```bash
 redis-cli XGROUP CREATE engine engine-consumer-group 0 MKSTREAM
-redis-cli XGROUP CREATE to-backend backend-consumer-group 0 MKSTREAM
 redis-cli XGROUP CREATE db-events db-consumer-group 0 MKSTREAM
 ```
 
@@ -58,15 +57,7 @@ In an illiquid market with an empty orderbook, a Market order has no resting mak
 ## 4. Port Conflict on Port 3000
 
 ### Symptom:
-`apps/backend` or `apps/docs` fails with `EADDRINUSE: address already in use 0.0.0.0:3000`.
-
-### Root Cause:
-Both `apps/backend` and `apps/docs` default to port 3000 in standard Next.js / Bun environments.
+`apps/backend` fails with `EADDRINUSE: address already in use 0.0.0.0:3000`.
 
 ### Resolution:
-* `apps/backend` runs on port 3000 by default.
-* If running `apps/docs` simultaneously, specify an alternate port:
-  ```bash
-  cd apps/docs
-  bun dev --port 3002
-  ```
+* Set `PORT` in `.env` (defaults to `3000`) if another local process already occupies port 3000.

@@ -69,9 +69,9 @@ Entries in `engine` carry two top-level fields:
 
 ---
 
-## 2. Stream `to-backend` (Producer: `apps/engine` $\to$ Consumer: `apps/backend`)
+## 2. Loopback Reply Pub/Sub: `pub:backend:<instanceId>` (Producer: `apps/engine` $\to$ Consumer: `apps/backend`)
 
-Entries in `to-backend` contain:
+Messages published on `pub:backend:<instanceId>` contain:
 * `loopbackId`: Correlated UUIDv7.
 * `status`: `"SUCCESS"`, `"REJECTED"`, or `"ERROR"`.
 * `data`: Stringified JSON payload (if successful).
@@ -102,3 +102,4 @@ Entries in `db-events` contain:
 1. **`pub:depth:<marketId>` & `pub:depth:<symbol>`**: L2 orderbook snapshot emitted whenever depth changes.
 2. **`pub:trades:<marketId>` & `pub:trades:<symbol>`**: Trade print payload `{ type: "TRADE", marketId, fills: [...] }`.
 3. **`pub:user:<userId>`**: Private user events (balance updates, order cancellations, fills).
+4. **`pub:backend:<instanceId>`**: Per-backend-instance execution reply delivering loopback results back to waiting HTTP handlers.

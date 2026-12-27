@@ -22,7 +22,6 @@ This documentation suite is organized into modular directories reflecting the pl
 * [DB Events Worker (`apps/db-events`)](./applications/DB_EVENTS_WORKER.md): Redis Stream consumer group worker for PostgreSQL persistence.
 * [Web Frontend (`apps/web`)](./applications/WEB_FRONTEND.md): Vite + React + Tailwind trading terminal, Zustand stores, and TradingView charts.
 * [Integration Test Suite (`apps/tests`)](./applications/TESTING.md): 24-suite Bun E2E testing harness and test execution protocols.
-* [Documentation Portal (`apps/docs`)](./applications/DOCS_APPLICATION.md): Next.js documentation portal scaffold.
 
 ### 3. [API Documentation](./api/API_OVERVIEW.md)
 * [API Overview](./api/API_OVERVIEW.md): Base URLs, headers, auth conventions, and status codes.
@@ -45,7 +44,7 @@ This documentation suite is organized into modular directories reflecting the pl
 
 ### 5. [Infrastructure](./infrastructure/REDIS_ARCHITECTURE.md)
 * [Redis Architecture](./infrastructure/REDIS_ARCHITECTURE.md): Multi-role Redis deployment (Streams, Pub/Sub, In-Memory Hashes).
-* [Redis Events](./infrastructure/REDIS_EVENTS.md): Event payload schemas for `engine`, `to-backend`, `db-events`, and Pub/Sub topics.
+* [Redis Events](./infrastructure/REDIS_EVENTS.md): Event payload schemas for `engine`, `db-events`, and Pub/Sub topics (`pub:backend:*`, `pub:depth:*`, `pub:trades:*`, `pub:user:*`).
 * [Database Architecture](./infrastructure/DATABASE_ARCHITECTURE.md): PostgreSQL schema, Prisma 7 Client with `@prisma/adapter-pg`.
 * [Database Schema](./infrastructure/DATABASE_SCHEMA.md): Complete relational reference of `User`, `Market`, `Wallet`, `Position`, `Order`, and `Fill`.
 * [Data Persistence](./infrastructure/DATA_PERSISTENCE.md): Dual-state write path: low-latency in-memory state vs. asynchronous PostgreSQL persistence.

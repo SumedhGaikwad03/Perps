@@ -64,7 +64,7 @@ FUNCTION executeMatchingFunction(command, loopbackId, streamEntryId):
                  status = "CANCELLED"
     9. Emit TRADE_EXECUTED and ORDER_ACCEPTED to 'db-events'.
    10. Mirror updated depth to Redis Hashes and Pub/Sub.
-   11. Reply to backend via 'to-backend'.
+   11. Publish reply to backend via `pub:backend:<instanceId>`.
 ```
 
 ---

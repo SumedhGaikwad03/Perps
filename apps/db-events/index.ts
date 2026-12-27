@@ -105,7 +105,7 @@ async function runWorkerLoop(): Promise<void> {
         drainingPending = true;
         await Bun.sleep(RETRY_BACKOFF_MS);
       } else if (!drainingPending && lastAckedId) {
-        // PEL is empty, so trimming older entries strictly below lastAckedId is safe (redis@4.7 types threshold as number)
+        // PEL is empty, so trimming older entries strictly below lastAckedId is safe (redis types threshold as number)
         await redis.xTrim(
           STREAM_KEY,
           "MINID",

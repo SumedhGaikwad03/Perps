@@ -19,7 +19,6 @@ graph TD
     subgraph Redis_Instance ["Redis 7 Server"]
         subgraph Streams ["Redis Streams (At-least-once Durable Logs)"]
             StreamEngine["Stream: 'engine'<br/>Group: 'engine-consumer-group'"]
-            StreamToBackend["Stream: 'to-backend'<br/>Group: 'backend-consumer-group'"]
             StreamDBEvents["Stream: 'db-events'<br/>Group: 'db-consumer-group'"]
         end
 
@@ -31,6 +30,7 @@ graph TD
         end
 
         subgraph PubSub ["Pub/Sub Channels (Zero-Persistence Fanout)"]
+            PSBackend["pub:backend:{instanceId}"]
             PSDepth["pub:depth:{marketId}<br/>pub:depth:{symbol}"]
             PSTrades["pub:trades:{marketId}<br/>pub:trades:{symbol}"]
             PSUser["pub:user:{userId}"]
@@ -47,8 +47,6 @@ graph TD
     %% Stream flows
     BackendP -->|xAdd| StreamEngine
     StreamEngine -->|xReadGroup| EngineC
-    EngineP -->|xAdd| StreamToBackend
-    StreamToBackend -->|xReadGroup| BackendC
     EngineP -->|xAdd| StreamDBEvents
     StreamDBEvents -->|xReadGroup| DBWorker
 
@@ -59,6 +57,7 @@ graph TD
 
     %% Pub/Sub flows
     EngineP -->|publish| PubSub
+    PSBackend -->|subscribe| BackendC
     PubSub -->|subscribe / pSubscribe| WS
 ```
 
@@ -69,7 +68,6 @@ graph TD
 | Stream Key | Consumer Group | Consumer Name | Purpose | Producers | Consumers |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`engine`** | `engine-consumer-group` | `engine-worker-1` | Ingests trading and collateral commands from REST gateway | `apps/backend` | `apps/engine` |
-| **`to-backend`**| `backend-consumer-group`| `backend-instance-one`| Delivers matching outcomes back to HTTP loopback promises | `apps/engine` | `apps/backend` |
 | **`db-events`** | `db-consumer-group` | `db-worker-1` | Queue for durable PostgreSQL persistence (trades, orders, wallets) | `apps/engine` | `apps/db-events` |
 
 ### Stream Configuration & Safety:

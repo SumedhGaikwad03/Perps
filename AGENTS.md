@@ -37,9 +37,9 @@ Services are isolated processes and communicate exclusively through Redis:
 
 - **Redis Streams (reliable queues — `xAdd` / `xReadGroup` + `xAck`):**
   - `engine`: `apps/backend` → `apps/engine` commands (`CREATE_ORDER`, `CANCEL_ORDER`, `EXIT_POSITION`, `ON_RAMP`, `OFF_RAMP`, `CREATE_MARKET`)
-  - `to-backend`: `apps/engine` → `apps/backend` loopback responses (`loopbackId`)
   - `db-events`: `apps/engine` → `apps/db-events` async Postgres mutations (`WALLET_UPDATE`, `POSITION_UPDATED`, `POSITION_LIQUIDATED`, `POSITION_BANKRUPT`, etc.)
-- **Redis Pub/Sub (fire-and-forget live push):**
+- **Redis Pub/Sub (fire-and-forget live push & loopback replies):**
+  - `pub:backend:<instanceId>`: `apps/engine` → `apps/backend` per-instance loopback responses (`loopbackId`)
   - `pub:depth:<marketId|symbol>`, `pub:trades:<marketId|symbol>`, `pub:markPrice:<baseToken|symbol|marketId>`
   - `pub:user:<userId>` (private `USER_SNAPSHOT`, `WALLET_UPDATE`, `ORDER_UPDATE`, `ORDER_CANCELLED`)
 - **Redis Hashes & Keys (cached read snapshots + crash recovery):**
@@ -64,11 +64,11 @@ Services are isolated processes and communicate exclusively through Redis:
 
 ## 4. Inspection & Refactoring Standard
 
-When inspecting, auditing, modularizing, or cleaning up any folder or file in `Perps`, activate and follow the **`first-principles-audit`** skill ([SKILL.md](.agents/skills/first-principles-audit/SKILL.md)):
+When inspecting, auditing, modularizing, or cleaning up any folder or file in `Perps`, activate and follow the **`sumedhs-thinking`** skill ([SKILL.md](.agents/skills/sumedhs-thinking/SKILL.md)):
 
 - Always trace downstream callers and Redis/DB contracts (`git grep`) before renaming or deleting.
 - Question whether complex locks, caches, or async coordination can be **eliminated from first principles** instead of patched.
-- Keep `index.ts` files thin; separate config, types, pure math, state registries, and I/O.
+- Keep `index.ts` files thin; separate config (`config.ts`), types (`types.ts`), pure math, state registries, and I/O adapters.
 - Keep existing comments' direct, "why"-focused clarity; do not invent unverified behavior.
 
 ---

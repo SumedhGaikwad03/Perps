@@ -82,9 +82,12 @@ Follow these constraints strictly:
 - Do not sacrifice readability for cleverness.
 - Do not remove functionality, security, reliability, or necessary extensibility in the name of simplicity.
 - Do not assume every abstraction is bad; retain abstractions that provide genuine value.
-- Verify dependencies, callers, and cross-references before recommending file or module removal.
+- Verify dependencies, callers, and cross-references (`git grep -n "<symbol_or_key>" apps/ packages/`) before recommending file or module removal.
+- Map Perps cross-process contracts before refactoring: Streams (`engine`, `db-events`), Pub/Sub (`pub:depth:*`, `pub:trades:*`, `pub:markPrice:*`, `pub:user:*`, `pub:backend:*`), Hashes (`market:*:depth`, `market:*:markPrice`, `market:markPrices`, `user:*:balances`, `user:*:positions`, `user:*:open_orders`), and preserved wire strings (`"SUCESSS"`, `"FUNDING_INSOLVANCY"`, `"unsubscribe"`).
+- Prefer the monorepo's clean file boundaries (`config.ts`, `types.ts`, pure math, state registries, I/O adapters, thin `index.ts`), `Decimal` precision on financial math, and boundary `JSON.parse` error handling.
 - Clearly distinguish **verified problems** (backed by inspected files/references) from **potential improvements**.
 - Never make destructive changes without explicit authorization.
+- Verify edits from `Perps/` with `bun run check-types` (or per-service `bun run typecheck` / `bun test`).
 
 ---
 

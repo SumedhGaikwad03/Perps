@@ -84,20 +84,20 @@ File: [apps/backend/middleWare/authMiddleware.ts](file:///c:/Users/777su/Desktop
 
 ---
 
-## 4. Redis Stream Integration (`loopback.ts`)
+## 4. Redis Loopback Integration (`loopback.ts`)
 
-File: [apps/backend/loopback.ts](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/backend/loopback.ts)
+File: [apps/backend/src/services/loopback.ts](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/backend/src/services/loopback.ts)
 
-The backend maintains two Redis connections:
-1. `client`: Publishes commands to stream `engine`.
-2. `subscriber`: Consumes execution replies from stream `to-backend` in consumer group `backend-consumer-group`.
+The backend maintains two Redis connections for loopback RPC:
+1. `loopbackClient`: Publishes commands to stream `engine` (`xAdd`).
+2. `subscriber`: Listens on per-instance Pub/Sub channel `pub:backend:<instanceId>` for matching engine execution replies.
 
 When calling `loopback(message)`:
-1. A unique `loopbackId = randomUUIDv7()` is generated.
-2. A `DeferredPromise` is stored in `loopBackResolves.set(loopbackId, { resolve, reject, timer })`.
-3. The message is pushed to stream `engine`.
-4. A 10-second timer is armed. If the engine fails to reply within 10,000ms, the promise is rejected with a timeout error.
-5. When the engine replies on `to-backend`, the promise resolves, clears the timer, acknowledges the stream entry with `xAck`, and returns the payload to the Express route handler.
+1. Rejects immediately with `LoopbackOverloadError` (HTTP `503`) if `loopBackResolves.size >= MAX_PENDING_LOOPBACK` (`500`).
+2. A unique `loopbackId = "<instanceId>:<uuidv7>"` is generated and a 10-second timeout timer is armed before writing to Redis.
+3. A `DeferredPromise` is stored in `loopBackResolves.set(loopbackId, { resolve, reject, timer })`.
+4. The message is pushed to stream `engine`.
+5. When `apps/engine` finishes processing, it publishes the reply to `pub:backend:<instanceId>`, resolving the matching promise, clearing the timer, and returning the payload to the Express route handler.
 
 ---
 

@@ -30,14 +30,12 @@ Perps/
 │   ├── ws/                    # WebSocket streaming gateway
 │   ├── db-events/             # Redis-to-PostgreSQL persistence worker
 │   ├── tests/                 # 24-suite integration test harness
-│   ├── web/                   # Vite + React trading user interface
-│   └── docs/                  # Next.js documentation portal scaffold
+│   ├── bots/                  # Market-maker and retail taker liquidity bots
+│   └── web/                   # Vite + React trading user interface
 └── packages/
-    ├── common/                # Shared domain types, unions, and event schemas
+    ├── common/                # Shared domain types, rate-limit primitives, and event schemas
     ├── db/                    # Prisma 7 schema, PostgreSQL migrations, client
-    ├── eslint-config/         # Shared ESLint configuration presets
-    ├── typescript-config/     # Shared tsconfig.json compiler configurations
-    └── ui/                    # Shared React UI components (button, card, code)
+    └── typescript-config/     # Shared tsconfig.json presets
 ```
 
 ---
@@ -50,8 +48,6 @@ graph TD
         common["packages/common"]
         db["packages/db"]
         tsconfig["packages/typescript-config"]
-        eslint["packages/eslint-config"]
-        ui["packages/ui"]
     end
 
     subgraph apps ["Applications"]
@@ -59,9 +55,9 @@ graph TD
         engine["apps/engine"]
         ws["apps/ws"]
         dbevents["apps/db-events"]
+        bots["apps/bots"]
         tests["apps/tests"]
         web["apps/web"]
-        docs["apps/docs"]
     end
 
     %% Internal package dependencies
@@ -72,17 +68,15 @@ graph TD
     ws --> common
     dbevents --> common
     dbevents --> db
+    bots --> common
+    bots --> db
     tests --> common
     tests --> db
     web --> common
-    web --> ui
-    docs --> ui
 
     %% Config dependencies
     apps -.-> tsconfig
-    apps -.-> eslint
     packages -.-> tsconfig
-    packages -.-> eslint
 ```
 
 ### Shared Package Responsibilities:
@@ -123,7 +117,7 @@ The repository's task pipelines are configured in [turbo.json](file:///c:/Users/
 ```
 
 ### Pipeline Execution Behavior:
-* **`build`**: Topologically builds upstream dependencies first (`^build`). Passes `.env*` inputs and captures Next.js production output.
-* **`check-types`**: Runs `tsc --noEmit` across all 12 monorepo packages in dependency order to ensure 100% static type safety across package boundaries.
+* **`build`**: Topologically builds upstream dependencies first (`^build`). Passes `.env*` inputs and captures `apps/web/dist` production output.
+* **`check-types`**: Runs `check-types` / `tsc --noEmit` across monorepo packages in dependency order to ensure static type safety across package boundaries.
 * **`lint`**: Runs project linting rules across all workspaces.
 * **`dev`**: Configured as `cache: false` and `persistent: true` to support concurrent long-running daemons during local development.

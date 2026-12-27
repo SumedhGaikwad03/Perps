@@ -1,19 +1,11 @@
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
-import { TradingChart } from "./components/chart/TradingChart";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { BottomTabs } from "./components/layout/BottomTabs";
 import { Header } from "./components/layout/Header";
 import { MarketTickerBar } from "./components/layout/MarketTickerBar";
 import { StatusFooter } from "./components/layout/StatusFooter";
-import { MarketsPage } from "./components/markets/MarketsPage";
-import { ArchitectureModal } from "./components/modals/ArchitectureModal";
-import { AuthModal } from "./components/modals/AuthModal";
-import { CreateMarketModal } from "./components/modals/CreateMarketModal";
-import { DepositModal } from "./components/modals/DepositModal";
-import { WithdrawModal } from "./components/modals/WithdrawModal";
 import { OrderEntry } from "./components/order/OrderEntry";
 import { OrderbookLadder } from "./components/orderbook/OrderbookLadder";
-import { PortfolioPage } from "./components/portfolio/PortfolioPage";
 import { TradeTape } from "./components/trades/TradeTape";
 import { marketService } from "./services/api";
 import { wsStoreSync } from "./services/wsStoreSync";
@@ -21,6 +13,47 @@ import { useAuthStore } from "./stores/useAuthStore";
 import { useMarketStore } from "./stores/useMarketStore";
 import { useUserStore } from "./stores/useUserStore";
 import type { Market } from "./types";
+
+const TradingChart = lazy(() =>
+  import("./components/chart/TradingChart").then((m) => ({
+    default: m.TradingChart,
+  })),
+);
+const MarketsPage = lazy(() =>
+  import("./components/markets/MarketsPage").then((m) => ({
+    default: m.MarketsPage,
+  })),
+);
+const PortfolioPage = lazy(() =>
+  import("./components/portfolio/PortfolioPage").then((m) => ({
+    default: m.PortfolioPage,
+  })),
+);
+const AuthModal = lazy(() =>
+  import("./components/modals/AuthModal").then((m) => ({
+    default: m.AuthModal,
+  })),
+);
+const ArchitectureModal = lazy(() =>
+  import("./components/modals/ArchitectureModal").then((m) => ({
+    default: m.ArchitectureModal,
+  })),
+);
+const CreateMarketModal = lazy(() =>
+  import("./components/modals/CreateMarketModal").then((m) => ({
+    default: m.CreateMarketModal,
+  })),
+);
+const DepositModal = lazy(() =>
+  import("./components/modals/DepositModal").then((m) => ({
+    default: m.DepositModal,
+  })),
+);
+const WithdrawModal = lazy(() =>
+  import("./components/modals/WithdrawModal").then((m) => ({
+    default: m.WithdrawModal,
+  })),
+);
 
 function getPageFromPath(pathname: string): "live" | "markets" | "portfolio" {
   const p = pathname.toLowerCase();
@@ -173,16 +206,32 @@ export const App: React.FC = () => {
       />
 
       {currentPage === "markets" ? (
-        <MarketsPage
-          onSelectMarket={handleSelectMarket}
-          onOpenCreateMarket={() => setIsCreateMarketOpen(true)}
-        />
+        <Suspense
+          fallback={
+            <div className="flex flex-1 items-center justify-center bg-canvas text-xs text-slate-400">
+              Loading markets...
+            </div>
+          }
+        >
+          <MarketsPage
+            onSelectMarket={handleSelectMarket}
+            onOpenCreateMarket={() => setIsCreateMarketOpen(true)}
+          />
+        </Suspense>
       ) : currentPage === "portfolio" ? (
-        <PortfolioPage
-          onOpenDeposit={() => setIsDepositOpen(true)}
-          onOpenWithdraw={() => setIsWithdrawOpen(true)}
-          onNavigateToLive={(sym) => handleNavigate("live", sym)}
-        />
+        <Suspense
+          fallback={
+            <div className="flex flex-1 items-center justify-center bg-canvas text-xs text-slate-400">
+              Loading portfolio...
+            </div>
+          }
+        >
+          <PortfolioPage
+            onOpenDeposit={() => setIsDepositOpen(true)}
+            onOpenWithdraw={() => setIsWithdrawOpen(true)}
+            onNavigateToLive={(sym) => handleNavigate("live", sym)}
+          />
+        </Suspense>
       ) : (
         <div className="flex flex-1 flex-col min-h-0 overflow-hidden px-2 pb-2 pt-1 gap-2">
           <MarketTickerBar
@@ -223,7 +272,15 @@ export const App: React.FC = () => {
                 mobileSection === "chart" ? "flex h-[440px] sm:h-[500px]" : "hidden"
               } lg:flex lg:h-auto lg:flex-1 lg:min-w-0 lg:min-h-0 relative flex-col overflow-hidden rounded-xl border border-borderDark bg-panel`}
             >
-              <TradingChart />
+              <Suspense
+                fallback={
+                  <div className="flex flex-1 items-center justify-center bg-panel text-xs text-slate-400">
+                    Loading chart...
+                  </div>
+                }
+              >
+                <TradingChart />
+              </Suspense>
             </div>
 
             {/* Middle: Orderbook & Trades */}
@@ -305,26 +362,38 @@ export const App: React.FC = () => {
       />
 
       {/* Single Global Modal Host */}
-      <AuthModal isOpen={isAuthModalOpen} onClose={closeAuthModal} />
-      <ArchitectureModal
-        isOpen={isArchitectureOpen}
-        onClose={() => setIsArchitectureOpen(false)}
-        wsConnected={wsConnected}
-        insuranceFundBalance={insuranceFundBalance}
-      />
-      <CreateMarketModal
-        isOpen={isCreateMarketOpen}
-        onClose={() => setIsCreateMarketOpen(false)}
-        onMarketCreated={handleSelectMarket}
-      />
-      <DepositModal
-        isOpen={isDepositOpen}
-        onClose={() => setIsDepositOpen(false)}
-      />
-      <WithdrawModal
-        isOpen={isWithdrawOpen}
-        onClose={() => setIsWithdrawOpen(false)}
-      />
+      <Suspense fallback={null}>
+        {isAuthModalOpen && (
+          <AuthModal isOpen={isAuthModalOpen} onClose={closeAuthModal} />
+        )}
+        {isArchitectureOpen && (
+          <ArchitectureModal
+            isOpen={isArchitectureOpen}
+            onClose={() => setIsArchitectureOpen(false)}
+            wsConnected={wsConnected}
+            insuranceFundBalance={insuranceFundBalance}
+          />
+        )}
+        {isCreateMarketOpen && (
+          <CreateMarketModal
+            isOpen={isCreateMarketOpen}
+            onClose={() => setIsCreateMarketOpen(false)}
+            onMarketCreated={handleSelectMarket}
+          />
+        )}
+        {isDepositOpen && (
+          <DepositModal
+            isOpen={isDepositOpen}
+            onClose={() => setIsDepositOpen(false)}
+          />
+        )}
+        {isWithdrawOpen && (
+          <WithdrawModal
+            isOpen={isWithdrawOpen}
+            onClose={() => setIsWithdrawOpen(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

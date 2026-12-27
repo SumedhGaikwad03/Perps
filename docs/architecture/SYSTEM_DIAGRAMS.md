@@ -28,9 +28,9 @@ graph LR
     ViteUI -->|HTTP / JSON| Backend
     ViteUI <-->|WebSocket Frames| WS
     Backend -->|Database Queries| Postgres
-    Backend <-->|Streams: engine / to-backend| Redis
+    Backend <-->|Stream: engine & PubSub: pub:backend:*| Redis
     WS <-->|Pub/Sub & Depth Reader| Redis
-    Engine <-->|Streams: engine / to-backend / db-events| Redis
+    Engine <-->|Streams: engine / db-events & PubSub: pub:backend:*| Redis
     Engine <-->|Hashes: market:*:depth / user:*| Redis
     Engine <-->|Oracle Price Ticks| BinanceFeed
     Engine -.->|Boot State Hydration| Postgres
@@ -66,7 +66,7 @@ flowchart TD
     InsertResting --> MirrorDepth[Update Redis Hashes & pub:depth]
     Complete --> MirrorDepth
     CancelRemaining --> MirrorDepth
-    MirrorDepth --> ReplyLoopback[Reply to Backend via to-backend]
+    MirrorDepth --> ReplyLoopback[Publish Reply via pub:backend:instanceId]
 ```
 
 ---

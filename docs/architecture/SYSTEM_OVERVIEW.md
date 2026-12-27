@@ -34,7 +34,7 @@ flowchart TD
 
     subgraph Message_Bus["Redis Event Bus & In-Memory Mirrors"]
         StreamEngine["Stream: 'engine'"]
-        StreamToBackend["Stream: 'to-backend'"]
+        PubSubBackend["Pub/Sub: 'pub:backend:instanceId'"]
         StreamDBEvents["Stream: 'db-events'"]
         PubSubTopics["Pub/Sub: 'pub:depth:*', 'pub:trades:*', 'pub:user:*'"]
         MemoryMirrors["Hashes: market:*:depth, user:*:balances, user:*:positions, user:*:open_orders"]
@@ -57,12 +57,12 @@ flowchart TD
 
     %% Backend to Redis
     Backend -->|xAdd: Enqueue Command with loopbackId| StreamEngine
-    StreamToBackend -->|xReadGroup: Dequeue Response| Backend
+    PubSubBackend -->|Subscribe: Per-instance Loopback Reply| Backend
 
     %% Engine processing
     StreamEngine -->|xReadGroup: Consume Commands| Engine
     BinanceFeed -->|Mark Price Ticks| Engine
-    Engine -->|xAdd: Reply to Gateway| StreamToBackend
+    Engine -->|publish: Reply to Gateway| PubSubBackend
     Engine -->|xAdd: Emit Durability Events| StreamDBEvents
     Engine -->|hSet / hDel: State Mirroring| MemoryMirrors
     Engine -->|publish: Real-time broadcasts| PubSubTopics

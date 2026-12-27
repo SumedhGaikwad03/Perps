@@ -56,7 +56,8 @@ apps/engine/
 │   │   └── index.ts                   # State exports
 │   ├── streams/
 │   │   ├── consumer.ts                # Redis Stream consumer loop for 'engine'
-│   │   ├── publisher.ts               # Redis Stream publisher for 'to-backend' and 'db-events'
+│   │   ├── publisher.ts               # Redis Stream & Pub/Sub publisher for 'db-events' and mirrors
+│   │   ├── replies.ts                 # Publishes loopback replies to pub:backend:<instanceId> & xAck
 │   │   └── index.ts                   # Stream exports
 │   └── utils/
 │       ├── logger.ts                  # Colorized terminal logging utilities
