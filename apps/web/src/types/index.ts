@@ -1,15 +1,20 @@
-import type { OrderbookLevelTuple } from "common/ws";
+import {
+  DEFAULT_MMR,
+  type BaseToken,
+  type CandleBar,
+  type CandleInterval,
+  type OrderType,
+  type TimeInForce,
+  type orderSide,
+} from "common/trading";
+import type {
+  DepthSnapshotPayload,
+  OrderbookLevelTuple,
+  UserOpenOrderSnapshot,
+  UserPositionSnapshot,
+} from "common/ws";
 
-export type CandleInterval = "1m" | "5m" | "15m" | "1h" | "4h" | "1D";
-
-export interface CandleBar {
-  time: number;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume?: number;
-}
+export { DEFAULT_MMR, type CandleBar, type CandleInterval };
 
 export interface Market {
   id: string;
@@ -31,7 +36,7 @@ export interface Market {
 export interface CreateMarketInput {
   symbol: string;
   slug: string;
-  baseToken: "BTC" | "SOL" | "ETH";
+  baseToken: BaseToken;
   imgUrl?: string;
   tickSize?: string;
   stepSize?: string;
@@ -45,13 +50,10 @@ export interface CreateMarketResponse {
 
 export type OrderbookLevel = OrderbookLevelTuple;
 
-export interface OrderbookData {
-  bids: OrderbookLevel[];
-  asks: OrderbookLevel[];
-  lastTradedPrice?: string;
-  fundingRate?: string;
-  timestamp?: number;
-}
+export type OrderbookData = Pick<DepthSnapshotPayload, "bids" | "asks"> &
+  Partial<
+    Pick<DepthSnapshotPayload, "lastTradedPrice" | "fundingRate" | "timestamp">
+  >;
 
 export interface TradeFill {
   price: string;
@@ -62,46 +64,34 @@ export interface TradeFill {
   takerOrderId?: string;
 }
 
-export interface Position {
-  userId?: string;
-  marketId: string;
-  symbol?: string;
-  baseToken?: string;
-  side: "LONG" | "SHORT";
-  qty: string;
-  entryPrice: string;
-  margin: string;
-  leverage: string;
-  liquidationPrice?: string | null;
-  unrealizedPnl?: number;
-  roe?: number;
-}
+export type Position = Omit<
+  UserPositionSnapshot,
+  "userId" | "symbol" | "baseToken"
+> &
+  Partial<Pick<UserPositionSnapshot, "userId" | "symbol" | "baseToken">> & {
+    unrealizedPnl?: number;
+    roe?: number;
+  };
 
-export interface OpenOrder {
-  orderId: string;
-  marketId: string;
-  symbol?: string;
-  side: "BID" | "ASK";
+export type OpenOrder = Omit<
+  UserOpenOrderSnapshot,
+  "userId" | "side" | "price" | "orderType" | "reduceOnly" | "initialMargin"
+> & {
+  side: orderSide;
   price: string;
-  qty: string;
-  filledQty: string;
-  status: string;
-  orderType?: "LIMIT" | "MARKET";
-  timeInForce?: "GTC" | "IOC" | "FOK";
+  orderType?: OrderType;
   reduceOnly?: boolean;
-  lockedMargin?: string;
-  leverage?: string;
-  createdAt?: string | number;
-}
+  timeInForce?: TimeInForce;
+};
 
 export interface UserTradeHistoryItem {
   id: string;
   marketId: string;
   symbol: string;
   baseToken: string;
-  side: "BID" | "ASK";
+  side: orderSide;
   role: "MAKER" | "TAKER";
-  orderType: "LIMIT" | "MARKET";
+  orderType: OrderType;
   price: string;
   qty: string;
   fee: string;
@@ -112,9 +102,6 @@ export interface UserWallet {
   amountAvail: string;
   amountLocked: string;
 }
-
-// keep ui maintenance margin ratio matched with engine DefaultMrr (2.5%) bro
-export const DEFAULT_MMR = 0.025;
 
 export interface UserProfile {
   id: string;

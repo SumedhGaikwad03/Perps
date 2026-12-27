@@ -1,12 +1,16 @@
 import { safeDecimal } from "common/decimal";
 import {
+  CANDLE_INTERVAL_SECONDS,
   MAX_LEVERAGE,
   SUPPORTED_BASE_TOKEN,
   type BaseToken,
+  type CandleInterval,
   type OrderType,
   type TimeInForce,
   type orderSide,
 } from "common/trading";
+
+export { CANDLE_INTERVAL_SECONDS, type CandleInterval };
 
 export interface ValidatedCreateOrder {
   marketId: string;
@@ -27,17 +31,6 @@ export type ValidationResult<T> =
 export function parseQueryString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
-
-export const CANDLE_INTERVAL_SECONDS = {
-  "1m": 60,
-  "5m": 300,
-  "15m": 900,
-  "1h": 3600,
-  "4h": 14400,
-  "1D": 86400,
-} as const;
-
-export type CandleInterval = keyof typeof CANDLE_INTERVAL_SECONDS;
 
 function parseClampedQueryLimit(
   rawLimit: unknown,

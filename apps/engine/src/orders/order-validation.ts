@@ -3,6 +3,7 @@ import {
   MAX_LEVERAGE,
   clampZero,
   toDecimalOrZero,
+  type orderSide,
   type toEngine,
 } from "common";
 import { getSortedBookPrices } from "../state/orderbooks";
@@ -125,7 +126,7 @@ export function validateReduceOnlyOrder(
   position: Position | undefined,
   dCurrentQty: Decimal,
   dQty: Decimal,
-  side: "BID" | "ASK",
+  side: orderSide,
 ): OrderValidationResult {
   if (command.reduceOnly) {
     if (!position || dCurrentQty.lte(0)) {
@@ -174,11 +175,11 @@ export function calculateRequiredMargin(
 export function estimateMarketOrderMargin(
   book: OrderBook,
   userId: string,
-  side: "BID" | "ASK",
+  side: orderSide,
   dQty: Decimal,
   dLeverage: Decimal,
 ): Decimal {
-  const opposingSide: "BID" | "ASK" = side === "BID" ? "ASK" : "BID";
+  const opposingSide: orderSide = side === "BID" ? "ASK" : "BID";
   const opposingBook = side === "BID" ? book.asks : book.bids;
   const sortedPrices = getSortedBookPrices(book, opposingSide);
 

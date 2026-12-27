@@ -1,4 +1,9 @@
-import type { DbEventMessage, UserOpenOrderSnapshot } from "common";
+import type { DbEventMessage } from "common/db-events";
+import type {
+  UserBalanceSnapshot,
+  UserOpenOrderSnapshot,
+  UserPositionSnapshot,
+} from "common/ws";
 
 export interface EngineAckClient {
   xAck: (key: string, group: string, id: string) => Promise<unknown>;
@@ -62,10 +67,7 @@ export type MirroredOpenOrderInput = Omit<
 
 export type DbEventEntry = DbEventMessage;
 
-export interface UserBalance {
-  available_bal: string;
-  locked_bal: string;
-}
+export type UserBalance = UserBalanceSnapshot;
 
 export type OpenOrder = {
   userId: string;
@@ -96,14 +98,4 @@ export interface OrderBook {
   stepSize: string;
 }
 
-export interface Position {
-  userId: string;
-  marketId: string;
-  side: "LONG" | "SHORT";
-  qty: string;
-  baseToken: string;
-  entryPrice: string;
-  margin: string;
-  leverage: string;
-  liquidationPrice?: string | null;
-}
+export type Position = Omit<UserPositionSnapshot, "symbol">;

@@ -1,7 +1,7 @@
 import { prisma } from "db";
 import { Decimal, safeDecimal } from "common/decimal";
 import { REDIS_HASH_DATA_FIELD, redisHashKeys } from "common/redis";
-import { INSURANCE_FUND_USER_ID } from "common/trading";
+import { INSURANCE_FUND_USER_ID, type CandleBar } from "common/trading";
 import type { DepthSnapshotPayload } from "common/ws";
 import { redisClient, safeJsonParse } from "./redis";
 
@@ -20,14 +20,7 @@ export interface RawCandleRow {
   volume: number | string;
 }
 
-export interface NormalizedCandle {
-  time: number;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number;
-}
+export type NormalizedCandle = Required<CandleBar>;
 
 export function normalizeCandleRows(
   rows: ReadonlyArray<RawCandleRow>,

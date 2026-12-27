@@ -14,7 +14,7 @@ Prefer narrow subpaths over the root barrel so browser UI (`apps/web`), HTTP API
 | :--- | :--- | :--- |
 | `common/decimal` | `decimal.ts` | `Decimal`, `safeDecimal`, `toDecimalOrZero`, `clampZero` |
 | `common/errors` | `errors.ts` | `getErrorMessage` |
-| `common/trading` | `trading.ts` | `orderSide`, `OrderType`, `TimeInForce`, `SUPPORTED_BASE_TOKEN`, `BaseToken`, `MAX_LEVERAGE`, `INSURANCE_FUND_USER_ID`, `Tradefill` |
+| `common/trading` | `trading.ts` | `orderSide`, `OrderType`, `TimeInForce`, `SUPPORTED_BASE_TOKEN`, `BaseToken`, `MAX_LEVERAGE`, `DEFAULT_MMR`, `CANDLE_INTERVAL_SECONDS`, `CandleInterval`, `CandleBar`, `INSURANCE_FUND_USER_ID`, `Tradefill` |
 | `common/demo` | `demo.ts` | `DEMO_*`, `isDemoUsername`, `PurgeDemoUserCommand`, `DemoUserPurgedPayload` |
 | `common/engine` | `engine.ts` | `toEngine` (`ON_RAMP`, `OFF_RAMP`, `CREATE_ORDER`, `CANCEL_ORDER`, `EXIT_POSITION`, `CREATE_MARKET`, `MARK_PRICE_UPDATE`, `FUNDING_SAMPLE`, `SETTLE_FUNDING`, `PURGE_DEMO_USER`), `EngineResponseStatus`, `EngineResponsePayload` |
 | `common/db-events` | `db-events.ts` | `DbEventPayloadMap`, `dbEvent`, `DbEventMessage` (`TRADE_EXECUTED`, `ORDER_ACCEPTED`, `ORDER_CANCELLED`, `POSITION_UPDATED`, `WALLET_UPDATE`, `POSITION_LIQUIDATED`, `POSITION_BANKRUPT`, `DEMO_USER_PURGED`) |

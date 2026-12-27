@@ -22,9 +22,10 @@ export type OrderType = "LIMIT" | "MARKET";
 export const SUPPORTED_BASE_TOKEN = ["BTC", "SOL", "ETH"] as const;
 export type BaseToken = typeof SUPPORTED_BASE_TOKEN[number];
 export const MAX_LEVERAGE = 20 as const;
+export const DEFAULT_MMR = 0.025 as const;
 export const INSURANCE_FUND_USER_ID = "exchange_insurance_fund" as const;
 ```
-Also exports `Tradefill` shared across engine fills and trade persistence/WS payloads.
+Also exports `Tradefill`, `CANDLE_INTERVAL_SECONDS`, `CandleInterval`, and `CandleBar` shared across engine fills, backend candle endpoints, and frontend charts/WS payloads.
 
 ### 3. Matching Engine Commands & Replies (`common/engine`)
 [engine.ts](file:///c:/Users/777su/Desktop/Perps_Project/Perps/packages/common/engine.ts):

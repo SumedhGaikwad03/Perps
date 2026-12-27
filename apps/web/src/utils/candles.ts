@@ -1,13 +1,8 @@
+import { CANDLE_INTERVAL_SECONDS } from "common/trading";
 import type { CandleBar, CandleInterval } from "../types";
 
-export const TIMEFRAME_SECONDS: Record<CandleInterval, number> = {
-  "1m": 60,
-  "5m": 300,
-  "15m": 900,
-  "1h": 3600,
-  "4h": 14400,
-  "1D": 86400,
-};
+export const TIMEFRAME_SECONDS: Record<CandleInterval, number> =
+  CANDLE_INTERVAL_SECONDS;
 
 // normalizes backend candle payload into ascending finite OHLCV bars safe for Lightweight Charts
 export function formatCandleResponse(raw: unknown): CandleBar[] {

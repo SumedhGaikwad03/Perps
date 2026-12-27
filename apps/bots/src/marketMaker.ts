@@ -1,6 +1,7 @@
 import axios from "axios";
 import { safeDecimal } from "common/decimal";
 import { getErrorMessage } from "common/errors";
+import type { orderSide } from "common/trading";
 import {
 	type BotLiveState,
 	type ExchangeClient,
@@ -17,7 +18,7 @@ export interface ActiveQuote {
 // one planned level update (target order params plus optional old quote to cancel)
 export interface QuoteTask {
 	level: number;
-	side: "BID" | "ASK";
+	side: orderSide;
 	targetPrice: string;
 	targetQty: string;
 	oldQuote?: ActiveQuote;

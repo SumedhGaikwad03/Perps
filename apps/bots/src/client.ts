@@ -1,5 +1,11 @@
 import axios, { type AxiosInstance } from "axios";
 import { Decimal, safeDecimal } from "common/decimal";
+import type { OrderType, TimeInForce, orderSide } from "common/trading";
+import type {
+	UserBalanceSnapshot,
+	UserOpenOrderSnapshot,
+	UserPositionSnapshot,
+} from "common/ws";
 import { API_BASE_URL } from "./config";
 
 export interface BotMarket {
@@ -10,26 +16,17 @@ export interface BotMarket {
 	stepSize?: string;
 }
 
-export interface BotOpenOrder {
-	orderId: string;
-	marketId: string;
-	side?: "BID" | "ASK";
-	orderSide?: "BID" | "ASK";
+export type BotOpenOrder = Pick<
+	UserOpenOrderSnapshot,
+	"orderId" | "marketId" | "side" | "orderSide" | "qty" | "status"
+> & {
 	price: string;
-	qty: string;
-	status?: string;
-}
+};
 
-export interface BotPosition {
-	marketId: string;
-	qty: string;
-}
+export type BotPosition = Pick<UserPositionSnapshot, "marketId" | "qty">;
 
 export interface BotLiveState {
-	balances?: {
-		available_bal?: string;
-		locked_bal?: string;
-	};
+	balances?: Partial<UserBalanceSnapshot>;
 	postions?: BotPosition[];
 	positions?: BotPosition[];
 	openOrders?: BotOpenOrder[];
@@ -107,13 +104,13 @@ export class ExchangeClient {
 
 	async placeOrder(params: {
 		marketId: string;
-		side: "BID" | "ASK";
-		orderType: "LIMIT" | "MARKET";
+		side: orderSide;
+		orderType: OrderType;
 		price?: string;
 		qty: string;
 		leverage?: string;
 		reduceOnly?: boolean;
-		timeInForce?: "GTC" | "IOC" | "FOK";
+		timeInForce?: TimeInForce;
 	}) {
 		// clear live cache whenever an order mutates account state so maxAgeMs stays fresh
 		this.cachedLiveState = null;
@@ -134,7 +131,7 @@ export class ExchangeClient {
 		}
 	}
 
-	async cancelOrder(orderId: string, marketId: string, side: "BID" | "ASK") {
+	async cancelOrder(orderId: string, marketId: string, side: orderSide) {
 		this.cachedLiveState = null;
 		try {
 			return await this.api.delete(`/order/${orderId}`, {

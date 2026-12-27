@@ -2,13 +2,14 @@ export const STREAM_KEY = "engine";
 export const ENGINE_GROUP = "engine-consumer-group";
 export const WORKER_NAME = "engine-worker-1";
 
-export const DefaultMrr = 0.025;
+export {
+  DEFAULT_MMR,
+  DEFAULT_MMR as DefaultMrr,
+  INSURANCE_FUND_USER_ID,
+} from "common/trading";
 export const fundingRate_poller = 60 * 60 * 1000;
 export const SNAPSHOT_INTERVAL_MS = 5 * 60 * 1000;
 export const STREAM_RETRY_BACKOFF_MS = 1000;
-
-// own internal reserve account id shared with backend via common
-export { INSURANCE_FUND_USER_ID } from "common";
 // 0.02% (2 bps) small fee cut per fill that goes straight into the exchange reserve
 export const DEFAULT_TRADE_FEE_RATE = 0.0002;
 
