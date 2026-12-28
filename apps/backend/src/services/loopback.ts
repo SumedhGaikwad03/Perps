@@ -1,7 +1,6 @@
 import { randomUUIDv7 } from "bun";
 import type { EngineResponsePayload, toEngine } from "common/engine";
 import { redisPubChannels } from "common/redis";
-import type { Response } from "express";
 import { createClient } from "redis";
 import {
   ENGINE_STREAM_KEY,
@@ -10,7 +9,6 @@ import {
   SHUTDOWN_DRAIN_TIMEOUT_MS,
   getRedisUrl,
 } from "../config";
-import { sendError, trySendKnownHttpError } from "../http";
 import { closeRedisClient } from "./redis";
 
 export type EngineLoopbackSuccess = Record<string, unknown> | string | null;
@@ -31,6 +29,16 @@ export class LoopbackOverloadError extends Error {
   ) {
     super(message);
     this.name = "LoopbackOverloadError";
+  }
+}
+
+export class LoopbackShutdownError extends Error {
+  readonly statusCode = 503;
+  readonly retryAfterSec = 1;
+
+  constructor(message = "Backend is shutting down") {
+    super(message);
+    this.name = "LoopbackShutdownError";
   }
 }
 
@@ -79,6 +87,7 @@ interface DeferredPromise {
 const loopBackResolves = new Map<string, DeferredPromise>();
 const drainWaiters: Array<() => void> = [];
 let isInitialized = false;
+let initPromise: Promise<void> | null = null;
 let isShuttingDown = false;
 
 export function getInstanceId(): string {
@@ -171,17 +180,26 @@ export function handleLoopbackMessage(rawMessage: string): void {
 export async function initLoopback(): Promise<void> {
   isShuttingDown = false;
   if (isInitialized) return;
+  if (initPromise) return initPromise;
 
-  await Promise.all([
-    loopbackClient.isOpen ? Promise.resolve() : loopbackClient.connect(),
-    subscriber.isOpen ? Promise.resolve() : subscriber.connect(),
-  ]);
+  initPromise = (async () => {
+    await Promise.all([
+      loopbackClient.isOpen ? Promise.resolve() : loopbackClient.connect(),
+      subscriber.isOpen ? Promise.resolve() : subscriber.connect(),
+    ]);
 
-  await subscriber.subscribe(BACKEND_REPLY_CHANNEL, (message) => {
-    handleLoopbackMessage(message);
-  });
+    await subscriber.subscribe(BACKEND_REPLY_CHANNEL, (message) => {
+      handleLoopbackMessage(message);
+    });
 
-  isInitialized = true;
+    isInitialized = true;
+  })();
+
+  try {
+    await initPromise;
+  } finally {
+    initPromise = null;
+  }
 }
 
 // sends a command to the durable engine stream and awaits its pub/sub reply for this instance
@@ -191,7 +209,7 @@ export function loopback(
   maxPending = MAX_PENDING_LOOPBACK,
 ): Promise<EngineLoopbackReply> {
   if (isShuttingDown) {
-    return Promise.reject(new Error("Backend is shutting down"));
+    return Promise.reject(new LoopbackShutdownError());
   }
   if (loopBackResolves.size >= maxPending) {
     return Promise.reject(new LoopbackOverloadError());
@@ -249,50 +267,20 @@ export function drainLoopback(
 
 export async function closeLoopback(): Promise<void> {
   isInitialized = false;
+  initPromise = null;
+
+  // Reject any leftover pending commands and clear their timers so forced shutdowns leak nothing.
+  for (const [, pending] of loopBackResolves) {
+    clearTimeout(pending.timer);
+    pending.reject(new LoopbackShutdownError());
+  }
+  loopBackResolves.clear();
+  while (drainWaiters.length > 0) {
+    drainWaiters.shift()?.();
+  }
+
   await Promise.all([
     closeRedisClient(subscriber),
     closeRedisClient(loopbackClient),
   ]);
-}
-
-// Dispatches an engine command and handles overload/timeout/rejection mapping without hiding unexpected errors.
-export async function dispatchLoopback(
-  res: Response,
-  command: toEngine,
-  options?: {
-    defaultRejectionMessage?: string;
-    mapRejectionStatus?: (error: string) => number;
-    includeResultOnReject?: boolean;
-    onFailure?: () => Promise<void> | void;
-  },
-): Promise<{ ok: true; data: EngineLoopbackSuccess } | { ok: false }> {
-  let reply: EngineLoopbackReply;
-  try {
-    reply = await loopback(command);
-  } catch (err) {
-    await options?.onFailure?.();
-    if (err instanceof LoopbackOverloadError || err instanceof LoopbackTimeoutError) {
-      trySendKnownHttpError(res, err);
-      return { ok: false };
-    }
-    throw err;
-  }
-  if (isLoopbackRejected(reply)) {
-    await options?.onFailure?.();
-    const message =
-      reply.error ||
-      options?.defaultRejectionMessage ||
-      "Request rejected by engine";
-    const status = options?.mapRejectionStatus
-      ? options.mapRejectionStatus(reply.error)
-      : 400;
-
-    if (options?.includeResultOnReject) {
-      res.status(status).json({ message, result: reply });
-    } else {
-      sendError(res, status, message);
-    }
-    return { ok: false };
-  }
-  return { ok: true, data: reply };
 }

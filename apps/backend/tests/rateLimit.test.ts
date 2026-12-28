@@ -14,7 +14,6 @@ import {
 	tradingOrderRateLimit,
 } from "../src/middleware/rateLimit";
 import {
-	dispatchLoopback,
 	getPendingLoopbackCount,
 	handleLoopbackMessage,
 	LoopbackOverloadError,
@@ -22,7 +21,7 @@ import {
 	loopbackClient,
 	resetLoopbackShutdownState,
 } from "../src/services/loopback";
-import { sendError } from "../src/http";
+import { dispatchLoopback, sendError } from "../src/http";
 
 const TEST_JWT_SECRET = "rate-limit-test-jwt-secret";
 

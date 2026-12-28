@@ -7,19 +7,24 @@ import {
   it,
   spyOn,
 } from "bun:test";
+import type { AddressInfo } from "node:net";
 import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
+import { createApp } from "../index";
 import {
+  CORS_EXPOSED_HEADERS,
   DEFAULT_PORT,
   DEFAULT_REDIS_URL,
+  TRUST_PROXY_MODE,
   getAdminSecret,
+  getCorsOptions,
   getJwtSecret,
   getPort,
   getRedisUrl,
+  isCorsOriginAllowed,
 } from "../src/config";
 import {
   LoopbackTimeoutError,
-  dispatchLoopback,
   drainLoopback,
   getInstanceId,
   getPendingLoopbackCount,
@@ -30,6 +35,7 @@ import {
   resetLoopbackShutdownState,
 } from "../src/services/loopback";
 import {
+  dispatchLoopback,
   isInvalidJsonSyntaxError,
   isPayloadTooLargeError,
   sendUnexpectedError,
@@ -98,6 +104,8 @@ describe("apps/backend config guardrails", () => {
   const originalRedisUrl = process.env.REDIS_URL;
   const originalJwt = process.env.JWT_SECRET;
   const originalAdmin = process.env.ADMIN_SECRET;
+  const originalCorsOrigin = process.env.CORS_ORIGIN;
+  const originalNodeEnv = process.env.NODE_ENV;
 
   afterEach(() => {
     if (originalPort === undefined) delete process.env.PORT;
@@ -111,6 +119,12 @@ describe("apps/backend config guardrails", () => {
 
     if (originalAdmin === undefined) delete process.env.ADMIN_SECRET;
     else process.env.ADMIN_SECRET = originalAdmin;
+
+    if (originalCorsOrigin === undefined) delete process.env.CORS_ORIGIN;
+    else process.env.CORS_ORIGIN = originalCorsOrigin;
+
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
   });
 
   it("defaults PORT and REDIS_URL and fails fast on invalid PORT or missing secrets", () => {
@@ -136,6 +150,55 @@ describe("apps/backend config guardrails", () => {
     expect(() => getAdminSecret()).toThrow(
       "ADMIN_SECRET environment variable is required",
     );
+  });
+
+  it("evaluates CORS origins and exposes proxy/CORS policy via createApp without booting", async () => {
+    process.env.CORS_ORIGIN =
+      "https://packbag.sumedhgaikwad.com, https://www.packbag.sumedhgaikwad.com";
+    process.env.NODE_ENV = "production";
+
+    expect(isCorsOriginAllowed(undefined)).toBe(true);
+    expect(isCorsOriginAllowed("https://packbag.sumedhgaikwad.com")).toBe(true);
+    expect(isCorsOriginAllowed("https://evil.example.com")).toBe(false);
+
+    delete process.env.CORS_ORIGIN;
+    expect(isCorsOriginAllowed("http://localhost:5173")).toBe(false);
+
+    process.env.NODE_ENV = "development";
+    expect(isCorsOriginAllowed("http://localhost:5173")).toBe(true);
+    expect(isCorsOriginAllowed("https://evil.example.com")).toBe(false);
+
+    process.env.CORS_ORIGIN = "https://packbag.sumedhgaikwad.com";
+    const corsOptions = getCorsOptions();
+    expect(corsOptions.credentials).toBe(true);
+    expect(corsOptions.exposedHeaders).toEqual(CORS_EXPOSED_HEADERS);
+
+    const app = createApp();
+    expect(app.get("trust proxy")).toBe(TRUST_PROXY_MODE);
+
+    const server = await new Promise<ReturnType<typeof app.listen>>(
+      (resolve) => {
+        const listener = app.listen(0, "127.0.0.1", () => resolve(listener));
+      },
+    );
+
+    try {
+      const { port } = server.address() as AddressInfo;
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/health`, {
+        method: "OPTIONS",
+        headers: {
+          Origin: "https://packbag.sumedhgaikwad.com",
+          "Access-Control-Request-Method": "POST",
+        },
+      });
+      expect(res.status).toBe(204);
+      expect(res.headers.get("access-control-allow-origin")).toBe(
+        "https://packbag.sumedhgaikwad.com",
+      );
+      expect(res.headers.get("access-control-allow-credentials")).toBe("true");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
 
