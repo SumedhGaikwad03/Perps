@@ -82,7 +82,7 @@ function touchAndBoundMap<T>(
 	if (map.size >= maxBuckets) {
 		let scanned = 0;
 		for (const [oldestKey, oldestVal] of map.entries()) {
-			if (isExpired(oldestVal) || map.size >= maxBuckets) {
+			if (isExpired(oldestVal)) {
 				map.delete(oldestKey);
 			}
 			scanned += 1;
@@ -331,24 +331,27 @@ export const signinRateLimit = createRateLimitMiddleware({
 	message: "Too many sign-in attempts from this IP. Please try again shortly.",
 });
 
+function userOrIpKey(req: Request): string {
+	const userId = getAuthenticatedUserId(req);
+	return userId ? `user:${userId}` : `ip:${getClientIp(req)}`;
+}
+
+function skipExemptBotUser(req: Request): boolean {
+	return isExemptBotUser(getAuthenticatedUserId(req) ?? undefined);
+}
+
 export const tradingOrderRateLimit = createRateLimitMiddleware({
 	limiter: tradingOrderLimiter,
 	message: "Order rate limit exceeded. Please slow down and try again.",
-	keyGenerator: (req) => {
-		const userId = getAuthenticatedUserId(req);
-		return userId ? `user:${userId}` : `ip:${getClientIp(req)}`;
-	},
-	skip: (req) => isExemptBotUser(getAuthenticatedUserId(req) ?? undefined),
+	keyGenerator: userOrIpKey,
+	skip: skipExemptBotUser,
 });
 
 export const collateralRateLimit = createRateLimitMiddleware({
 	limiter: collateralLimiter,
 	message: "Too many deposit or withdrawal requests. Please wait a moment.",
-	keyGenerator: (req) => {
-		const userId = getAuthenticatedUserId(req);
-		return userId ? `user:${userId}` : `ip:${getClientIp(req)}`;
-	},
-	skip: (req) => isExemptBotUser(getAuthenticatedUserId(req) ?? undefined),
+	keyGenerator: userOrIpKey,
+	skip: skipExemptBotUser,
 });
 
 export const marketReadRateLimit = createRateLimitMiddleware({
@@ -360,11 +363,8 @@ export const marketReadRateLimit = createRateLimitMiddleware({
 export const userReadRateLimit = createRateLimitMiddleware({
 	limiter: userReadLimiter,
 	message: "Too many account requests. Please slow down.",
-	keyGenerator: (req) => {
-		const userId = getAuthenticatedUserId(req);
-		return userId ? `user:${userId}` : `ip:${getClientIp(req)}`;
-	},
-	skip: (req) => isExemptBotUser(getAuthenticatedUserId(req) ?? undefined),
+	keyGenerator: userOrIpKey,
+	skip: skipExemptBotUser,
 });
 
 export const adminActionRateLimit = createRateLimitMiddleware({
