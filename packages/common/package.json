@@ -11,6 +11,7 @@
     "./engine": "./engine.ts",
     "./db-events": "./db-events.ts",
     "./redis": "./redis.ts",
+    "./env": "./env.ts",
     "./ws": "./ws-protocol.ts",
     "./rate-limit": "./rateLimit.ts"
   },

@@ -1,7 +1,12 @@
 import { disconnectDb, requireDb } from "db";
 import { createClient } from "redis";
 import { bootstrapEngine } from "./src/bootstrap/hydrate";
-import { ENGINE_GROUP, SNAPSHOT_INTERVAL_MS, STREAM_KEY } from "./src/config";
+import {
+  ENGINE_GROUP,
+  SNAPSHOT_INTERVAL_MS,
+  STREAM_KEY,
+  getRedisUrl,
+} from "./src/config";
 import {
   startBinanceWebSocket,
   stopBinanceWebSocket,
@@ -23,7 +28,7 @@ import { publisher } from "./src/streams/publisher";
 import { withEngineLock } from "./src/utils/engineLock";
 
 // two dedicated redis clients: one blocking stream reader and one non-blocking publisher
-const clientRead = createClient({ url: process.env.REDIS_URL });
+const clientRead = createClient({ url: getRedisUrl() });
 clientRead.on("error", (err) => {
   console.error("[Engine Redis Read Error]:", err);
 });

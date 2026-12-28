@@ -1,3 +1,4 @@
+import { getRedisUrl } from "common/env";
 import {
 	MARKET_PUBSUB_PATTERNS,
 	redisPubChannels,
@@ -7,7 +8,7 @@ import { createClient } from "redis";
 import { broadcastForChannel, broadcastForUser } from "./registries";
 
 // Dedicated Redis connection in Pub/Sub mode (ws gateway is stateless fan-out only)
-export const subscriber = createClient({ url: process.env.REDIS_URL });
+export const subscriber = createClient({ url: getRedisUrl() });
 
 // Attach error listener so temporary Redis hiccups log instead of crashing the ws process
 subscriber.on("error", (err) => {

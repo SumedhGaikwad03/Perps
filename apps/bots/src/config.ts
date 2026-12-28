@@ -1,3 +1,4 @@
+import { getJwtSecret } from "common/env";
 import { MM_USER_ID, TAKER_USER_ID } from "common/rate-limit";
 import jwt from "jsonwebtoken";
 
@@ -5,16 +6,7 @@ export const API_BASE_URL =
 	process.env.BACKEND_URL || "http://localhost:3000/api/v1";
 export const WS_URL = process.env.WS_URL || "ws://localhost:3001";
 
-export { MM_USER_ID, TAKER_USER_ID };
-
-// check lazily so unit tests can import this file without setting JWT_SECRET first
-export function getJwtSecret(): string {
-	const jwtSecret = process.env.JWT_SECRET;
-	if (!jwtSecret) {
-		throw new Error("JWT_SECRET environment variable is required");
-	}
-	return jwtSecret;
-}
+export { getJwtSecret, MM_USER_ID, TAKER_USER_ID };
 
 export function getBotTokens(): { mmToken: string; takerToken: string } {
 	const secret = getJwtSecret();

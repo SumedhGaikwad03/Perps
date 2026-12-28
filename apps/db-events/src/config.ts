@@ -1,4 +1,8 @@
-export const STREAM_KEY = "db-events";
+import { DEFAULT_REDIS_URL, getRedisUrl } from "common/env";
+import { redisStreams } from "common/redis";
+
+export { DEFAULT_REDIS_URL, getRedisUrl };
+export const STREAM_KEY = redisStreams.dbEvents;
 export const CONSUMER_GROUP = "db-consumer-group";
 export const WORKER_NAME = "db-worker-1";
 
@@ -9,9 +13,3 @@ export const MAX_ENTRY_RETRIES = 3;
 
 export const TX_MAX_WAIT_MS = 5_000;
 export const TX_TIMEOUT_MS = 15_000;
-
-export const DEFAULT_REDIS_URL = "redis://localhost:6379";
-
-export function getRedisUrl(): string {
-  return process.env.REDIS_URL?.trim() || DEFAULT_REDIS_URL;
-}

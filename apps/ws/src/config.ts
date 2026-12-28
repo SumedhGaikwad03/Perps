@@ -1,5 +1,8 @@
+import { getJwtSecret } from "common/env";
 import { normalizeIp } from "common/rate-limit";
 import jwt, { type JwtPayload } from "jsonwebtoken";
+
+export { getJwtSecret };
 
 const parsedPort = Number(process.env.WS_PORT);
 export const PORT =
@@ -34,15 +37,6 @@ export function resolveWsClientIp(
 		if (clientHop) return clientHop;
 	}
 	return peerIp;
-}
-
-// Validate lazily on call (and eagerly at server startup) so unit tests can configure JWT_SECRET before execution
-export function getJwtSecret(): string {
-	const jwtSecret = process.env.JWT_SECRET;
-	if (!jwtSecret) {
-		throw new Error("JWT_SECRET environment variable is required");
-	}
-	return jwtSecret;
 }
 
 const EXPECTED_JWT_ERRORS = new Set([

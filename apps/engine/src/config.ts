@@ -1,4 +1,8 @@
-export const STREAM_KEY = "engine";
+import { getRedisUrl } from "common/env";
+import { redisStreams } from "common/redis";
+
+export { getRedisUrl };
+export const STREAM_KEY = redisStreams.engine;
 export const ENGINE_GROUP = "engine-consumer-group";
 export const WORKER_NAME = "engine-worker-1";
 

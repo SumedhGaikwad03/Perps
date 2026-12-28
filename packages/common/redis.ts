@@ -9,6 +9,11 @@ export const MARKET_PUBSUB_PATTERNS: string[] = [
 export const USER_PUBSUB_PATTERN = "pub:user:*" as const;
 export const REDIS_HASH_DATA_FIELD = "data" as const;
 
+export const redisStreams = {
+  engine: "engine",
+  dbEvents: "db-events",
+} as const;
+
 export const redisPubChannels = {
   depth: (target: string): `pub:depth:${string}` => `pub:depth:${target}`,
   trades: (target: string): `pub:trades:${string}` => `pub:trades:${target}`,

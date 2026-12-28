@@ -1,12 +1,13 @@
-import { REDIS_HASH_DATA_FIELD, redisHashKeys, type toEngine } from "common";
+import type { toEngine } from "common";
+import { REDIS_HASH_DATA_FIELD, redisHashKeys, redisStreams } from "common/redis";
 import { createClient } from "redis";
-import { STREAM_KEY } from "../config";
+import { STREAM_KEY, getRedisUrl } from "../config";
 import { registerBalanceFlushHook, takeDirtyBalances } from "../state/balances";
 import type { DbEventEntry } from "../types";
 import { isEngineReplayMode } from "../utils/engineMode";
 
 // Redis client instance used by the engine to publish stream events and pub/sub messages
-export const publisher = createClient({ url: process.env.REDIS_URL });
+export const publisher = createClient({ url: getRedisUrl() });
 
 publisher.on("error", (err) => {
   console.error("[Engine Redis Publisher Error]:", err);
@@ -77,7 +78,7 @@ export async function flushDbEvents(events: DbEventEntry[]): Promise<void> {
   const tx = publisher.multi();
 
   for (const ev of events) {
-    tx.xAdd("db-events", "*", {
+    tx.xAdd(redisStreams.dbEvents, "*", {
       eventType: ev.eventType,
       payload: JSON.stringify(ev.payload),
     });
