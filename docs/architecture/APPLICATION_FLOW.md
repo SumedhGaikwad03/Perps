@@ -27,12 +27,13 @@ sequenceDiagram
     User->>WS: Connect ws://localhost:3001?token=JWT
     WS-->>User: { type: "connected" }
 
-    Note over User,WS: 2. Channel Subscriptions & Depth Hydration
+    Note over User,WS: 2. Initial Depth Read & Channel Subscriptions
+    User->>Backend: GET /api/v1/market/depth?marketId=UUID
+    Backend->>Redis: hGet market:<marketId>:depth data
+    Redis-->>Backend: Return cached depth snapshot
+    Backend-->>User: Initial depth snapshot JSON
     User->>WS: { action: "subscribe", channels: ["depth:BTC_USDC", "trades:BTC_USDC"] }
-    WS->>Redis: hGet market:BTC_USDC:depth data
-    Redis-->>WS: Return cached depth snapshot
-    WS-->>User: Immediate depth snapshot frame
-    WS->>Redis: subscribe pub:depth:BTC_USDC, pub:trades:BTC_USDC
+    WS-->>User: { type: "subscribed", channels: ["depth:BTC_USDC", "trades:BTC_USDC"] }
 
     Note over User,Engine: 3. Order Placement & Loopback Matching
     User->>Backend: POST /api/v1/order { marketId, side, qty, price, leverage, orderType }
@@ -43,7 +44,7 @@ sequenceDiagram
     Engine->>Engine: Validate Margin & Match Order against in-memory OrderBook
     
     Note over Engine,WS: 4. Real-time Broadcasting & State Mirroring
-    Engine->>Redis: hSet market:BTC_USDC:depth (Updated L2 ladder)
+    Engine->>Redis: hSet market:<marketId>:depth (Updated L2 ladder)
     Engine->>Redis: hSet user:UID:open_orders (Mirrored open orders)
     Engine->>Redis: publish pub:depth:BTC_USDC & pub:trades:BTC_USDC
     Engine->>Redis: publish pub:user:UID (User execution report)

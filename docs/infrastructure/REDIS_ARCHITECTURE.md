@@ -23,7 +23,8 @@ graph TD
         end
 
         subgraph Hashes ["In-Memory Mirrors (Sub-Millisecond Key-Value)"]
-            HashDepth["market:{marketId}:depth<br/>market:{symbol}:depth"]
+            HashDepth["market:{marketId}:depth"]
+            HashMarkPrice["market:{marketId}:markPrice<br/>market:markPrices"]
             HashBal["user:{userId}:balances"]
             HashPos["user:{userId}:positions"]
             HashOrders["user:{userId}:open_orders"]
@@ -31,8 +32,9 @@ graph TD
 
         subgraph PubSub ["Pub/Sub Channels (Zero-Persistence Fanout)"]
             PSBackend["pub:backend:{instanceId}"]
-            PSDepth["pub:depth:{marketId}<br/>pub:depth:{symbol}"]
-            PSTrades["pub:trades:{marketId}<br/>pub:trades:{symbol}"]
+            PSDepth["pub:depth:{symbol}"]
+            PSTrades["pub:trades:{symbol}"]
+            PSMarkPrice["pub:markPrice:{symbol}<br/>pub:markPrice:{baseToken}"]
             PSUser["pub:user:{userId}"]
         end
     end
@@ -53,7 +55,6 @@ graph TD
     %% Hash flows
     EngineP -->|hSet / hDel| Hashes
     BackendC -->|hGet / hGetAll| Hashes
-    WS -->|hGet initial depth| HashDepth
 
     %% Pub/Sub flows
     EngineP -->|publish| PubSub
@@ -81,8 +82,9 @@ graph TD
 
 | Hash Key Pattern | Field | Value Schema | Modified By | Read By |
 | :--- | :--- | :--- | :--- | :--- |
-| `market:${marketId}:depth` | `"data"` | JSON depth snapshot `{ marketId, symbol, bids, asks, lastTradedPrice, timestamp }` | `apps/engine` | `apps/backend` (`GET /market/depth`), `apps/ws` (on connect) |
-| `market:${symbol}:depth` | `"data"` | Same depth snapshot (keyed by symbol for fast ticker lookup) | `apps/engine` | `apps/backend`, `apps/ws` |
-| `user:${userId}:balances` | `"data"` | JSON `{ available_bal, locked_bal }` | `apps/engine` | `apps/backend` (`GET /live`) |
+| `market:${marketId}:depth` | `"data"` | JSON depth snapshot `{ marketId, symbol, bids, asks, lastTradedPrice, timestamp }` | `apps/engine` | `apps/backend` (`GET /market/depth`, `/markets`, `/live`) |
+| `market:${marketId}:markPrice` | `"data"` | Mark price string | `apps/engine` | `apps/backend` (`/markets`, `/live`) |
+| `market:markPrices` | `${baseToken}` | Latest Binance mark price string per base token | `apps/engine` | `apps/backend` (`/markets`, `/live`) |
+| `user:${userId}:balances` | `"data"` | JSON `{ available_bal, locked_bal }` | `apps/engine` | `apps/backend` (`GET /user/live`) |
 | `user:${userId}:positions`| `${marketId}` | JSON Position object | `apps/engine` (`hSet` on update, `hDel` on close) | `apps/backend` (`GET /live`) |
 | `user:${userId}:open_orders`| `${orderId}`| JSON OpenOrder object (`filledQty`, `status`, `price`, `qty`) | `apps/engine` (`hSet` on place/partial, `hDel` on fill/cancel) | `apps/backend` (`GET /live`, `GET /openOrders`) |

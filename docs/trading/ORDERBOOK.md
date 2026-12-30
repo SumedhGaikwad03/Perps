@@ -98,9 +98,7 @@ Whenever the orderbook changes (after match, order placement, or cancellation), 
      timestamp: Date.now()
    };
    ```
-4. Atomically saves to Redis Hashes:
+4. Atomically saves to Redis Hash:
    - `HSET market:${marketId}:depth data <JSON>`
-   - `HSET market:${book.symbol}:depth data <JSON>`
 5. Publishes real-time event to Redis Pub/Sub:
-   - `PUBLISH pub:depth:${marketId} <JSON>`
    - `PUBLISH pub:depth:${book.symbol} <JSON>`

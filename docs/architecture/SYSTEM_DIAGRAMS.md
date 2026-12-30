@@ -29,9 +29,9 @@ graph LR
     ViteUI <-->|WebSocket Frames| WS
     Backend -->|Database Queries| Postgres
     Backend <-->|Stream: engine & PubSub: pub:backend:*| Redis
-    WS <-->|Pub/Sub & Depth Reader| Redis
+    WS <--|Pub/Sub: pub:depth/trades/markPrice/user:*| Redis
     Engine <-->|Streams: engine / db-events & PubSub: pub:backend:*| Redis
-    Engine <-->|Hashes: market:*:depth / user:*| Redis
+    Engine <-->|Hashes: market:<marketId>:depth & markPrice / market:markPrices / user:*| Redis
     Engine <-->|Oracle Price Ticks| BinanceFeed
     Engine -.->|Boot State Hydration| Postgres
     DBWorker -->|Streams: db-events| Redis
@@ -56,14 +56,14 @@ flowchart TD
     MatchLoop --> ExecFill[Calculate Match Qty & Execution Price]
     ExecFill --> UpdatePosition[Update Positions & Realized PnL]
     ExecFill --> EmitTrade[Emit TRADE_EXECUTED to db-events]
-    ExecFill --> BroadcastTrade[Publish pub:trades:MARKET]
+    ExecFill --> BroadcastTrade[Publish pub:trades:<symbol>]
     
     ExecFill --> CheckRemaining{Remaining Qty > 0?}
     CheckRemaining -- Yes & LIMIT --> InsertResting
     CheckRemaining -- Yes & MARKET --> CancelRemaining[Cancel Unfilled Qty]
     CheckRemaining -- No --> Complete[Order State: FILLED]
     
-    InsertResting --> MirrorDepth[Update Redis Hashes & pub:depth]
+    InsertResting --> MirrorDepth[Update market:<marketId>:depth & pub:depth:<symbol>]
     Complete --> MirrorDepth
     CancelRemaining --> MirrorDepth
     MirrorDepth --> ReplyLoopback[Publish Reply via pub:backend:instanceId]

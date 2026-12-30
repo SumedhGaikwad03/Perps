@@ -34,7 +34,7 @@ export function clearPendingDepthTimers(): void {
 }
 
 // read-only snapshot publisher so debounced timers never mutate book maps outside withEngineLock
-function publishDepthSnapshot(marketId: string, depth = 50): void {
+export function publishDepthSnapshot(marketId: string, depth = 50): void {
   if (!publisher.isOpen) return;
   const book = getOrderBook(marketId);
   if (!book) return;
@@ -82,13 +82,9 @@ function publishDepthSnapshot(marketId: string, depth = 50): void {
 
   const tx = publisher.multi();
   tx.hSet(redisHashKeys.marketDepth(marketId), REDIS_HASH_DATA_FIELD, payload);
-  tx.hSet(
-    redisHashKeys.marketDepth(book.symbol),
-    REDIS_HASH_DATA_FIELD,
-    payload,
-  );
-  tx.publish(redisPubChannels.depth(marketId), payload);
-  tx.publish(redisPubChannels.depth(book.symbol), payload);
+  if (book.symbol) {
+    tx.publish(redisPubChannels.depth(book.symbol), payload);
+  }
   tx.exec().catch((error) => {
     console.error("There was an error in mirroring depth snapshot:", error);
   });

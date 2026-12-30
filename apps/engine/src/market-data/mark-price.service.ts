@@ -52,15 +52,8 @@ export function publishMarkPriceToRedis(
       publisher
         .hSet(redisHashKeys.marketMarkPrice(mid), REDIS_HASH_DATA_FIELD, priceStr)
         .catch(() => {});
-      publisher
-        .hSet(
-          redisHashKeys.marketMarkPrice(book.symbol),
-          REDIS_HASH_DATA_FIELD,
-          priceStr,
-        )
-        .catch(() => {});
 
-      if (emitPubSub) {
+      if (emitPubSub && book.symbol) {
         const symbolPayloadObj: MarkPricePayload = {
           marketId: mid,
           symbol: book.symbol,
@@ -68,16 +61,10 @@ export function publishMarkPriceToRedis(
           markPrice: priceStr,
           timestamp,
         };
-        const symbolPayload = JSON.stringify(symbolPayloadObj);
         publishChannelMessage(
           redisPubChannels.markPrice(book.symbol),
-          symbolPayload,
+          JSON.stringify(symbolPayloadObj),
           `markPrice:${book.symbol}`,
-        );
-        publishChannelMessage(
-          redisPubChannels.markPrice(mid),
-          symbolPayload,
-          `markPrice:${mid}`,
         );
       }
     }

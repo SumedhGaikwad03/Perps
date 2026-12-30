@@ -43,7 +43,7 @@ sequenceDiagram
     end
 
     Note over Engine: Update L2 depth snapshot
-    Engine->>RedisMirror: hSet market:BTC_USDC:depth
+    Engine->>RedisMirror: hSet market:<marketId>:depth
     Engine->>RedisMirror: publish pub:depth:BTC_USDC
     
     Engine->>REST: publish pub:backend:<instanceId> { loopbackId, status: "SUCCESS", data }
@@ -92,4 +92,4 @@ sequenceDiagram
 6. Removes order from the `PriceLevel.orders` array and updates `totalQty`.
 7. Deletes from Redis Hash `user:${userId}:open_orders` via `hDel`.
 8. Emits `ORDER_CANCELLED` to `db-events` $\to$ `apps/db-events` updates PostgreSQL status to `CANCELLED`.
-9. Publishes cancellation update to `pub:user:${userId}` and updated depth to `pub:depth:${marketId}`.
+9. Publishes cancellation update to `pub:user:${userId}` and updated depth to `pub:depth:${book.symbol}`.

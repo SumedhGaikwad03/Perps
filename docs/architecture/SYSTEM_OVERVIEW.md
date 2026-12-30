@@ -36,8 +36,8 @@ flowchart TD
         StreamEngine["Stream: 'engine'"]
         PubSubBackend["Pub/Sub: 'pub:backend:instanceId'"]
         StreamDBEvents["Stream: 'db-events'"]
-        PubSubTopics["Pub/Sub: 'pub:depth:*', 'pub:trades:*', 'pub:user:*'"]
-        MemoryMirrors["Hashes: market:*:depth, user:*:balances, user:*:positions, user:*:open_orders"]
+        PubSubTopics["Pub/Sub: 'pub:depth:*', 'pub:trades:*', 'pub:markPrice:*', 'pub:user:*'"]
+        MemoryMirrors["Hashes: market:<marketId>:depth, market:<marketId>:markPrice, market:markPrices, user:*"]
     end
 
     subgraph Core_Engine["Core Engine Service"]

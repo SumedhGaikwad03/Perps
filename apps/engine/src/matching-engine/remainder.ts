@@ -212,16 +212,13 @@ export async function finalizeOrderRemainder(
       timestamp: Date.now(),
     };
     const tradePayload = JSON.stringify(tradeTapeObj);
-    publishChannelMessage(
-      redisPubChannels.trades(marketId),
-      tradePayload,
-      "trades by marketId",
-    );
-    publishChannelMessage(
-      redisPubChannels.trades(book.symbol),
-      tradePayload,
-      "trades by symbol",
-    );
+    if (book.symbol) {
+      publishChannelMessage(
+        redisPubChannels.trades(book.symbol),
+        tradePayload,
+        "trades by symbol",
+      );
+    }
   }
 
   mirrorOrderBookDepth(marketId);

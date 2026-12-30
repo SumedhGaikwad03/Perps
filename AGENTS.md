@@ -40,10 +40,10 @@ Services are isolated processes and communicate exclusively through Redis:
   - `db-events`: `apps/engine` → `apps/db-events` async Postgres mutations (`WALLET_UPDATE`, `POSITION_UPDATED`, `POSITION_LIQUIDATED`, `POSITION_BANKRUPT`, etc.)
 - **Redis Pub/Sub (fire-and-forget live push & loopback replies):**
   - `pub:backend:<instanceId>`: `apps/engine` → `apps/backend` per-instance loopback responses (`loopbackId`)
-  - `pub:depth:<marketId|symbol>`, `pub:trades:<marketId|symbol>`, `pub:markPrice:<baseToken|symbol|marketId>`
+  - `pub:depth:<symbol>`, `pub:trades:<symbol>`, `pub:markPrice:<symbol|baseToken>`
   - `pub:user:<userId>` (private `USER_SNAPSHOT`, `WALLET_UPDATE`, `ORDER_UPDATE`, `ORDER_CANCELLED`)
 - **Redis Hashes & Keys (cached read snapshots + crash recovery):**
-  - `market:<id|symbol>:depth`, `market:<id|symbol>:markPrice`, `market:markPrices`
+  - `market:<marketId>:depth`, `market:<marketId>:markPrice`, `market:markPrices`
   - `user:<userId>:balances` (`"data"`), `user:<userId>:positions`, `user:<userId>:open_orders`
   - `engine:snapshot:latest` (5-min & shutdown RAM snapshot with `lastProcessedStreamId`; Postgres `bootstrapEngine()` is fallback only)
 

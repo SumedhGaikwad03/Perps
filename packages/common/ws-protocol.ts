@@ -11,9 +11,10 @@ export type MarkPriceChannel = `markPrice:${string}`;
 export type MarketChannel = DepthChannel | TradesChannel | MarkPriceChannel;
 
 export const wsChannels = {
-  depth: (target: string): DepthChannel => `depth:${target}`,
-  trades: (target: string): TradesChannel => `trades:${target}`,
-  markPrice: (target: string): MarkPriceChannel => `markPrice:${target}`,
+  depth: (symbol: string): DepthChannel => `depth:${symbol}`,
+  trades: (symbol: string): TradesChannel => `trades:${symbol}`,
+  markPrice: (symbolOrBaseToken: string): MarkPriceChannel =>
+    `markPrice:${symbolOrBaseToken}`,
 } as const;
 
 // Client -> Server WebSocket messages

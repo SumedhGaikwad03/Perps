@@ -13,7 +13,7 @@ The **WebSocket Service** is a stateless real-time event distribution gateway bu
    - In-socket authentication: `{ action: "auth", token: "<JWT>" }`.
    - Shared `verifyUserToken()` validator handles both paths consistently.
 3. **Channel Multiplexing & Registries** ([src/registries.ts](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/ws/src/registries.ts), [src/handlers.ts](file:///c:/Users/777su/Desktop/Perps_Project/Perps/apps/ws/src/handlers.ts)):
-   - `channelSubscribers`: `Map<string, Set<ServerWebSocket<SocketData>>>` for validated public feeds (`depth:<target>`, `trades:<target>`, `markPrice:<target>` matching `MARKET_FEED_PREFIXES`).
+   - `channelSubscribers`: `Map<string, Set<ServerWebSocket<SocketData>>>` for validated public feeds (`depth:<symbol>`, `trades:<symbol>`, `markPrice:<symbol|baseToken>` matching `MARKET_FEED_PREFIXES`).
    - `userSockets`: `Map<string, Set<ServerWebSocket<SocketData>>>` for private user streams (`userId`).
    - Skips JSON parsing when a channel has no active listeners and serializes `{ channel, data }` once per fan-out batch.
 4. **Heartbeat Protocol**: Responds to `{ action: "ping" }` with `{ type: "pong" }`.

@@ -99,7 +99,8 @@ Entries in `db-events` contain:
 
 ## 4. Pub/Sub Channels (Producer: `apps/engine` $\to$ Consumer: `apps/ws`)
 
-1. **`pub:depth:<marketId>` & `pub:depth:<symbol>`**: L2 orderbook snapshot emitted whenever depth changes.
-2. **`pub:trades:<marketId>` & `pub:trades:<symbol>`**: Trade print payload `{ type: "TRADE", marketId, fills: [...] }`.
-3. **`pub:user:<userId>`**: Private user events (balance updates, order cancellations, fills).
-4. **`pub:backend:<instanceId>`**: Per-backend-instance execution reply delivering loopback results back to waiting HTTP handlers.
+1. **`pub:depth:<symbol>`**: L2 orderbook snapshot emitted whenever depth changes.
+2. **`pub:trades:<symbol>`**: Trade print payload `{ marketId, symbol, fills: [...], timestamp }`.
+3. **`pub:markPrice:<symbol|baseToken>`**: Live Binance spot mark-price update by symbol and base token.
+4. **`pub:user:<userId>`**: Private user events (balance updates, order cancellations, fills).
+5. **`pub:backend:<instanceId>`**: Per-backend-instance execution reply delivering loopback results back to waiting HTTP handlers.

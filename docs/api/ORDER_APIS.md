@@ -107,7 +107,7 @@ Cancels an open or partially filled resting limit order from the orderbook and r
 1. Calls `loopback({ messageType: "CANCEL_ORDER", userId, orderId, marketId, side })`.
 2. Engine locates order in `book.bids` or `book.asks`.
 3. Unlocks the remaining locked margin back into the user's available balance.
-4. Removes order from the `PriceLevel`, updates `level.totalQty`, and mirrors cancellation to Redis (`pub:user:<userId>`, `pub:depth:<marketId>`).
+4. Removes order from the `PriceLevel`, updates `level.totalQty`, and mirrors cancellation to Redis (`pub:user:<userId>`, `pub:depth:<symbol>`).
 5. Emits `ORDER_CANCELLED` to `db-events`.
 
 ### Success Response (`200 OK`):

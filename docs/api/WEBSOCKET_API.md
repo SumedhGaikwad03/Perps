@@ -69,7 +69,7 @@ Keeps client connections alive across NAT gateways and proxies.
 
 ## 3. Server-to-Client Message Types (Outbound)
 
-### A. Market Depth Update (`channel: depth:<symbol|marketId>`)
+### A. Market Depth Update (`channel: depth:<symbol>`)
 Emitted whenever an order is inserted, partially filled, completely filled, or cancelled (debounced at 25ms in `apps/engine`).
 ```json
 {
@@ -93,7 +93,7 @@ Emitted whenever an order is inserted, partially filled, completely filled, or c
 }
 ```
 
-### B. Public Trade Print (`channel: trades:<symbol|marketId>`)
+### B. Public Trade Print (`channel: trades:<symbol>`)
 Emitted on every matching execution.
 ```json
 {
@@ -116,7 +116,7 @@ Emitted on every matching execution.
 }
 ```
 
-### C. Mark Price Update (`channel: markPrice:<baseToken|symbol|marketId>`)
+### C. Mark Price Update (`channel: markPrice:<symbol|baseToken>`)
 Emitted on Binance ticker updates from `apps/engine`.
 ```json
 {

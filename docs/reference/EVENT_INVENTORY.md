@@ -18,10 +18,9 @@ This document details all event topics, stream keys, and Redis channels in the P
 | Channel Pattern | Payload Type | Purpose | Publisher | Subscriber |
 | :--- | :--- | :--- | :--- | :--- |
 | **`pub:backend:${instanceId}`** | `EngineResponsePayload` JSON | Per-instance loopback execution replies (`loopbackId`, `status`, `data`, `error`) | `apps/engine` | `apps/backend` |
-| **`pub:depth:${marketId}`** | L2 Orderbook Depth Snapshot | Broadcasts updated top-50 bids/asks and last traded price | `apps/engine` | `apps/ws` |
-| **`pub:depth:${symbol}`** | L2 Orderbook Depth Snapshot | Symbol-aliased depth broadcast (e.g. `pub:depth:BTC_USDC`) | `apps/engine` | `apps/ws` |
-| **`pub:trades:${marketId}`** | Execution Fill Array | Broadcasts public trade prints to trade tape | `apps/engine` | `apps/ws` |
-| **`pub:trades:${symbol}`** | Execution Fill Array | Symbol-aliased trade broadcast (e.g. `pub:trades:BTC_USDC`) | `apps/engine` | `apps/ws` |
+| **`pub:depth:${symbol}`** | L2 Orderbook Depth Snapshot | Broadcasts updated top-50 bids/asks and last traded price | `apps/engine` | `apps/ws` |
+| **`pub:trades:${symbol}`** | Execution Fill Array | Broadcasts public trade prints to trade tape | `apps/engine` | `apps/ws` |
+| **`pub:markPrice:${symbol|baseToken}`** | Mark Price Update | Broadcasts live Binance mark price by symbol and base token | `apps/engine` | `apps/ws` |
 | **`pub:user:${userId}`** | Private Notification Object | Streams private account updates (fills, balance updates, order cancels) | `apps/engine` | `apps/ws` (via `pSubscribe("pub:user:*")`) |
 
 ---
@@ -30,8 +29,9 @@ This document details all event topics, stream keys, and Redis channels in the P
 
 | Key Pattern | Field | Value Format | Purpose |
 | :--- | :--- | :--- | :--- |
-| **`market:${marketId}:depth`** | `"data"` | JSON depth snapshot | Low-latency orderbook cache for REST and WS replay |
-| **`market:${symbol}:depth`** | `"data"` | JSON depth snapshot | Symbol-aliased depth cache |
-| **`user:${userId}:balances`** | `"data"` | JSON `{ available_bal, locked_bal }` | Fast balance cache for REST `/live` |
+| **`market:${marketId}:depth`** | `"data"` | JSON depth snapshot | Low-latency orderbook cache for REST |
+| **`market:${marketId}:markPrice`** | `"data"` | Mark price string | Per-market mark price cache for REST |
+| **`market:markPrices`** | `${baseToken}` | Mark price string | Latest base-token mark price map for REST |
+| **`user:${userId}:balances`** | `"data"` | JSON `{ available_bal, locked_bal }` | Fast balance cache for REST `/user/live` |
 | **`user:${userId}:positions`** | `${marketId}` | JSON Position object | Active position cache for REST `/live` |
 | **`user:${userId}:open_orders`**| `${orderId}` | JSON OpenOrder object | Resting orders cache for REST `/live` and `/openOrders` |
