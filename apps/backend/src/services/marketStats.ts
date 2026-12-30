@@ -3,6 +3,11 @@ import { Decimal, safeDecimal } from "common/decimal";
 import { REDIS_HASH_DATA_FIELD, redisHashKeys } from "common/redis";
 import { INSURANCE_FUND_USER_ID, type CandleBar } from "common/trading";
 import type { DepthSnapshotPayload } from "common/ws";
+import {
+  CANDLE_CACHE_MAX_LIMIT,
+  CANDLE_CACHE_TTL_SEC,
+  MIN_CANDLE_LOOKBACK_SEC,
+} from "../config";
 import { redisClient, safeJsonParse } from "./redis";
 
 export interface MarketLiveSnapshot {
@@ -35,9 +40,98 @@ export function normalizeCandleRows(
   }));
 }
 
-export async function fetchMarketCandles(
+export function computeCandleLookbackStart(
+  bucketSeconds: number,
+  limit: number,
+  nowMs = Date.now(),
+): Date {
+  const safeBucket = bucketSeconds > 0 ? Math.floor(bucketSeconds) : 60;
+  const safeLimit = limit > 0 ? Math.floor(limit) : CANDLE_CACHE_MAX_LIMIT;
+  const lookbackSec = Math.max(
+    safeBucket * safeLimit * 4,
+    MIN_CANDLE_LOOKBACK_SEC,
+  );
+  const nowSec = Math.floor(nowMs / 1000);
+  const sinceSec =
+    Math.floor((nowSec - lookbackSec) / safeBucket) * safeBucket;
+  return new Date(Math.max(0, sinceSec) * 1000);
+}
+
+function isValidNormalizedCandle(value: unknown): value is NormalizedCandle {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const row = value as Record<string, unknown>;
+  const time = Number(row.time);
+  const open = Number(row.open);
+  const high = Number(row.high);
+  const low = Number(row.low);
+  const close = Number(row.close);
+  const volume = row.volume === undefined ? 0 : Number(row.volume);
+  return (
+    Number.isFinite(time) &&
+    time > 0 &&
+    Number.isFinite(open) &&
+    open > 0 &&
+    Number.isFinite(high) &&
+    high > 0 &&
+    Number.isFinite(low) &&
+    low > 0 &&
+    Number.isFinite(close) &&
+    close > 0 &&
+    Number.isFinite(volume) &&
+    volume >= 0
+  );
+}
+
+function parseCachedCandles(
+  raw: string | null | undefined,
+): NormalizedCandle[] | null {
+  const parsed = safeJsonParse<{ candles?: unknown }>(raw, (obj) =>
+    Array.isArray(obj.candles),
+  );
+  if (!parsed || !Array.isArray(parsed.candles)) return null;
+
+  const normalized: NormalizedCandle[] = [];
+  for (const item of parsed.candles) {
+    if (!isValidNormalizedCandle(item)) {
+      return null;
+    }
+    const row = item as unknown as RawCandleRow;
+    normalized.push({
+      time: Math.floor(Number(row.time)),
+      open: Number(row.open),
+      high: Number(row.high),
+      low: Number(row.low),
+      close: Number(row.close),
+      volume: row.volume === undefined ? 0 : Number(row.volume),
+    });
+  }
+  return normalized;
+}
+
+export interface CandleFetchDeps {
+  readCache: (key: string) => Promise<string | null | undefined>;
+  writeCache: (
+    key: string,
+    value: string,
+    ttlSec: number,
+  ) => Promise<unknown>;
+  queryCandles: (
+    marketId: string,
+    bucketSeconds: number,
+    sinceDate: Date,
+    limit: number,
+  ) => Promise<NormalizedCandle[]>;
+  now?: () => number;
+}
+
+const inFlightCandleLoads = new Map<string, Promise<NormalizedCandle[]>>();
+
+async function queryMarketCandlesFromDb(
   marketId: string,
   bucketSeconds: number,
+  sinceDate: Date,
   limit: number,
 ): Promise<NormalizedCandle[]> {
   // Guard text-to-float casts in CASE WHEN alone so Postgres never evaluates casts before regex filtering.
@@ -51,6 +145,7 @@ export async function fetchMarketCandles(
         id
       FROM "Fill"
       WHERE "marketId" = ${marketId}
+        AND "createdAt" >= ${sinceDate}
     ),
     candles AS (
       SELECT
@@ -72,6 +167,83 @@ export async function fetchMarketCandles(
   `;
 
   return normalizeCandleRows(rows);
+}
+
+const defaultCandleFetchDeps: CandleFetchDeps = {
+  readCache: async (key) => (redisClient.isOpen ? redisClient.get(key) : null),
+  writeCache: async (key, value, ttlSec) => {
+    if (!redisClient.isOpen) return;
+    await redisClient.set(key, value, { EX: ttlSec });
+  },
+  queryCandles: queryMarketCandlesFromDb,
+  now: () => Date.now(),
+};
+
+// Reads bounded OHLCV candles via short-TTL Redis read-through cache with single-flight coalescing.
+export async function fetchMarketCandles(
+  marketId: string,
+  bucketSeconds: number,
+  limit: number,
+  deps: CandleFetchDeps = defaultCandleFetchDeps,
+): Promise<NormalizedCandle[]> {
+  const boundedLimit = Math.max(1, Math.floor(limit));
+  const fetchLimit = Math.max(boundedLimit, CANDLE_CACHE_MAX_LIMIT);
+  const cacheKey = `cache:candles:${marketId}:${bucketSeconds}`;
+  const inFlightKey = `${cacheKey}:${fetchLimit}`;
+
+  const existingLoad = inFlightCandleLoads.get(inFlightKey);
+  if (existingLoad) {
+    const fullCandles = await existingLoad;
+    return fullCandles.slice(-boundedLimit);
+  }
+
+  const loadPromise = (async (): Promise<NormalizedCandle[]> => {
+    try {
+      const rawCached = await deps.readCache(cacheKey);
+      const cached = parseCachedCandles(rawCached);
+      if (cached) {
+        return cached;
+      }
+    } catch (err) {
+      console.warn(
+        "[Backend] Redis candle cache read failed, falling back to Postgres:",
+        err,
+      );
+    }
+
+    const nowMs = deps.now ? deps.now() : Date.now();
+    const sinceDate = computeCandleLookbackStart(
+      bucketSeconds,
+      fetchLimit,
+      nowMs,
+    );
+    const freshCandles = await deps.queryCandles(
+      marketId,
+      bucketSeconds,
+      sinceDate,
+      fetchLimit,
+    );
+
+    try {
+      await deps.writeCache(
+        cacheKey,
+        JSON.stringify({ candles: freshCandles }),
+        CANDLE_CACHE_TTL_SEC,
+      );
+    } catch (err) {
+      console.warn("[Backend] Redis candle cache write failed:", err);
+    }
+
+    return freshCandles;
+  })();
+
+  inFlightCandleLoads.set(inFlightKey, loadPromise);
+  try {
+    const fullCandles = await loadPromise;
+    return fullCandles.slice(-boundedLimit);
+  } finally {
+    inFlightCandleLoads.delete(inFlightKey);
+  }
 }
 
 export function formatRecentTradeRows(

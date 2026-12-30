@@ -12,9 +12,12 @@ import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { createApp } from "../index";
 import {
+  CANDLE_CACHE_MAX_LIMIT,
+  CANDLE_CACHE_TTL_SEC,
   CORS_EXPOSED_HEADERS,
   DEFAULT_PORT,
   DEFAULT_REDIS_URL,
+  MIN_CANDLE_LOOKBACK_SEC,
   TRUST_PROXY_MODE,
   getAdminSecret,
   getCorsOptions,
@@ -54,9 +57,11 @@ import { resolveMeSession } from "../src/routes/auth";
 import { evaluateHealth } from "../src/routes/health";
 import { mapCancelRejectionStatus } from "../src/routes/orders";
 import {
+  computeCandleLookbackStart,
   computeMarket24hStats,
   computePriceChangePercent24h,
   fetchInsuranceFundBalance,
+  fetchMarketCandles,
   formatRecentTradeRows,
   normalizeCandleRows,
 } from "../src/services/marketStats";
@@ -901,5 +906,192 @@ describe("backend boundary safety & error mapping", () => {
     expect(res).toEqual({ ok: false });
     expect(rolledBack).toBe(true);
     expect(rejMock.getStatus()).toBe(400);
+  });
+
+  it("computes bucket-aligned candle lookback bounds with 72h floor", () => {
+    // 1m bars at limit 300 => 300*60*4 = 72000s < MIN_CANDLE_LOOKBACK_SEC (259200s)
+    const now1m = (1_700_000_000 + 37) * 1000;
+    const since1m = computeCandleLookbackStart(60, 300, now1m);
+    expect(since1m.getTime() % (60 * 1000)).toBe(0);
+    expect(Math.floor(now1m / 1000) - Math.floor(since1m.getTime() / 1000)).toBeGreaterThanOrEqual(
+      MIN_CANDLE_LOOKBACK_SEC,
+    );
+    expect(Math.floor(now1m / 1000) - Math.floor(since1m.getTime() / 1000)).toBeLessThan(
+      MIN_CANDLE_LOOKBACK_SEC + 60,
+    );
+
+    // 1h bars at limit 500 => 500*3600*4 = 7,200,000s > MIN_CANDLE_LOOKBACK_SEC
+    const now1h = (1_700_000_000 + 1234) * 1000;
+    const since1h = computeCandleLookbackStart(3600, 500, now1h);
+    expect(since1h.getTime() % (3600 * 1000)).toBe(0);
+    const expectedSince1h =
+      Math.floor((Math.floor(now1h / 1000) - 3600 * 500 * 4) / 3600) * 3600;
+    expect(since1h.getTime()).toBe(expectedSince1h * 1000);
+  });
+
+  it("serves cached candle slices on hit without querying Postgres", async () => {
+    let queryCalls = 0;
+    const bars = [
+      { time: 60, open: 100, high: 101, low: 99, close: 100.5, volume: 2 },
+      { time: 120, open: 100.5, high: 102, low: 100, close: 101, volume: 3 },
+      { time: 180, open: 101, high: 103, low: 101, close: 102.5, volume: 4 },
+    ];
+
+    const res = await fetchMarketCandles("mkt-hit", 60, 2, {
+      readCache: async (key) => {
+        expect(key).toBe("cache:candles:mkt-hit:60");
+        return JSON.stringify({ candles: bars });
+      },
+      writeCache: async () => {
+        throw new Error("should not write on cache hit");
+      },
+      queryCandles: async () => {
+        queryCalls += 1;
+        return [];
+      },
+    });
+
+    expect(queryCalls).toBe(0);
+    expect(res).toEqual(bars.slice(-2));
+  });
+
+  it("queries Postgres at CANDLE_CACHE_MAX_LIMIT on miss and stores { candles } envelope", async () => {
+    const fixedNow = 1_700_000_025_000;
+    const expectedSince = computeCandleLookbackStart(
+      3600,
+      CANDLE_CACHE_MAX_LIMIT,
+      fixedNow,
+    );
+    const fullBars = Array.from({ length: 60 }, (_, idx) => ({
+      time: 1_699_000_000 + idx * 3600,
+      open: 100 + idx,
+      high: 102 + idx,
+      low: 99 + idx,
+      close: 101 + idx,
+      volume: 10 + idx,
+    }));
+
+    let queriedLimit = 0;
+    let queriedSinceMs = 0;
+    let writtenKey = "";
+    let writtenBody = "";
+    let writtenTtl = 0;
+
+    const sliced = await fetchMarketCandles("mkt-miss", 3600, 50, {
+      readCache: async () => null,
+      writeCache: async (key, value, ttlSec) => {
+        writtenKey = key;
+        writtenBody = value;
+        writtenTtl = ttlSec;
+      },
+      queryCandles: async (_marketId, _bucket, sinceDate, fetchLimit) => {
+        queriedLimit = fetchLimit;
+        queriedSinceMs = sinceDate.getTime();
+        return fullBars;
+      },
+      now: () => fixedNow,
+    });
+
+    expect(queriedLimit).toBe(CANDLE_CACHE_MAX_LIMIT);
+    expect(queriedSinceMs).toBe(expectedSince.getTime());
+    expect(writtenKey).toBe("cache:candles:mkt-miss:3600");
+    expect(writtenTtl).toBe(CANDLE_CACHE_TTL_SEC);
+    expect(JSON.parse(writtenBody)).toEqual({ candles: fullBars });
+    expect(sliced).toEqual(fullBars.slice(-50));
+  });
+
+  it("falls back to Postgres on corrupt cache, bare arrays, or Redis errors", async () => {
+    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+    const fallbackBars = [
+      { time: 600, open: 50, high: 52, low: 49, close: 51, volume: 1 },
+    ];
+
+    try {
+      for (const badRaw of [
+        "not-json",
+        "[1, 2, 3]",
+        JSON.stringify({ candles: [{ time: "bad", open: 1 }] }),
+        JSON.stringify({
+          candles: [{ time: 600, open: -1, high: 2, low: 1, close: 1, volume: 0 }],
+        }),
+      ]) {
+        const res = await fetchMarketCandles("mkt-corrupt", 60, 10, {
+          readCache: async () => badRaw,
+          writeCache: async () => {},
+          queryCandles: async () => fallbackBars,
+        });
+        expect(res).toEqual(fallbackBars);
+      }
+
+      const errFallback = await fetchMarketCandles("mkt-redis-err", 60, 10, {
+        readCache: async () => {
+          throw new Error("Redis read failed");
+        },
+        writeCache: async () => {
+          throw new Error("Redis write failed");
+        },
+        queryCandles: async () => fallbackBars,
+      });
+      expect(errFallback).toEqual(fallbackBars);
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("coalesces concurrent cache misses and clears in-flight entry afterward", async () => {
+    let queryCalls = 0;
+    let readCalls = 0;
+    let writeCalls = 0;
+    let resolveDb!: (rows: typeof dbRows) => void;
+
+    const dbRows = [
+      { time: 60, open: 10, high: 12, low: 9, close: 11, volume: 1 },
+      { time: 120, open: 11, high: 13, low: 10, close: 12, volume: 2 },
+      { time: 180, open: 12, high: 14, low: 11, close: 13, volume: 3 },
+    ];
+
+    const sharedDeps = {
+      readCache: async () => {
+        readCalls += 1;
+        return null;
+      },
+      writeCache: async () => {
+        writeCalls += 1;
+      },
+      queryCandles: () => {
+        queryCalls += 1;
+        return new Promise<typeof dbRows>((resolve) => {
+          resolveDb = resolve;
+        });
+      },
+    };
+
+    const p1 = fetchMarketCandles("mkt-stampede", 60, 2, sharedDeps);
+    const p2 = fetchMarketCandles("mkt-stampede", 60, 3, sharedDeps);
+    const p3 = fetchMarketCandles("mkt-stampede", 60, 1, sharedDeps);
+
+    await Bun.sleep(5);
+    expect(readCalls).toBe(1);
+    expect(queryCalls).toBe(1);
+    resolveDb(dbRows);
+
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+    expect(r1).toEqual(dbRows.slice(-2));
+    expect(r2).toEqual(dbRows);
+    expect(r3).toEqual(dbRows.slice(-1));
+    expect(writeCalls).toBe(1);
+
+    // Subsequent miss must run a fresh query rather than sticking to completed promise
+    let secondQueryCalls = 0;
+    await fetchMarketCandles("mkt-stampede", 60, 2, {
+      readCache: async () => null,
+      writeCache: async () => {},
+      queryCandles: async () => {
+        secondQueryCalls += 1;
+        return dbRows;
+      },
+    });
+    expect(secondQueryCalls).toBe(1);
   });
 });

@@ -18,6 +18,9 @@ export const JSON_BODY_LIMIT = "32kb";
 export const TRUST_PROXY_MODE = "loopback";
 export const ENGINE_STREAM_KEY = redisStreams.engine;
 export const TRADE_HISTORY_LIMIT = 50;
+export const CANDLE_CACHE_TTL_SEC = 15;
+export const CANDLE_CACHE_MAX_LIMIT = 500;
+export const MIN_CANDLE_LOOKBACK_SEC = 72 * 60 * 60;
 
 const LOCAL_DEV_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
 
