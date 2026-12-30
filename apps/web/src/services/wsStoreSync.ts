@@ -47,16 +47,19 @@ export class WsStoreSync {
     this.client = client;
 
     this.client.onOpen(() => {
+
       const isReconnect = this.hasOpenedOnce;
       this.hasOpenedOnce = true;
       useMarketStore.getState().setWsConnected(true);
 
       const token = useAuthStore.getState().user?.token;
+      
       if (token) {
         this.client.send({ action: "auth", token });
         // hydrate on initial open as well so persisted reloads recover wallet/positions immediately
         void useUserStore.getState().fetchLiveUser();
       }
+
       if (this.currentSymbol) {
         this.subscribeToMarket(this.currentSymbol);
       }

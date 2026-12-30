@@ -36,19 +36,25 @@ export function canAcceptIpSocket(clientIp: string, userId?: string): boolean {
 	}
 	const existing = ipSockets.get(clientIp);
 	return (existing?.size ?? 0) < WS_MAX_SOCKETS_PER_IP;
+
 }
 
+// 
 export function addIpSocket(
 	clientIp: string,
 	ws: ServerWebSocket<SocketData>,
 ): void {
+
 	ws.data.clientIp = clientIp;
 	let sockets = ipSockets.get(clientIp);
-	if (!sockets) {
+
+	if(!sockets) {
 		sockets = new Set();
 		ipSockets.set(clientIp, sockets);
 	}
-	sockets.add(ws);
+
+	sockets.add(ws); 
+
 }
 
 export function removeIpSocket(ws: ServerWebSocket<SocketData>): void {

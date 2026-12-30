@@ -51,6 +51,7 @@ export class WsClient {
     this.clearReconnectTimer();
 
     try {
+
       const socket = new WebSocket(this.url);
       this.ws = socket;
 
@@ -64,6 +65,7 @@ export class WsClient {
         }
       };
 
+      
       socket.onmessage = (event) => {
         if (this.ws !== socket) return;
         try {

@@ -33,17 +33,16 @@ export const authRouter = Router();
 
 authRouter.post("/signup", signupRateLimit, async (req, res) => {
   const parsed = validateAuthBody(req.body);
-  if (!parsed.ok) {
+  if (!parsed.ok){
     return sendError(res, parsed.status, parsed.message);
   }
-  const { username, password } = parsed.data;
+  const {username, password} = parsed.data;
 
   // [DEMO - ISOLATED] Reserve demo_ prefix so real users cannot collide with demo cleanup
   if (isDemoUsername(username)) {
     return sendError(res, 400, "Username prefix 'demo_' is reserved");
   }
   // [/DEMO]
-
   // fast duplicate check before paying the password hash cost
   const userExist = await prisma.user.findUnique({
     where: { username },
@@ -51,7 +50,9 @@ authRouter.post("/signup", signupRateLimit, async (req, res) => {
   });
 
   if (userExist) {
+
     return sendError(res, 409, "Username already exists");
+
   }
 
   const hashPassword = await Bun.password.hash(password);

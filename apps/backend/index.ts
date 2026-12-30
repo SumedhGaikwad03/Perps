@@ -5,7 +5,14 @@ import express, {
 } from "express";
 import cors from "cors";
 import { requireDb } from "db";
-import { getPort, getAdminSecret, getCorsOrigins, getJwtSecret, JSON_BODY_LIMIT } from "./src/config";
+import {
+  JSON_BODY_LIMIT,
+  TRUST_PROXY_MODE,
+  getAdminSecret,
+  getCorsOptions,
+  getJwtSecret,
+  getPort,
+} from "./src/config";
 import { sendUnexpectedError } from "./src/http";
 import { globalApiRateLimit } from "./src/middleware/rateLimit";
 import {
@@ -28,65 +35,36 @@ import { marketRouter } from "./src/routes/markets";
 import { orderRouter } from "./src/routes/orders";
 import { userRouter } from "./src/routes/user";
 
-const app = express();
-// Trust X-Forwarded-For only from local reverse proxy (Caddy on 127.0.0.1 / ::1)
-app.set("trust proxy", "loopback");
-const corsOrigins = getCorsOrigins();
+// this here is the http pipeline here
+export function createApp() {
+  const app = express();
+  // Trust X-Forwarded-For only from local reverse proxy (Caddy on 127.0.0.1 / ::1)
+  app.set("trust proxy", TRUST_PROXY_MODE);
+  app.use(cors(getCorsOptions()));
+  app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (!origin) return callback(null, true);
-      if (corsOrigins.length > 0) {
-        return callback(null, corsOrigins.includes(origin));
-      }
-      if (process.env.NODE_ENV === "production") {
-        return callback(null, false);
-      }
-      // allow localhost dev clients in non-prod when CORS_ORIGIN is unset instead of reflecting any origin
-      const isLocalDev = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(
-        origin,
-      );
-      return callback(null, isLocalDev);
-    },
-    credentials: true,
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allowedHeaders: [
-      "Content-Type",
-      "Authorization",
-      "token",
-      "x-admin-token",
-      "admin_secret",
-    ],
-    exposedHeaders: [
-      "Retry-After",
-      "RateLimit-Limit",
-      "RateLimit-Remaining",
-      "RateLimit-Reset",
-    ],
-  }),
-);
+  app.use(healthRouter);
+  app.use("/api/v1", globalApiRateLimit);
+  app.use("/api/v1", healthRouter);
+  app.use("/api/v1", authRouter);
+  // [DEMO - ISOLATED] Mounts POST /api/v1/demo-login separately from core authRouter
+  app.use("/api/v1", demoRouter);
+  // [/DEMO]
+  app.use("/api/v1", orderRouter);
+  app.use("/api/v1", marketRouter);
+  app.use("/api/v1", collateralRouter);
+  app.use("/api/v1/user", userRouter);
 
-app.use(express.json({ limit: JSON_BODY_LIMIT }));
+  // global express 5 error handler: delegates known HTTP/RPC transport errors without leaking stack/db details
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    sendUnexpectedError(res, err);
+  });
 
-app.use(healthRouter);
-app.use("/api/v1", globalApiRateLimit);
-app.use("/api/v1", healthRouter);
-app.use("/api/v1", authRouter);
-// [DEMO - ISOLATED] Mounts POST /api/v1/demo-login separately from core authRouter
-app.use("/api/v1", demoRouter);
-// [/DEMO]
-app.use("/api/v1", orderRouter);
-app.use("/api/v1", marketRouter);
-app.use("/api/v1", collateralRouter);
-app.use("/api/v1/user", userRouter);
+  return app;
+}
+// this is the end of the http pipeline here
 
-// global express 5 error handler: delegates known HTTP/RPC transport errors without leaking stack/db details
-app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  sendUnexpectedError(res, err);
-});
-
-async function startServer(): Promise<void> {
+export async function startServer(): Promise<void> {
   // verify required config/secrets/db and wait for redis/pub-sub before accepting HTTP traffic
   const port = getPort();
   getJwtSecret();
@@ -96,6 +74,8 @@ async function startServer(): Promise<void> {
   // [DEMO - ISOLATED] Periodic cleanup worker for expired demo accounts
   startDemoCleanupWorker();
   // [/DEMO]
+
+  const app = createApp();
 
   const server = await new Promise<ReturnType<typeof app.listen>>(
     (resolve, reject) => {
@@ -131,9 +111,12 @@ async function startServer(): Promise<void> {
 
   process.on("SIGINT", () => void shutdown("SIGINT"));
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
 }
 
-startServer().catch((err) => {
-  console.error("[Backend] Fatal startup error:", err);
-  process.exit(1);
-});
+if (import.meta.main) {
+  startServer().catch((err) => {
+    console.error("[Backend] Fatal startup error:", err);
+    process.exit(1);
+  });
+}

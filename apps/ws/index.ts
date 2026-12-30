@@ -20,7 +20,7 @@ import {
 
 // Fail fast before opening sockets or Redis connections if JWT_SECRET is missing
 getJwtSecret();
-await connectRedisPubSub();
+await connectRedisPubSub(); 
 
 const server = Bun.serve<SocketData>({
 	port: PORT,
@@ -61,12 +61,16 @@ const server = Bun.serve<SocketData>({
 		perMessageDeflate: false,
 
 		open(ws) {
+
 			if (ws.data.clientIp) {
 				addIpSocket(ws.data.clientIp, ws);
 			}
+
+			
 			if (ws.data.userId) {
 				addUserSocket(ws.data.userId, ws);
 			}
+
 			sendJson(ws, { type: "connected", id: ws.data.id });
 		},
 
