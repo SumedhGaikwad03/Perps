@@ -24,7 +24,7 @@ export function validateMarketTargetQuery(
 ): ValidationResult<{ marketId: string; symbol: string }> {
   const query = isObjectRecord(rawQuery) ? rawQuery : {};
   const keys = ["marketId", "id", "symbol", ...extraKeys];
-  if (keys.some((k) => query[k] !== undefined && typeof query[k] !== "string")) {
+  if (keys.some((key) => query[key] !== undefined && typeof query[key] !== "string")) {
     return fail("Invalid query parameter");
   }
 

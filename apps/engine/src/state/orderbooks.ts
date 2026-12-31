@@ -10,29 +10,29 @@ const orderBooks = new Map<string, OrderBook>();
 
 // normalize price strings ("100.0" -> "100") so equivalent prices share one resting level
 export function canonicalizePrice(price: Decimal.Value): string | null {
-  const d = safeDecimal(price);
-  return d?.gt(0) ? d.toString() : null;
+  const parsedPrice = safeDecimal(price);
+  return parsedPrice?.gt(0) ? parsedPrice.toString() : null;
 }
 
 function lowerBoundPrice(
   sorted: string[],
-  dTarget: Decimal,
+  targetPrice: Decimal,
   descending: boolean,
 ): number {
-  let lo = 0;
-  let hi = sorted.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
+  let left = 0;
+  let right = sorted.length;
+  while (left < right) {
+    const mid = (left + right) >>> 1;
     const midKey = sorted[mid];
     if (!midKey) break;
-    const cmp = new Decimal(midKey).comparedTo(dTarget);
-    if (descending ? cmp > 0 : cmp < 0) {
-      lo = mid + 1;
+    const comparison = new Decimal(midKey).comparedTo(targetPrice);
+    if (descending ? comparison > 0 : comparison < 0) {
+      left = mid + 1;
     } else {
-      hi = mid;
+      right = mid;
     }
   }
-  return lo;
+  return left;
 }
 
 function insertSortedPrice(
@@ -40,14 +40,14 @@ function insertSortedPrice(
   priceKey: string,
   descending: boolean,
 ): void {
-  const dTarget = new Decimal(priceKey);
-  const idx = lowerBoundPrice(sorted, dTarget, descending);
-  for (let i = idx; i < sorted.length; i++) {
+  const targetPrice = new Decimal(priceKey);
+  const insertIdx = lowerBoundPrice(sorted, targetPrice, descending);
+  for (let i = insertIdx; i < sorted.length; i++) {
     const existingKey = sorted[i];
-    if (!existingKey || !new Decimal(existingKey).eq(dTarget)) break;
+    if (!existingKey || !new Decimal(existingKey).eq(targetPrice)) break;
     if (existingKey === priceKey) return;
   }
-  sorted.splice(idx, 0, priceKey);
+  sorted.splice(insertIdx, 0, priceKey);
 }
 
 function removeSortedPrice(
@@ -55,11 +55,11 @@ function removeSortedPrice(
   priceKey: string,
   descending: boolean,
 ): void {
-  const dTarget = new Decimal(priceKey);
-  const idx = lowerBoundPrice(sorted, dTarget, descending);
-  for (let i = idx; i < sorted.length; i++) {
+  const targetPrice = new Decimal(priceKey);
+  const startIdx = lowerBoundPrice(sorted, targetPrice, descending);
+  for (let i = startIdx; i < sorted.length; i++) {
     const existingKey = sorted[i];
-    if (!existingKey || !new Decimal(existingKey).eq(dTarget)) break;
+    if (!existingKey || !new Decimal(existingKey).eq(targetPrice)) break;
     if (existingKey === priceKey) {
       sorted.splice(i, 1);
       return;

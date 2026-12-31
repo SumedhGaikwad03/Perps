@@ -28,9 +28,9 @@ export function buildCandidateFills(
   fills: ReadonlyArray<Tradefill>,
 ): CandidateFillRow[] {
   return fills.map((fill, idx) => {
-    const dQty = safeDecimal(fill.qty);
-    const dPrice = safeDecimal(fill.price);
-    if (!dQty || dQty.lte(0) || !dPrice || dPrice.lte(0)) {
+    const fillQty = safeDecimal(fill.qty);
+    const fillPrice = safeDecimal(fill.price);
+    if (!fillQty || fillQty.lte(0) || !fillPrice || fillPrice.lte(0)) {
       throw new Error(`Invalid fill price/qty on ${takerOrderId}: ${fill.qty}`);
     }
 
@@ -64,22 +64,22 @@ export function planOrderFillUpdates(
   const increments = new Map<string, Decimal>();
 
   for (const fill of newFills) {
-    const dQty = safeDecimal(fill.qty);
-    if (!dQty || dQty.lte(0)) {
+    const fillQty = safeDecimal(fill.qty);
+    if (!fillQty || fillQty.lte(0)) {
       throw new Error(`Invalid new fill quantity: ${fill.qty}`);
     }
 
     increments.set(
       fill.maker_order_id,
-      (increments.get(fill.maker_order_id) ?? new Decimal(0)).plus(dQty),
+      (increments.get(fill.maker_order_id) ?? new Decimal(0)).plus(fillQty),
     );
     increments.set(
       fill.taker_order_id,
-      (increments.get(fill.taker_order_id) ?? new Decimal(0)).plus(dQty),
+      (increments.get(fill.taker_order_id) ?? new Decimal(0)).plus(fillQty),
     );
   }
 
-  const orderMap = new Map(orders.map((o) => [o.id, o]));
+  const orderMap = new Map(orders.map((order) => [order.id, order]));
   for (const id of increments.keys()) {
     if (!orderMap.has(id)) {
       throw new Error(`Order ${id} not found for fill update`);
@@ -88,17 +88,17 @@ export function planOrderFillUpdates(
 
   const updates: OrderFillUpdate[] = [];
   for (const order of orders) {
-    const dAdded = increments.get(order.id);
-    if (!dAdded || dAdded.lte(0)) continue;
+    const addedFillQty = increments.get(order.id);
+    if (!addedFillQty || addedFillQty.lte(0)) continue;
 
-    const dPrevFilled = safeDecimal(order.filledQty) ?? new Decimal(0);
-    const dOrderQty = safeDecimal(order.qty) ?? new Decimal(0);
-    const dUpdatedFilled = dPrevFilled.plus(dAdded);
-    const isFulfilled = dUpdatedFilled.gte(dOrderQty);
+    const previousFilledQty = safeDecimal(order.filledQty) ?? new Decimal(0);
+    const orderQty = safeDecimal(order.qty) ?? new Decimal(0);
+    const updatedFilledQty = previousFilledQty.plus(addedFillQty);
+    const isFulfilled = updatedFilledQty.gte(orderQty);
 
     updates.push({
       id: order.id,
-      filledQty: dUpdatedFilled.toString(),
+      filledQty: updatedFilledQty.toString(),
       status: isFulfilled ? "FILLED" : "PARTIALLY_FILLED",
     });
   }

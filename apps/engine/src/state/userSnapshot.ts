@@ -15,9 +15,10 @@ export function publishUserSnapshot(userId: string): void {
   if (userId.startsWith("bot_") || userId === INSURANCE_FUND_USER_ID) return;
 
   const balances = getOrCreateBalance(userId);
-  const positions = getUserPositionsSnapshot(userId).map((p) => ({
-    ...p,
-    symbol: getOrderBook(p.marketId)?.symbol || `${p.baseToken}_USDC`,
+  const positions = getUserPositionsSnapshot(userId).map((position) => ({
+    ...position,
+    symbol:
+      getOrderBook(position.marketId)?.symbol || `${position.baseToken}_USDC`,
   }));
 
   const openOrders = getUserOpenOrdersSnapshot(userId);

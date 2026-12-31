@@ -45,25 +45,27 @@ export function roundToIncrement(
 	incrementStr: string,
 	fallbackIncrement: Decimal.Value,
 ): string {
-	const parsedInc = safeDecimal(incrementStr);
-	const fallbackInc = safeDecimal(fallbackIncrement);
-	const dInc = parsedInc?.gt(0)
-		? parsedInc
-		: fallbackInc?.gt(0)
-			? fallbackInc
+	const parsedIncrement = safeDecimal(incrementStr);
+	const fallbackDecimal = safeDecimal(fallbackIncrement);
+	const stepIncrement = parsedIncrement?.gt(0)
+		? parsedIncrement
+		: fallbackDecimal?.gt(0)
+			? fallbackDecimal
 			: new Decimal(1);
-	const decimals = dInc.decimalPlaces();
+	const decimals = stepIncrement.decimalPlaces();
 
-	const dVal = safeDecimal(val);
-	if (!dVal) {
+	const inputDecimal = safeDecimal(val);
+	if (!inputDecimal) {
 		return new Decimal(0).toFixed(decimals);
 	}
-	const dRounded = dVal
-		.div(dInc)
+	const roundedDecimal = inputDecimal
+		.div(stepIncrement)
 		.toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
-		.times(dInc);
+		.times(stepIncrement);
 
-	return (dRounded.isZero() ? new Decimal(0) : dRounded).toFixed(decimals);
+	return (roundedDecimal.isZero() ? new Decimal(0) : roundedDecimal).toFixed(
+		decimals,
+	);
 }
 
 export async function fetchActiveMarkets(): Promise<BotMarket[]> {

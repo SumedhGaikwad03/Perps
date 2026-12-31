@@ -15,11 +15,11 @@ export function hasSufficientFokLiquidity(
 ): boolean {
   if (!canCrossBook) return false;
 
-  const { command, book, isBid, opposingSide, dQty, dPrice } = ctx;
+  const { command, book, isBid, opposingSide, orderQty, orderPrice } = ctx;
   const { userId, marketId, orderType } = command;
   const opposingBook = isBid ? book.asks : book.bids;
 
-  let dAvailableQty = new Decimal(0);
+  let availableQty = new Decimal(0);
 
   const takerOpenOrders = getUserOpenOrdersMap(userId);
   let takerSelfPrices: Set<string> | null = null;
@@ -37,12 +37,12 @@ export function hasSufficientFokLiquidity(
   }
 
   for (const priceKey of sortedPrices) {
-    const dLevelPrice = safeDecimal(priceKey);
-    if (!dLevelPrice) continue;
+    const levelPrice = safeDecimal(priceKey);
+    if (!levelPrice) continue;
 
     if (orderType === "LIMIT") {
-      if (isBid && dLevelPrice.gt(dPrice)) break;
-      if (!isBid && dLevelPrice.lt(dPrice)) break;
+      if (isBid && levelPrice.gt(orderPrice)) break;
+      if (!isBid && levelPrice.lt(orderPrice)) break;
     }
 
     const level = opposingBook.get(priceKey);
@@ -50,19 +50,23 @@ export function hasSufficientFokLiquidity(
 
     if (takerSelfPrices?.has(priceKey)) {
       // Skip our own resting orders because STP cancels them instead of filling.
-      for (const o of level.orders) {
-        if (o.userId === userId) continue;
-        const dRem = clampZero(
-          toDecimalOrZero(o.qty).minus(toDecimalOrZero(o.filledQty)),
+      for (const restingOrder of level.orders) {
+        if (restingOrder.userId === userId) continue;
+        const restingRemainingQty = clampZero(
+          toDecimalOrZero(restingOrder.qty).minus(
+            toDecimalOrZero(restingOrder.filledQty),
+          ),
         );
-        if (dRem.gt(0)) dAvailableQty = dAvailableQty.plus(dRem);
+        if (restingRemainingQty.gt(0)) {
+          availableQty = availableQty.plus(restingRemainingQty);
+        }
       }
     } else {
-      const dLvlQty = toDecimalOrZero(level.totalQty);
-      if (dLvlQty.gt(0)) dAvailableQty = dAvailableQty.plus(dLvlQty);
+      const levelQty = toDecimalOrZero(level.totalQty);
+      if (levelQty.gt(0)) availableQty = availableQty.plus(levelQty);
     }
 
-    if (dAvailableQty.gte(dQty)) {
+    if (availableQty.gte(orderQty)) {
       return true;
     }
   }
@@ -73,7 +77,7 @@ export function hasSufficientFokLiquidity(
 export async function rejectFokOrder(ctx: MatchingRunContext): Promise<void> {
   const {
     command,
-    dExpectedLockedMargin,
+    expectedLockedMargin,
     loopbackId,
     externalDbEvents,
     dbEvents,
@@ -81,16 +85,18 @@ export async function rejectFokOrder(ctx: MatchingRunContext): Promise<void> {
   const { userId } = command;
 
   // unlock only what we actually locked on entry (MARKET orders may have locked 0 or multi-level estimate)
-  const bal = getBalance(userId);
-  const dLockedBal = bal ? toDecimalOrZero(bal.locked_bal) : new Decimal(0);
-  const dMarginToUnlock = command.reduceOnly
+  const balance = getBalance(userId);
+  const lockedBalance = balance
+    ? toDecimalOrZero(balance.locked_bal)
+    : new Decimal(0);
+  const marginToUnlock = command.reduceOnly
     ? new Decimal(0)
-    : Decimal.min(dExpectedLockedMargin, dLockedBal);
+    : Decimal.min(expectedLockedMargin, lockedBalance);
 
-  if (dMarginToUnlock.gt(0)) {
+  if (marginToUnlock.gt(0)) {
     adjustBalance(
       userId,
-      { availDelta: dMarginToUnlock, lockedDelta: dMarginToUnlock.neg() },
+      { availDelta: marginToUnlock, lockedDelta: marginToUnlock.neg() },
       dbEvents,
     );
   }

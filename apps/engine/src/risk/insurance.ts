@@ -70,11 +70,11 @@ export async function ensureInsuranceFundAccount(): Promise<void> {
 
 // credits trading fees or liquidation leftover surplus straight to the insurance fund
 export function creditInsuranceFund(amount: Decimal.Value): DbEventEntry[] {
-  const dAmount = safeDecimal(amount);
-  if (!dAmount || dAmount.lte(0)) return [];
+  const creditAmount = safeDecimal(amount);
+  if (!creditAmount || creditAmount.lte(0)) return [];
 
   const events: DbEventEntry[] = [];
-  adjustBalance(INSURANCE_FUND_USER_ID, { availDelta: dAmount }, events);
+  adjustBalance(INSURANCE_FUND_USER_ID, { availDelta: creditAmount }, events);
   return events;
 }
 
@@ -83,19 +83,19 @@ export function drawFromInsuranceFund(
   neededAmount: Decimal.Value,
   dbEvents: DbEventEntry[],
 ): Decimal {
-  const dNeeded = safeDecimal(neededAmount);
-  if (!dNeeded || dNeeded.lte(0)) return new Decimal(0);
+  const neededDecimal = safeDecimal(neededAmount);
+  if (!neededDecimal || neededDecimal.lte(0)) return new Decimal(0);
 
-  const bal = getOrCreateBalance(INSURANCE_FUND_USER_ID);
-  const dAvail = new Decimal(bal.available_bal || "0");
-  if (dAvail.lte(0)) return new Decimal(0);
+  const reserveBalance = getOrCreateBalance(INSURANCE_FUND_USER_ID);
+  const availableReserve = new Decimal(reserveBalance.available_bal || "0");
+  if (availableReserve.lte(0)) return new Decimal(0);
 
-  const dCovered = Decimal.min(dAvail, dNeeded);
+  const coveredAmount = Decimal.min(availableReserve, neededDecimal);
   adjustBalance(
     INSURANCE_FUND_USER_ID,
-    { availDelta: dCovered.neg() },
+    { availDelta: coveredAmount.neg() },
     dbEvents,
   );
 
-  return dCovered;
+  return coveredAmount;
 }

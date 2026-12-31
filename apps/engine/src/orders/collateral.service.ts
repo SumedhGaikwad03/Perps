@@ -12,9 +12,9 @@ export async function handleOnRamp(
   clientRead: EngineAckClient,
 ): Promise<void> {
   const { userId, amount } = command;
-  const dAmount = safeDecimal(amount);
+  const depositAmount = safeDecimal(amount);
 
-  if (!dAmount || dAmount.lte(0)) {
+  if (!depositAmount || depositAmount.lte(0)) {
     await rejectAndAck(
       clientRead,
       streamEntryId,
@@ -25,15 +25,19 @@ export async function handleOnRamp(
   }
 
   const dbEvents: DbEventEntry[] = [];
-  const updated = adjustBalance(userId, { availDelta: dAmount }, dbEvents);
+  const updatedBalance = adjustBalance(
+    userId,
+    { availDelta: depositAmount },
+    dbEvents,
+  );
 
   await flushDbEvents(dbEvents);
   publishUserSnapshot(userId);
 
   await replyAndAck(clientRead, streamEntryId, loopbackId, "SUCCESS", {
     userId,
-    available_bal: updated.available_bal,
-    locked_bal: updated.locked_bal,
+    available_bal: updatedBalance.available_bal,
+    locked_bal: updatedBalance.locked_bal,
   });
 }
 
@@ -44,9 +48,9 @@ export async function handleOffRamp(
   clientRead: EngineAckClient,
 ): Promise<void> {
   const { userId, amount } = command;
-  const dAmountToDeduct = safeDecimal(amount);
+  const withdrawAmount = safeDecimal(amount);
 
-  if (!dAmountToDeduct || dAmountToDeduct.lte(0)) {
+  if (!withdrawAmount || withdrawAmount.lte(0)) {
     await rejectAndAck(
       clientRead,
       streamEntryId,
@@ -67,8 +71,8 @@ export async function handleOffRamp(
     return;
   }
 
-  const dAvailBal = toDecimalOrZero(currentBalances.available_bal);
-  if (dAvailBal.lt(dAmountToDeduct)) {
+  const availableBalance = toDecimalOrZero(currentBalances.available_bal);
+  if (availableBalance.lt(withdrawAmount)) {
     await rejectAndAck(
       clientRead,
       streamEntryId,
@@ -79,7 +83,7 @@ export async function handleOffRamp(
   }
 
   const dbEvents: DbEventEntry[] = [];
-  adjustBalance(userId, { availDelta: dAmountToDeduct.neg() }, dbEvents);
+  adjustBalance(userId, { availDelta: withdrawAmount.neg() }, dbEvents);
 
   await flushDbEvents(dbEvents);
   publishUserSnapshot(userId);

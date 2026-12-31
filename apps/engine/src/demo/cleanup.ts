@@ -67,9 +67,9 @@ async function closeAllDemoPositions(
 			book?.lastTradedPrice ||
 			pos.entryPrice ||
 			"1";
-		const dClosePrice = safeDecimal(fallbackPrice);
+		const closePriceDecimal = safeDecimal(fallbackPrice);
 
-		if (book && dClosePrice?.gt(0)) {
+		if (book && closePriceDecimal?.gt(0)) {
 			// Use a MARKET reduce-only close so resting opposing book levels absorb the demo position regardless of spread.
 			await executeReverseCloseOrder({
 				userId,
@@ -82,7 +82,7 @@ async function closeAllDemoPositions(
 
 			const remaining = getPosition(posKey);
 			if (remaining && safeDecimal(remaining.qty)?.gt(0)) {
-				adlPosition(remaining, dClosePrice, dbEvents);
+				adlPosition(remaining, closePriceDecimal, dbEvents);
 			}
 		}
 

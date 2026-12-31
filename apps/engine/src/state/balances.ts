@@ -111,19 +111,19 @@ export function unlockRestingOrderMargin(
     return new Decimal(0);
   }
 
-  const dOrderLocked = toDecimalOrZero(order.lockedMargin);
-  const dUserLocked = toDecimalOrZero(userBalance.locked_bal);
-  const dMarginToUnlock = Decimal.min(dOrderLocked, dUserLocked);
+  const orderLockedMargin = toDecimalOrZero(order.lockedMargin);
+  const userLockedBalance = toDecimalOrZero(userBalance.locked_bal);
+  const marginToUnlock = Decimal.min(orderLockedMargin, userLockedBalance);
   order.lockedMargin = "0";
 
-  if (dMarginToUnlock.gt(0)) {
+  if (marginToUnlock.gt(0)) {
     adjustBalance(
       userId,
-      { availDelta: dMarginToUnlock, lockedDelta: dMarginToUnlock.neg() },
+      { availDelta: marginToUnlock, lockedDelta: marginToUnlock.neg() },
       dbEvents,
     );
   }
-  return dMarginToUnlock;
+  return marginToUnlock;
 }
 
 // Postgres stores original initial lock on Order.lockedMargin, so hydration pro-rates remaining margin
@@ -134,11 +134,14 @@ export function prorateRestoredOrderMargin(
   reduceOnly: boolean,
 ): string {
   if (reduceOnly) return "0";
-  const dTotalQty = toDecimalOrZero(totalQty);
-  if (dTotalQty.lte(0)) return "0";
-  const dOrigLocked = toDecimalOrZero(origLockedMargin);
-  const dRemaining = clampZero(toDecimalOrZero(unexecutedQty));
-  return dOrigLocked.times(dRemaining).dividedBy(dTotalQty).toString();
+  const totalQtyDecimal = toDecimalOrZero(totalQty);
+  if (totalQtyDecimal.lte(0)) return "0";
+  const originalLockedDecimal = toDecimalOrZero(origLockedMargin);
+  const remainingQtyDecimal = clampZero(toDecimalOrZero(unexecutedQty));
+  return originalLockedDecimal
+    .times(remainingQtyDecimal)
+    .dividedBy(totalQtyDecimal)
+    .toString();
 }
 
 export function hasBalance(userId: string): boolean {

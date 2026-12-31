@@ -312,29 +312,33 @@ export function computeMarket24hStats(
   markPrice: string,
   lastTradedPrice: string,
 ): { high24h: string; low24h: string; volume24h: string } {
-  const dMark = safeDecimal(markPrice);
-  const dLtp = safeDecimal(lastTradedPrice);
-  const dBaseline =
-    dMark?.gt(0) ? dMark : dLtp?.gt(0) ? dLtp : new Decimal(0);
+  const parsedMarkPrice = safeDecimal(markPrice);
+  const parsedLastTradedPrice = safeDecimal(lastTradedPrice);
+  const baselinePrice =
+    parsedMarkPrice?.gt(0)
+      ? parsedMarkPrice
+      : parsedLastTradedPrice?.gt(0)
+        ? parsedLastTradedPrice
+        : new Decimal(0);
 
-  let dVolume = new Decimal(0);
-  let dHigh: Decimal | null = null;
-  let dLow: Decimal | null = null;
+  let totalVolume = new Decimal(0);
+  let highPrice: Decimal | null = null;
+  let lowPrice: Decimal | null = null;
 
   for (const fill of fills) {
-    const p = safeDecimal(fill.price);
-    const q = safeDecimal(fill.qty);
-    if (!p || !q || p.lte(0) || q.lte(0)) continue;
+    const fillPrice = safeDecimal(fill.price);
+    const fillQty = safeDecimal(fill.qty);
+    if (!fillPrice || !fillQty || fillPrice.lte(0) || fillQty.lte(0)) continue;
 
-    dVolume = dVolume.plus(p.times(q));
-    if (!dHigh || p.gt(dHigh)) dHigh = p;
-    if (!dLow || p.lt(dLow)) dLow = p;
+    totalVolume = totalVolume.plus(fillPrice.times(fillQty));
+    if (!highPrice || fillPrice.gt(highPrice)) highPrice = fillPrice;
+    if (!lowPrice || fillPrice.lt(lowPrice)) lowPrice = fillPrice;
   }
 
   return {
-    high24h: (dHigh ?? dBaseline).toString(),
-    low24h: (dLow ?? dBaseline).toString(),
-    volume24h: dVolume.toFixed(2),
+    high24h: (highPrice ?? baselinePrice).toString(),
+    low24h: (lowPrice ?? baselinePrice).toString(),
+    volume24h: totalVolume.toFixed(2),
   };
 }
 
@@ -344,23 +348,27 @@ export function computePriceChangePercent24h(
   markPrice: string,
   lastTradedPrice: string,
 ): string | undefined {
-  let dOpen: Decimal | null = null;
+  let openPrice: Decimal | null = null;
   for (const fill of fillsAsc) {
-    const p = safeDecimal(fill.price);
-    if (p?.gt(0)) {
-      dOpen = p;
+    const fillPrice = safeDecimal(fill.price);
+    if (fillPrice?.gt(0)) {
+      openPrice = fillPrice;
       break;
     }
   }
-  if (!dOpen) return undefined;
+  if (!openPrice) return undefined;
 
-  const dLtp = safeDecimal(lastTradedPrice);
-  const dMark = safeDecimal(markPrice);
-  const dClose = dLtp?.gt(0) ? dLtp : dMark?.gt(0) ? dMark : null;
-  if (!dClose) return undefined;
+  const parsedLastTradedPrice = safeDecimal(lastTradedPrice);
+  const parsedMarkPrice = safeDecimal(markPrice);
+  const closePrice = parsedLastTradedPrice?.gt(0)
+    ? parsedLastTradedPrice
+    : parsedMarkPrice?.gt(0)
+      ? parsedMarkPrice
+      : null;
+  if (!closePrice) return undefined;
 
-  const pct = dClose.minus(dOpen).dividedBy(dOpen).times(100);
-  return `${pct.gte(0) ? "+" : ""}${pct.toFixed(2)}%`;
+  const changePercent = closePrice.minus(openPrice).dividedBy(openPrice).times(100);
+  return `${changePercent.gte(0) ? "+" : ""}${changePercent.toFixed(2)}%`;
 }
 
 // fetches depth + mark prices for all markets in 1 hGetAll + 1 redis pipeline batch
@@ -371,9 +379,9 @@ export async function fetchMarketsSnapshotData(
   if (markets.length === 0) return snapshots;
 
   const tx = redisClient.multi();
-  for (const m of markets) {
-    tx.hGet(redisHashKeys.marketDepth(m.id), REDIS_HASH_DATA_FIELD);
-    tx.hGet(redisHashKeys.marketMarkPrice(m.id), REDIS_HASH_DATA_FIELD);
+  for (const market of markets) {
+    tx.hGet(redisHashKeys.marketDepth(market.id), REDIS_HASH_DATA_FIELD);
+    tx.hGet(redisHashKeys.marketMarkPrice(market.id), REDIS_HASH_DATA_FIELD);
   }
 
   const [markPricesByToken, multiResults] = await Promise.all([
@@ -381,9 +389,9 @@ export async function fetchMarketsSnapshotData(
     tx.exec(),
   ]);
 
-  for (const [i, market] of markets.entries()) {
-    const rawDepth = multiResults[i * 2];
-    const rawMarketMark = multiResults[i * 2 + 1];
+  for (const [index, market] of markets.entries()) {
+    const rawDepth = multiResults[index * 2];
+    const rawMarketMark = multiResults[index * 2 + 1];
 
     const depth = safeJsonParse<DepthSnapshotPayload>(
       typeof rawDepth === "string" ? rawDepth : null,

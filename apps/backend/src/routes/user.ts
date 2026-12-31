@@ -39,15 +39,17 @@ userRouter.get(
 
   const openOrders = rawOpenOrders
     ? Object.values(rawOpenOrders)
-        .map((openString) =>
-          safeJsonParse<Partial<UserOpenOrderSnapshot>>(openString),
+        .map((openOrderJson) =>
+          safeJsonParse<Partial<UserOpenOrderSnapshot>>(openOrderJson),
         )
-        .filter((o): o is Partial<UserOpenOrderSnapshot> => {
-          if (!o) return false;
-          if (o.status === "FILLED" || o.status === "CANCELLED") return false;
-          const dQty = safeDecimal(o.qty ?? "0");
-          const dFilled = safeDecimal(o.filledQty ?? "0");
-          if (dQty && dFilled && dQty.gt(0) && dFilled.gte(dQty)) {
+        .filter((openOrder): openOrder is Partial<UserOpenOrderSnapshot> => {
+          if (!openOrder) return false;
+          if (openOrder.status === "FILLED" || openOrder.status === "CANCELLED") {
+            return false;
+          }
+          const orderQty = safeDecimal(openOrder.qty ?? "0");
+          const filledQty = safeDecimal(openOrder.filledQty ?? "0");
+          if (orderQty && filledQty && orderQty.gt(0) && filledQty.gte(orderQty)) {
             return false;
           }
           return true;
@@ -71,17 +73,17 @@ userRouter.get(
   // skip stale zero-qty positions so UI hydration matches engine RAM
   const positions = rawPositions
     ? Object.values(rawPositions)
-        .map((posStr) =>
-          safeJsonParse<Partial<UserPositionSnapshot>>(posStr),
+        .map((positionJson) =>
+          safeJsonParse<Partial<UserPositionSnapshot>>(positionJson),
         )
-        .filter((pos): pos is Partial<UserPositionSnapshot> => {
-          if (!pos) return false;
+        .filter((position): position is Partial<UserPositionSnapshot> => {
+          if (!position) return false;
           const rawQty =
-            typeof pos.qty === "string" || typeof pos.qty === "number"
-              ? pos.qty
+            typeof position.qty === "string" || typeof position.qty === "number"
+              ? position.qty
               : null;
-          const dQty = safeDecimal(rawQty);
-          return Boolean(dQty?.gt(0));
+          const positionQty = safeDecimal(rawQty);
+          return Boolean(positionQty?.gt(0));
         })
     : [];
 
@@ -119,22 +121,22 @@ userRouter.get(
     take: TRADE_HISTORY_LIMIT,
   });
 
-  const tradeHistory = fills.map((f) => {
-    const isTaker = f.taker_id === userId;
-    const orderInfo = isTaker ? f.taker_order : f.maker_order;
+  const tradeHistory = fills.map((fill) => {
+    const isTaker = fill.taker_id === userId;
+    const orderInfo = isTaker ? fill.taker_order : fill.maker_order;
 
     return {
-      id: f.id,
-      marketId: f.marketId,
-      symbol: f.market?.symbol || "",
-      baseToken: f.market?.baseToken || "",
+      id: fill.id,
+      marketId: fill.marketId,
+      symbol: fill.market?.symbol || "",
+      baseToken: fill.market?.baseToken || "",
       side: orderInfo?.orderSide || "BID",
       role: isTaker ? "TAKER" : "MAKER",
       orderType: orderInfo?.orderType || "LIMIT",
-      price: f.price,
-      qty: f.qty,
-      fee: isTaker ? f.takerFee : f.makerFee,
-      createdAt: f.createdAt,
+      price: fill.price,
+      qty: fill.qty,
+      fee: isTaker ? fill.takerFee : fill.makerFee,
+      createdAt: fill.createdAt,
     };
   });
 

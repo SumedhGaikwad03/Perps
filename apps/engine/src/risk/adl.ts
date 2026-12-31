@@ -19,11 +19,11 @@ export function adlPosition(
   settlementPrice: Decimal.Value,
   dbEvents: DbEventEntry[],
 ): void {
-  const dSettlementPrice = safeDecimal(settlementPrice);
-  if (!dSettlementPrice || dSettlementPrice.lte(0)) return;
+  const settlementPriceDecimal = safeDecimal(settlementPrice);
+  if (!settlementPriceDecimal || settlementPriceDecimal.lte(0)) return;
 
-  let dLeftQty = toDecimalOrZero(bankruptPos.qty);
-  if (dLeftQty.lte(0)) return;
+  let remainingQty = toDecimalOrZero(bankruptPos.qty);
+  if (remainingQty.lte(0)) return;
 
   const {
     userId: bankruptUserId,
@@ -36,46 +36,49 @@ export function adlPosition(
 
   const candidates: Array<{ pos: Position; score: Decimal }> = [];
 
-  for (const [, other] of getAllPositions()) {
+  for (const [, counterparty] of getAllPositions()) {
     if (
-      other.marketId !== marketId ||
-      other.side === bankruptSide ||
-      other.userId === bankruptUserId
+      counterparty.marketId !== marketId ||
+      counterparty.side === bankruptSide ||
+      counterparty.userId === bankruptUserId
     ) {
       continue;
     }
 
-    const dOtherQty = safeDecimal(other.qty);
-    if (!dOtherQty || dOtherQty.lte(0)) continue;
+    const counterpartyQty = safeDecimal(counterparty.qty);
+    if (!counterpartyQty || counterpartyQty.lte(0)) continue;
 
-    const dPnl = calculateUnrealizedPnl(
-      other.side,
-      other.entryPrice,
-      dSettlementPrice,
-      dOtherQty,
+    const unrealizedPnl = calculateUnrealizedPnl(
+      counterparty.side,
+      counterparty.entryPrice,
+      settlementPriceDecimal,
+      counterpartyQty,
     );
 
     // Floor margin at 1e-8 to prevent division by zero.
-    const dMargin = Decimal.max("1e-8", toDecimalOrZero(other.margin));
-    const dLev = safeDecimal(other.leverage) ?? new Decimal(1);
-    const dScore = dPnl.dividedBy(dMargin).times(dLev);
+    const flooredMargin = Decimal.max(
+      "1e-8",
+      toDecimalOrZero(counterparty.margin),
+    );
+    const leverageDecimal = safeDecimal(counterparty.leverage) ?? new Decimal(1);
+    const adlScore = unrealizedPnl.dividedBy(flooredMargin).times(leverageDecimal);
 
-    candidates.push({ pos: other, score: dScore });
+    candidates.push({ pos: counterparty, score: adlScore });
   }
 
   // Deleverage highest profit and leverage traders first.
   candidates.sort((a, b) => b.score.comparedTo(a.score));
 
-  const settlePriceStr = dSettlementPrice.toString();
+  const settlePriceStr = settlementPriceDecimal.toString();
 
   for (const { pos: target } of candidates) {
-    if (dLeftQty.lte(0)) break;
+    if (remainingQty.lte(0)) break;
 
-    const dTargetQty = new Decimal(target.qty);
-    const dMatchQty = Decimal.min(dLeftQty, dTargetQty);
-    if (dMatchQty.lte(0)) continue;
+    const targetQty = new Decimal(target.qty);
+    const matchQty = Decimal.min(remainingQty, targetQty);
+    if (matchQty.lte(0)) continue;
 
-    const matchQtyStr = dMatchQty.toString();
+    const matchQtyStr = matchQty.toString();
 
     // Close the bankrupt user's side (opposingSide reduces the position).
     updatePositionFills(
@@ -111,11 +114,11 @@ export function adlPosition(
 
     publishUserSnapshot(target.userId);
 
-    dLeftQty = dLeftQty.minus(dMatchQty);
+    remainingQty = remainingQty.minus(matchQty);
   }
 
   // Safety fallback if no opposing position existed in memory.
-  if (dLeftQty.gt(0)) {
+  if (remainingQty.gt(0)) {
     deletePosition(`${bankruptUserId}:${marketId}`);
   }
 }

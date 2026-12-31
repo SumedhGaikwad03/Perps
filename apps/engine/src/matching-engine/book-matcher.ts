@@ -16,40 +16,41 @@ export function matchAgainstBook(
   ctx: MatchingRunContext,
   sortedPrices: string[],
   canCrossBook: boolean,
-): { fills: MatchedFill[]; dRemainingQty: Decimal } {
-  const { command, book, isBid, opposingSide, dQty, dPrice, dbEvents } = ctx;
+): { fills: MatchedFill[]; remainingQty: Decimal } {
+  const { command, book, isBid, opposingSide, orderQty, orderPrice, dbEvents } =
+    ctx;
   const { userId, marketId, orderType } = command;
   const opposingBook = isBid ? book.asks : book.bids;
 
   const fills: MatchedFill[] = [];
-  let dRemainingQty = dQty;
+  let remainingQty = orderQty;
 
   if (!canCrossBook) {
-    return { fills, dRemainingQty };
+    return { fills, remainingQty };
   }
 
   // Snapshot sortedPrices because deleteBookPriceLevel splices empty keys from the cached ladder.
   for (const priceKey of [...sortedPrices]) {
-    if (dRemainingQty.lte(0)) break;
+    if (remainingQty.lte(0)) break;
 
-    const dLevelPrice = safeDecimal(priceKey);
-    if (!dLevelPrice) continue;
+    const levelPrice = safeDecimal(priceKey);
+    if (!levelPrice) continue;
     if (orderType === "LIMIT") {
-      if (isBid && dLevelPrice.gt(dPrice)) break;
-      if (!isBid && dLevelPrice.lt(dPrice)) break;
+      if (isBid && levelPrice.gt(orderPrice)) break;
+      if (!isBid && levelPrice.lt(orderPrice)) break;
     }
 
     const priceLevel = opposingBook.get(priceKey);
     if (!priceLevel) continue;
 
-    while (priceLevel.orders.length > 0 && dRemainingQty.gt(0)) {
+    while (priceLevel.orders.length > 0 && remainingQty.gt(0)) {
       const restingOrder = priceLevel.orders[0];
       if (!restingOrder) break;
-      const dRestingQty = new Decimal(restingOrder.qty);
-      const dRestingFilled = new Decimal(restingOrder.filledQty || "0");
-      const dRestingRemaining = Decimal.max(
+      const restingOrderQty = new Decimal(restingOrder.qty);
+      const restingFilledQty = new Decimal(restingOrder.filledQty || "0");
+      const restingRemainingQty = Decimal.max(
         0,
-        dRestingQty.minus(dRestingFilled),
+        restingOrderQty.minus(restingFilledQty),
       );
 
       // Self-Trade Prevention (Cancel-Maker): never let an account trade against its own resting order.
@@ -57,7 +58,7 @@ export function matchAgainstBook(
         priceLevel.orders.shift();
         priceLevel.totalQty = Decimal.max(
           0,
-          new Decimal(priceLevel.totalQty).minus(dRestingRemaining),
+          new Decimal(priceLevel.totalQty).minus(restingRemainingQty),
         ).toString();
 
         unlockRestingOrderMargin(restingOrder, userId, dbEvents);
@@ -90,43 +91,43 @@ export function matchAgainstBook(
         continue;
       }
 
-      const dMatchQty = Decimal.min(dRemainingQty, dRestingRemaining);
-      if (dMatchQty.lte(0)) break;
+      const matchQty = Decimal.min(remainingQty, restingRemainingQty);
+      if (matchQty.lte(0)) break;
 
-      const dMakerRemainingMargin = new Decimal(
+      const makerRemainingMargin = new Decimal(
         restingOrder.lockedMargin || "0",
       );
-      const dMakerMarginToRelease = dRestingRemaining.gt(0)
+      const makerMarginToRelease = restingRemainingQty.gt(0)
         ? Decimal.min(
-            dMakerRemainingMargin,
-            dMatchQty.dividedBy(dRestingRemaining).times(dMakerRemainingMargin),
+            makerRemainingMargin,
+            matchQty.dividedBy(restingRemainingQty).times(makerRemainingMargin),
           )
         : new Decimal(0);
 
       fills.push({
         price: priceKey,
-        qty: dMatchQty.toString(),
+        qty: matchQty.toString(),
         makerOrderId: restingOrder.originalOrderId,
         makerUserId: restingOrder.userId,
         makerUserLeverage: restingOrder.leverage || "1",
-        makerMarginToRealase: dMakerMarginToRelease.toString(),
+        makerMarginToRealase: makerMarginToRelease.toString(),
         takerSide: command.side,
       });
 
-      const newRestingFilled = dRestingFilled.plus(dMatchQty);
-      restingOrder.filledQty = newRestingFilled.toString();
+      const updatedRestingFilledQty = restingFilledQty.plus(matchQty);
+      restingOrder.filledQty = updatedRestingFilledQty.toString();
       restingOrder.lockedMargin = Decimal.max(
         0,
-        dMakerRemainingMargin.minus(dMakerMarginToRelease),
+        makerRemainingMargin.minus(makerMarginToRelease),
       ).toString();
 
-      dRemainingQty = dRemainingQty.minus(dMatchQty);
+      remainingQty = remainingQty.minus(matchQty);
       priceLevel.totalQty = Decimal.max(
         0,
-        new Decimal(priceLevel.totalQty).minus(dMatchQty),
+        new Decimal(priceLevel.totalQty).minus(matchQty),
       ).toString();
 
-      const isMakerFullyFilled = newRestingFilled.gte(dRestingQty);
+      const isMakerFullyFilled = updatedRestingFilledQty.gte(restingOrderQty);
       const makerUpdateMsg: UserOrderUpdatePayload = {
         eventType: "ORDER_UPDATE",
         orderId: restingOrder.originalOrderId,
@@ -134,7 +135,7 @@ export function matchAgainstBook(
         executeQty: restingOrder.filledQty,
         remaningQty: Decimal.max(
           0,
-          dRestingQty.minus(newRestingFilled),
+          restingOrderQty.minus(updatedRestingFilledQty),
         ).toString(),
       };
       publishChannelMessage(
@@ -173,5 +174,5 @@ export function matchAgainstBook(
     }
   }
 
-  return { fills, dRemainingQty };
+  return { fills, remainingQty };
 }

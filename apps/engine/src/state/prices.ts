@@ -53,6 +53,6 @@ export function getBinanceBaseToken(
 
 export function getBinanceStreams(): string {
   return Object.keys(binanceFeedMap)
-    .map((s) => `${s}@ticker`)
+    .map((streamName) => `${streamName}@ticker`)
     .join("/");
 }

@@ -36,8 +36,8 @@ export async function handlePositionUpdated(
 ): Promise<void> {
   const { userId, marketId, size, entryPrice, leverage, liquidationPrice } =
     payload;
-  const dLeverage = safeDecimal(leverage);
-  const safeLeverage = dLeverage?.gte(0) ? dLeverage.toString() : "0";
+  const parsedLeverage = safeDecimal(leverage);
+  const safeLeverage = parsedLeverage?.gte(0) ? parsedLeverage.toString() : "0";
 
   await tx.position.upsert({
     where: {

@@ -45,30 +45,30 @@ async function main() {
 	const takerBots: TakerBot[] = [];
 
 	// this gives an marketMakerBot for each market here 
-	for (const m of markets) {
-		const mm = new MarketMakerBot(
+	for (const market of markets) {
+		const marketMaker = new MarketMakerBot(
 			mmClient,
-			m.id,
-			m.symbol,
-			m.baseToken,
-			m.tickSize || "1",
-			m.stepSize || "0.001",
+			market.id,
+			market.symbol,
+			market.baseToken,
+			market.tickSize || "1",
+			market.stepSize || "0.001",
 		);
-		const tokenKey = m.baseToken.toUpperCase();
-		const list = mmBotsByToken.get(tokenKey) ?? [];
-		list.push(mm);
-		mmBotsByToken.set(tokenKey, list);
-		allMmBots.push(mm);
+		const tokenKey = market.baseToken.toUpperCase();
+		const marketMakers = mmBotsByToken.get(tokenKey) ?? [];
+		marketMakers.push(marketMaker);
+		mmBotsByToken.set(tokenKey, marketMakers);
+		allMmBots.push(marketMaker);
 
-		const taker = new TakerBot(
+		const takerBot = new TakerBot(
 			takerClient,
-			m.id,
-			m.symbol,
-			m.stepSize || "0.001",
+			market.id,
+			market.symbol,
+			market.stepSize || "0.001",
 		);
-		takerBots.push(taker);
+		takerBots.push(takerBot);
 
-		console.log(`[Bot Manager] Registered MM and Taker for ${m.symbol}`);
+		console.log(`[Bot Manager] Registered MM and Taker for ${market.symbol}`);
 	}
 
 	let activeWs: WebSocket | null = null;
@@ -89,7 +89,7 @@ async function main() {
 			console.log("[BOT Manager] Connected to Ws Gateway");
 
 			const channels = [
-				...new Set(markets.map((m) => wsChannels.markPrice(m.baseToken))),
+				...new Set(markets.map((market) => wsChannels.markPrice(market.baseToken))),
 			];
 			const subscribeMsg: WsClientMessage = { action: "subscribe", channels };
 			ws.send(JSON.stringify(subscribeMsg));
@@ -190,7 +190,7 @@ async function main() {
 		// give active quote/order requests a brief window to finish before exiting
 		await Promise.race([
 			Promise.allSettled([
-				...allMmBots.map((mm) => mm.waitForIdle()),
+				...allMmBots.map((marketMaker) => marketMaker.waitForIdle()),
 				...takerBots.map((taker) => taker.waitForIdle()),
 			]),
 			Bun.sleep(1500),

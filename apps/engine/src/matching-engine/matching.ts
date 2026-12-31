@@ -11,7 +11,7 @@ export async function executeMatchingFunction(
   command: CreateOrderCommand,
   loopbackId: string,
   externalDbEvents?: DbEventEntry[],
-  dExpectedLockedMargin?: Decimal,
+  expectedLockedMargin?: Decimal,
   isInternalRiskClose = false,
 ) {
   const { userId, marketId, side, qty, price, orderType, leverage } = command;
@@ -21,18 +21,18 @@ export async function executeMatchingFunction(
     return "book not found broo";
   }
 
-  const dQty = new Decimal(qty);
-  const dLeverage = safeDecimal(leverage) ?? new Decimal(1);
-  const dPrice = price
+  const orderQty = new Decimal(qty);
+  const parsedLeverage = safeDecimal(leverage) ?? new Decimal(1);
+  const orderPrice = price
     ? (safeDecimal(price) ?? new Decimal(0))
     : (safeDecimal(book.lastTradedPrice) ?? new Decimal(0));
 
   // use caller-locked margin when available so MARKET orders lock exact sweep collateral instead of $0 lastTradedPrice
   const resolvedExpectedLockedMargin =
-    dExpectedLockedMargin ??
+    expectedLockedMargin ??
     (command.reduceOnly
       ? new Decimal(0)
-      : dQty.times(dPrice).dividedBy(dLeverage));
+      : orderQty.times(orderPrice).dividedBy(parsedLeverage));
 
   const isBid = side === "BID";
   const opposingSide: "BID" | "ASK" = isBid ? "ASK" : "BID";
@@ -42,10 +42,10 @@ export async function executeMatchingFunction(
     book,
     isBid,
     opposingSide,
-    dQty,
-    dPrice,
-    dLeverage,
-    dExpectedLockedMargin: resolvedExpectedLockedMargin,
+    orderQty,
+    orderPrice,
+    leverage: parsedLeverage,
+    expectedLockedMargin: resolvedExpectedLockedMargin,
     loopbackId,
     isInternalRiskClose,
     externalDbEvents,
@@ -55,14 +55,14 @@ export async function executeMatchingFunction(
 
   // pull cached sorted price keys instead of sorting opposingBook.keys() on every order bro
   const sortedPrices = getSortedBookPrices(book, opposingSide);
-  const bestPriceDec =
+  const bestBookPrice =
     sortedPrices.length > 0 && sortedPrices[0] !== undefined
       ? safeDecimal(sortedPrices[0])
       : null;
   const canCrossBook =
-    bestPriceDec !== null &&
+    bestBookPrice !== null &&
     (orderType === "MARKET" ||
-      (isBid ? bestPriceDec.lte(dPrice) : bestPriceDec.gte(dPrice)));
+      (isBid ? bestBookPrice.lte(orderPrice) : bestBookPrice.gte(orderPrice)));
 
   if (
     command.timeInForce === "FOK" &&
@@ -72,11 +72,11 @@ export async function executeMatchingFunction(
     return;
   }
 
-  const { fills, dRemainingQty } = matchAgainstBook(
+  const { fills, remainingQty } = matchAgainstBook(
     ctx,
     sortedPrices,
     canCrossBook,
   );
   settleMatchedFills(ctx, fills);
-  await finalizeOrderRemainder(ctx, fills, dRemainingQty);
+  await finalizeOrderRemainder(ctx, fills, remainingQty);
 }

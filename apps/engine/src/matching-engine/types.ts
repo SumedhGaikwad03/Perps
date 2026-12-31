@@ -19,10 +19,10 @@ export interface MatchingRunContext {
   book: OrderBook;
   isBid: boolean;
   opposingSide: "BID" | "ASK";
-  dQty: Decimal;
-  dPrice: Decimal;
-  dLeverage: Decimal;
-  dExpectedLockedMargin: Decimal;
+  orderQty: Decimal;
+  orderPrice: Decimal;
+  leverage: Decimal;
+  expectedLockedMargin: Decimal;
   loopbackId: string;
   isInternalRiskClose?: boolean;
   externalDbEvents?: DbEventEntry[];

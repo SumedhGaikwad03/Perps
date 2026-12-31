@@ -35,32 +35,31 @@ import type {
 export function reconcileTakerBalancesAndFees(
   ctx: MatchingRunContext,
   fills: MatchedFill[],
-  dRestingMarginKept: Decimal,
+  restingMarginKept: Decimal,
 ): void {
-  const { command, dLeverage, dExpectedLockedMargin, dbEvents } =
-    ctx;
+  const { command, leverage, expectedLockedMargin, dbEvents } = ctx;
   const { userId } = command;
 
-  const dLockedToRelease = clampZero(
-    dExpectedLockedMargin.minus(dRestingMarginKept),
+  const lockedToRelease = clampZero(
+    expectedLockedMargin.minus(restingMarginKept),
   );
 
   if (fills.length > 0 && !command.reduceOnly) {
-    const dTotalActualSpend = fills.reduce(
-      (sum, f) =>
-        sum.plus(new Decimal(f.qty).times(f.price).dividedBy(dLeverage)),
+    const totalActualSpend = fills.reduce(
+      (sum, fill) =>
+        sum.plus(new Decimal(fill.qty).times(fill.price).dividedBy(leverage)),
       new Decimal(0),
     );
     const deltas = computeTakerReconcileDeltas(
-      dLockedToRelease,
-      dTotalActualSpend,
+      lockedToRelease,
+      totalActualSpend,
       true,
     );
     adjustBalance(userId, deltas, dbEvents);
   } else if (!command.reduceOnly) {
-    if (dLockedToRelease.gt(0)) {
+    if (lockedToRelease.gt(0)) {
       const deltas = computeTakerReconcileDeltas(
-        dLockedToRelease,
+        lockedToRelease,
         new Decimal(0),
         false,
       );
@@ -73,8 +72,8 @@ export function reconcileTakerBalancesAndFees(
   const isInternalRiskClose = Boolean(ctx.isInternalRiskClose);
   if (fills.length > 0 && !isInternalRiskClose) {
     for (const fill of fills) {
-      const dFillNotional = new Decimal(fill.qty).times(fill.price);
-      const takerFeePaid = collectTradeFee(userId, dFillNotional);
+      const fillNotional = new Decimal(fill.qty).times(fill.price);
+      const takerFeePaid = collectTradeFee(userId, fillNotional);
       fill.takerFee = takerFeePaid.fee.toString();
       dbEvents.push(...takerFeePaid.events);
     }
@@ -84,16 +83,16 @@ export function reconcileTakerBalancesAndFees(
 export async function finalizeOrderRemainder(
   ctx: MatchingRunContext,
   fills: MatchedFill[],
-  dRemainingQty: Decimal,
+  remainingQty: Decimal,
 ): Promise<void> {
   const {
     command,
     book,
     isBid,
-    dQty,
-    dPrice,
-    dLeverage,
-    dExpectedLockedMargin,
+    orderQty,
+    orderPrice,
+    leverage,
+    expectedLockedMargin,
     loopbackId,
     externalDbEvents,
     dbEvents,
@@ -101,55 +100,55 @@ export async function finalizeOrderRemainder(
   } = ctx;
   const { userId, marketId, side, qty, price, orderType, orderId } = command;
 
-  const dExecutedQty = dQty.minus(dRemainingQty);
-  const executedQtyStr = dExecutedQty.toString();
-  const remainingQtyStr = dRemainingQty.toString();
+  const executedQty = orderQty.minus(remainingQty);
+  const executedQtyStr = executedQty.toString();
+  const remainingQtyStr = remainingQty.toString();
 
   let finalStatus: FinalOrderStatus;
   const shouldRestGtc =
-    dRemainingQty.gt(0) &&
+    remainingQty.gt(0) &&
     orderType === "LIMIT" &&
     command.timeInForce === "GTC";
 
   const canonicalLimitPrice =
     orderType === "LIMIT"
-      ? (canonicalizePrice(price ?? dPrice) ?? dPrice.toString())
+      ? (canonicalizePrice(price ?? orderPrice) ?? orderPrice.toString())
       : null;
 
-  let dRestingMarginKept = new Decimal(0);
+  let restingMarginKept = new Decimal(0);
 
-  if (dRemainingQty.lte(0)) {
+  if (remainingQty.lte(0)) {
     finalStatus = "FILLED";
   } else if (shouldRestGtc) {
-    finalStatus = dExecutedQty.gt(0) ? "PARTIALLY_FILLED" : "OPEN";
+    finalStatus = executedQty.gt(0) ? "PARTIALLY_FILLED" : "OPEN";
     const targetSideName: "BID" | "ASK" = isBid ? "BID" : "ASK";
-    const restingPrice = canonicalLimitPrice ?? dPrice.toString();
+    const restingPrice = canonicalLimitPrice ?? orderPrice.toString();
     const level = getOrCreateBookPriceLevel(book, targetSideName, restingPrice);
 
-    dRestingMarginKept = command.reduceOnly
+    restingMarginKept = command.reduceOnly
       ? new Decimal(0)
-      : dRemainingQty.times(dPrice).dividedBy(dLeverage);
+      : remainingQty.times(orderPrice).dividedBy(leverage);
 
     level.orders.push({
       userId,
       originalOrderId: orderId,
-      qty: dQty.toString(),
+      qty: orderQty.toString(),
       filledQty: executedQtyStr,
-      leverage: dLeverage.toString(),
-      lockedMargin: dRestingMarginKept.toString(),
+      leverage: leverage.toString(),
+      lockedMargin: restingMarginKept.toString(),
       reduceOnly: Boolean(command.reduceOnly),
     });
 
     level.totalQty = new Decimal(level.totalQty || "0")
-      .plus(dRemainingQty)
+      .plus(remainingQty)
       .toString();
   } else {
-    finalStatus = dExecutedQty.gt(0) ? "PARTIALLY_FILLED" : "CANCELLED";
+    finalStatus = executedQty.gt(0) ? "PARTIALLY_FILLED" : "CANCELLED";
   }
 
-  reconcileTakerBalancesAndFees(ctx, fills, dRestingMarginKept);
+  reconcileTakerBalancesAndFees(ctx, fills, restingMarginKept);
 
-  const initialMargin = dExpectedLockedMargin.toString();
+  const initialMargin = expectedLockedMargin.toString();
 
   const orderAcceptedPayload: OrderAcceptedPayload = {
     orderId,
@@ -162,7 +161,7 @@ export async function finalizeOrderRemainder(
     timeInForce: command.timeInForce,
     reduceOnly: Boolean(command.reduceOnly),
     initialMargin,
-    lockedMargin: dRestingMarginKept.toString(),
+    lockedMargin: restingMarginKept.toString(),
     status: finalStatus === "CANCELLED" ? "CANCELLED" : "OPEN",
   };
 
@@ -188,7 +187,7 @@ export async function finalizeOrderRemainder(
     MirrorOpenOrder({
       ...orderAcceptedPayload,
       filledQty: executedQtyStr,
-      status: dExecutedQty.gt(0) ? "PARTIALLY_FILLED" : "OPEN",
+      status: executedQty.gt(0) ? "PARTIALLY_FILLED" : "OPEN",
     });
   } else {
     deleteMirroredOpenOrder(userId, orderId);

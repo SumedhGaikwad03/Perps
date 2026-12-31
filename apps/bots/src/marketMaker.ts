@@ -50,8 +50,8 @@ export function buildQuoteTasks(params: {
 
 	const tasks: QuoteTask[] = [];
 
-	for (let i = 1; i <= levels; i++) {
-		const offset = baseSpreadPercent / 2 + (i - 1) * levelSpacing;
+	for (let level = 1; level <= levels; level++) {
+		const offset = baseSpreadPercent / 2 + (level - 1) * levelSpacing;
 		const targetBidPrice = roundToIncrement(
 			centerPrice * (1 - offset) ,
 			tickSize ,
@@ -63,15 +63,15 @@ export function buildQuoteTasks(params: {
 			1,
 		);
 		const targetQty = roundToIncrement(
-			baseQty * 1.25 ** (i - 1),
+			baseQty * 1.25 ** (level - 1),
 			stepSize,
 			0.001,
 		);
 
-		const currentBid = activeBids.get(i);
+		const currentBid = activeBids.get(level);
 		if (!currentBid || currentBid.price !== targetBidPrice) {
 			tasks.push({
-				level: i,
+				level,
 				side: "BID",
 				targetPrice: targetBidPrice,
 				targetQty,
@@ -79,10 +79,10 @@ export function buildQuoteTasks(params: {
 			});
 		}
 
-		const currentAsk = activeAsks.get(i);
+		const currentAsk = activeAsks.get(level);
 		if (!currentAsk || currentAsk.price !== targetAskPrice) {
 			tasks.push({
-				level: i,
+				level,
 				side: "ASK",
 				targetPrice: targetAskPrice,
 				targetQty,
@@ -223,11 +223,16 @@ export class MarketMakerBot {
 		}
 		if (!live) return undefined;
 
-		const dAvail = safeDecimal(live.balances?.available_bal ?? "0");
-		const avail = dAvail ? dAvail.toNumber() : Number.NaN;
-		if (Number.isFinite(avail) && avail < MM_CONFIG.minAvailableBalances) {
+		const availableDecimal = safeDecimal(live.balances?.available_bal ?? "0");
+		const availableBalance = availableDecimal
+			? availableDecimal.toNumber()
+			: Number.NaN;
+		if (
+			Number.isFinite(availableBalance) &&
+			availableBalance < MM_CONFIG.minAvailableBalances
+		) {
 			console.log(
-				`[MM Health] Collateral low ($${avail.toFixed(2)}). Auto-refilling $${MM_CONFIG.refillAmount}...`,
+				`[MM Health] Collateral low ($${availableBalance.toFixed(2)}). Auto-refilling $${MM_CONFIG.refillAmount}...`,
 			);
 			await this.client
 				.onRamp(MM_CONFIG.refillAmount)
@@ -240,13 +245,20 @@ export class MarketMakerBot {
 		}
 
 		const positions = live.postions || live.positions || [];
-		const myPos = positions.find((p) => p.marketId === this.marketId);
-		if (myPos) {
-			const dPosQty = safeDecimal(myPos.qty || "0");
-			const size = dPosQty ? dPosQty.abs().toNumber() : Number.NaN;
-			if (Number.isFinite(size) && size > MM_CONFIG.maxInventoryQty) {
+		const marketPosition = positions.find(
+			(position) => position.marketId === this.marketId,
+		);
+		if (marketPosition) {
+			const positionQtyDecimal = safeDecimal(marketPosition.qty || "0");
+			const positionSize = positionQtyDecimal
+				? positionQtyDecimal.abs().toNumber()
+				: Number.NaN;
+			if (
+				Number.isFinite(positionSize) &&
+				positionSize > MM_CONFIG.maxInventoryQty
+			) {
 				const snappedQty = roundToIncrement(
-					dPosQty ? dPosQty.abs() : size,
+					positionQtyDecimal ? positionQtyDecimal.abs() : positionSize,
 					this.stepSize,
 					0.001,
 				);

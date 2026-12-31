@@ -14,30 +14,30 @@ export function collectTradeFee(
   traderUserId: string,
   notionalUsd: Decimal.Value,
 ): { fee: Decimal; events: DbEventEntry[] } {
-  const dNotional = safeDecimal(notionalUsd);
+  const notionalDecimal = safeDecimal(notionalUsd);
   if (
     traderUserId === INSURANCE_FUND_USER_ID ||
-    !dNotional ||
-    dNotional.lte(0)
+    !notionalDecimal ||
+    notionalDecimal.lte(0)
   ) {
     return { fee: new Decimal(0), events: [] };
   }
 
-  const bal = getBalance(traderUserId);
-  if (!bal) return { fee: new Decimal(0), events: [] };
+  const traderBalance = getBalance(traderUserId);
+  if (!traderBalance) return { fee: new Decimal(0), events: [] };
 
-  const dAvail = toDecimalOrZero(bal.available_bal);
-  const dRawFee = dNotional.times(DEFAULT_TRADE_FEE_RATE);
-  const dActualFee = Decimal.min(dAvail, dRawFee);
+  const availableBalance = toDecimalOrZero(traderBalance.available_bal);
+  const rawFee = notionalDecimal.times(DEFAULT_TRADE_FEE_RATE);
+  const actualFee = Decimal.min(availableBalance, rawFee);
 
-  if (dActualFee.lte(0)) return { fee: new Decimal(0), events: [] };
+  if (actualFee.lte(0)) return { fee: new Decimal(0), events: [] };
 
   const events: DbEventEntry[] = [];
-  adjustBalance(traderUserId, { availDelta: dActualFee.neg() }, events);
-  events.push(...creditInsuranceFund(dActualFee));
+  adjustBalance(traderUserId, { availDelta: actualFee.neg() }, events);
+  events.push(...creditInsuranceFund(actualFee));
 
   return {
-    fee: dActualFee,
+    fee: actualFee,
     events,
   };
 }

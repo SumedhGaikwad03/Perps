@@ -82,8 +82,8 @@ function connectBinanceWebSocket(): void {
         return;
       }
 
-      const dTickPrice = safeDecimal(tick.c);
-      if (!dTickPrice || dTickPrice.lte(0)) {
+      const tickPriceDecimal = safeDecimal(tick.c);
+      if (!tickPriceDecimal || tickPriceDecimal.lte(0)) {
         return;
       }
 

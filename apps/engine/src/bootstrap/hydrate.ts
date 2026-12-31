@@ -19,9 +19,9 @@ export async function bootstrapEngine(): Promise<void> {
 
   const markets = await prisma.market.findMany();
 
-  for (const m of markets) {
+  for (const market of markets) {
     const lastFill = await prisma.fill.findFirst({
-      where: { marketId: m.id },
+      where: { marketId: market.id },
       orderBy: { createdAt: "desc" },
       select: { price: true },
     });
@@ -32,22 +32,22 @@ export async function bootstrapEngine(): Promise<void> {
       lastTradedPrice: lastFill
         ? (safeDecimal(lastFill.price)?.toString() ?? "0")
         : "0",
-      marketId: m.id,
-      baseToken: m.baseToken,
-      symbol: m.symbol,
-      stepSize: m.stepSize,
-      tickSize: m.tickSize,
+      marketId: market.id,
+      baseToken: market.baseToken,
+      symbol: market.symbol,
+      stepSize: market.stepSize,
+      tickSize: market.tickSize,
     };
 
-    setOrderBook(m.id, initialBook);
+    setOrderBook(market.id, initialBook);
   }
   console.log(`Engine bootstrapped ${markets.length} markets`);
 
   const wallets = await prisma.wallet.findMany();
-  for (const w of wallets) {
-    setBalance(w.userId, {
-      available_bal: w.amountAvail,
-      locked_bal: w.amountLocked,
+  for (const wallet of wallets) {
+    setBalance(wallet.userId, {
+      available_bal: wallet.amountAvail,
+      locked_bal: wallet.amountLocked,
     });
   }
   console.log(`Hydrated ${wallets.length} wallets`);
@@ -61,29 +61,29 @@ export async function bootstrapEngine(): Promise<void> {
     },
   });
 
-  for (const p of positions) {
-    const dSize = safeDecimal(p.size);
-    if (!dSize || dSize.isZero()) continue;
+  for (const position of positions) {
+    const signedSize = safeDecimal(position.size);
+    if (!signedSize || signedSize.isZero()) continue;
 
-    const side = dSize.gt(0) ? "LONG" : "SHORT";
-    const dAbsQty = dSize.abs();
-    const dParsedLev = safeDecimal(p.leverage);
-    const dLev = dParsedLev?.gt(0) ? dParsedLev : new Decimal(1);
-    const dNotional = dAbsQty.times(toDecimalOrZero(p.entryPrice));
-    const margin = dNotional.dividedBy(dLev).toString();
+    const side = signedSize.gt(0) ? "LONG" : "SHORT";
+    const absQty = signedSize.abs();
+    const parsedLeverage = safeDecimal(position.leverage);
+    const leverage = parsedLeverage?.gt(0) ? parsedLeverage : new Decimal(1);
+    const notionalValue = absQty.times(toDecimalOrZero(position.entryPrice));
+    const margin = notionalValue.dividedBy(leverage).toString();
 
     const positionObj: Position = {
-      userId: p.userId,
-      marketId: p.marketId,
+      userId: position.userId,
+      marketId: position.marketId,
       side,
-      qty: dAbsQty.toString(),
-      baseToken: p.market.baseToken,
-      entryPrice: p.entryPrice,
+      qty: absQty.toString(),
+      baseToken: position.market.baseToken,
+      entryPrice: position.entryPrice,
       margin,
-      leverage: dLev.toString(),
+      leverage: leverage.toString(),
     };
 
-    const posKey = getPositionKey(p.userId, p.marketId);
+    const posKey = getPositionKey(position.userId, position.marketId);
     setPosition(posKey, positionObj);
   }
   console.log(`Hydrated ${positions.length} positions`);
@@ -98,61 +98,63 @@ export async function bootstrapEngine(): Promise<void> {
     },
   });
 
-  for (const o of restingOrders) {
-    if (!o.price) continue;
+  for (const order of restingOrders) {
+    if (!order.price) continue;
 
-    const book = getOrderBook(o.marketId);
+    const book = getOrderBook(order.marketId);
     if (!book) continue;
 
-    const targetSide = o.orderSide === "BID" ? "BID" : "ASK";
-    const priceKey = canonicalizePrice(o.price) ?? o.price;
+    const targetSide = order.orderSide === "BID" ? "BID" : "ASK";
+    const priceKey = canonicalizePrice(order.price) ?? order.price;
     const level = getOrCreateBookPriceLevel(book, targetSide, priceKey);
 
-    const dQty = toDecimalOrZero(o.qty);
-    const dUnexecutedQty = clampZero(dQty.minus(toDecimalOrZero(o.filledQty)));
-    if (dUnexecutedQty.lte(0)) continue;
+    const orderQty = toDecimalOrZero(order.qty);
+    const unexecutedQty = clampZero(
+      orderQty.minus(toDecimalOrZero(order.filledQty)),
+    );
+    if (unexecutedQty.lte(0)) continue;
 
-    const dNotional = dQty.times(toDecimalOrZero(priceKey));
-    const dInitialMargin = safeDecimal(o.initialMargin);
-    const calculatedLeverage = dInitialMargin?.gt(0)
-      ? Decimal.round(dNotional.dividedBy(dInitialMargin)).toString()
+    const notionalValue = orderQty.times(toDecimalOrZero(priceKey));
+    const initialMarginDecimal = safeDecimal(order.initialMargin);
+    const calculatedLeverage = initialMarginDecimal?.gt(0)
+      ? Decimal.round(notionalValue.dividedBy(initialMarginDecimal)).toString()
       : "1";
 
     // Postgres Order.lockedMargin reflects original full-order lock, so pro-rate remaining margin for partial fills
     const remainingLockedMargin = prorateRestoredOrderMargin(
-      o.lockedMargin,
-      dQty,
-      dUnexecutedQty,
-      o.reduceOnly,
+      order.lockedMargin,
+      orderQty,
+      unexecutedQty,
+      order.reduceOnly,
     );
 
     level.orders.push({
-      userId: o.userId,
-      originalOrderId: o.id,
-      qty: o.qty,
-      filledQty: o.filledQty,
+      userId: order.userId,
+      originalOrderId: order.id,
+      qty: order.qty,
+      filledQty: order.filledQty,
       lockedMargin: remainingLockedMargin,
       leverage: calculatedLeverage,
-      reduceOnly: o.reduceOnly,
+      reduceOnly: order.reduceOnly,
     });
 
     level.totalQty = toDecimalOrZero(level.totalQty)
-      .plus(dUnexecutedQty)
+      .plus(unexecutedQty)
       .toString();
 
     MirrorOpenOrder({
-      orderId: o.id,
-      userId: o.userId,
-      marketId: o.marketId,
-      orderType: o.orderType,
-      orderSide: o.orderSide,
+      orderId: order.id,
+      userId: order.userId,
+      marketId: order.marketId,
+      orderType: order.orderType,
+      orderSide: order.orderSide,
       price: priceKey,
-      qty: o.qty,
-      filledQty: o.filledQty || "0",
-      status: o.status || "OPEN",
-      timeInForce: o.timeInForce,
-      reduceOnly: o.reduceOnly,
-      initialMargin: o.initialMargin,
+      qty: order.qty,
+      filledQty: order.filledQty || "0",
+      status: order.status || "OPEN",
+      timeInForce: order.timeInForce,
+      reduceOnly: order.reduceOnly,
+      initialMargin: order.initialMargin,
       lockedMargin: remainingLockedMargin,
       leverage: calculatedLeverage,
     });
@@ -160,8 +162,8 @@ export async function bootstrapEngine(): Promise<void> {
 
   console.log(`Hydrated ${restingOrders.length} resting orders`);
 
-  for (const m of markets) {
-    mirrorOrderBookDepth(m.id);
+  for (const market of markets) {
+    mirrorOrderBookDepth(market.id);
   }
 
   await flushDirtyBalances();

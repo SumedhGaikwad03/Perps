@@ -86,8 +86,8 @@ export function validateCreateOrderBody(
 
   const leverageStr = parsePositiveScalar(leverage);
   if (!leverageStr) return fail("Invalid leverage");
-  const dLeverage = safeDecimal(leverageStr);
-  if (!dLeverage || dLeverage.gt(MAX_LEVERAGE)) {
+  const leverageDecimal = safeDecimal(leverageStr);
+  if (!leverageDecimal || leverageDecimal.gt(MAX_LEVERAGE)) {
     return fail(`Leverage cannot exceed ${MAX_LEVERAGE}x`);
   }
 

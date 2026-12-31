@@ -27,8 +27,8 @@ export async function handleCreateMarket(
     return;
   }
 
-  const rawBaseToken = baseToken?.toUpperCase();
-  if (!rawBaseToken || !isBaseTokenSupported(rawBaseToken)) {
+  const normalizedBaseToken = baseToken?.toUpperCase();
+  if (!normalizedBaseToken || !isBaseTokenSupported(normalizedBaseToken)) {
     await rejectAndAck(
       clientRead,
       streamEntryId,
@@ -38,9 +38,14 @@ export async function handleCreateMarket(
     return;
   }
 
-  const dTickSize = safeDecimal(tickSize);
-  const dStepSize = safeDecimal(stepSize);
-  if (!dStepSize || !dTickSize || dTickSize.lte(0) || dStepSize.lte(0)) {
+  const tickSizeDecimal = safeDecimal(tickSize);
+  const stepSizeDecimal = safeDecimal(stepSize);
+  if (
+    !stepSizeDecimal ||
+    !tickSizeDecimal ||
+    tickSizeDecimal.lte(0) ||
+    stepSizeDecimal.lte(0)
+  ) {
     await rejectAndAck(
       clientRead,
       streamEntryId,
@@ -50,7 +55,7 @@ export async function handleCreateMarket(
     return;
   }
 
-  const currentMarkPrice = getMarkPrice(rawBaseToken);
+  const currentMarkPrice = getMarkPrice(normalizedBaseToken);
 
   const newBook: OrderBook = {
     marketId,
@@ -60,7 +65,7 @@ export async function handleCreateMarket(
       : "0",
     tickSize,
     stepSize,
-    baseToken: rawBaseToken,
+    baseToken: normalizedBaseToken,
     bids: new Map<string, PriceLevel>(),
     asks: new Map<string, PriceLevel>(),
   };

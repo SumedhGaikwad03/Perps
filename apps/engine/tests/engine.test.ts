@@ -237,21 +237,21 @@ describe("matching & balances: repeating decimals, STP, MirrorOpenOrder leverage
       book,
       isBid: true,
       opposingSide: "ASK",
-      dQty: new Decimal("3"),
-      dPrice: new Decimal("10"),
-      dLeverage: new Decimal("3"),
-      dExpectedLockedMargin: new Decimal("10"),
+      orderQty: new Decimal("3"),
+      orderPrice: new Decimal("10"),
+      leverage: new Decimal("3"),
+      expectedLockedMargin: new Decimal("10"),
       loopbackId: "lb-1",
       dbEvents,
       snapshotUsers: new Set([takerId]),
     };
 
-    const { fills, dRemainingQty } = matchAgainstBook(
+    const { fills, remainingQty } = matchAgainstBook(
       ctx,
       getSortedBookPrices(book, "ASK"),
       true,
     );
-    expect(dRemainingQty.toString()).toBe("0");
+    expect(remainingQty.toString()).toBe("0");
     expect(fills).toHaveLength(1);
 
     const fill = fills[0];
@@ -335,10 +335,10 @@ describe("matching & balances: repeating decimals, STP, MirrorOpenOrder leverage
       book,
       isBid: false,
       opposingSide: "BID",
-      dQty: new Decimal("5"),
-      dPrice: new Decimal("20"),
-      dLeverage: new Decimal("3"),
-      dExpectedLockedMargin: new Decimal(0),
+      orderQty: new Decimal("5"),
+      orderPrice: new Decimal("20"),
+      leverage: new Decimal("3"),
+      expectedLockedMargin: new Decimal(0),
       loopbackId: "lb-stp",
       dbEvents,
       snapshotUsers: new Set([traderId]),

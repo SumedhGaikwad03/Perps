@@ -16,21 +16,21 @@ export type OrderValidationResult =
 export function validateOrderParams(
   command: Extract<toEngine, { messageType: "CREATE_ORDER" }>,
   book: OrderBook,
-  dQty: Decimal | null,
-  dPrice: Decimal | null,
-  dLeverage: Decimal | null,
+  orderQty: Decimal | null,
+  orderPrice: Decimal | null,
+  leverage: Decimal | null,
 ): OrderValidationResult {
   const { price, orderType, side } = command;
 
   // reject non-positive qty, missing/non-positive LIMIT price, or explicit non-positive MARKET price
   if (
-    !dQty ||
-    dQty.lte(0) ||
-    (orderType === "LIMIT" && (!price || !dPrice || dPrice.lte(0))) ||
+    !orderQty ||
+    orderQty.lte(0) ||
+    (orderType === "LIMIT" && (!price || !orderPrice || orderPrice.lte(0))) ||
     (orderType === "MARKET" &&
       price !== undefined &&
       price !== "" &&
-      (!dPrice || dPrice.lte(0)))
+      (!orderPrice || orderPrice.lte(0)))
   ) {
     return {
       isValid: false,
@@ -51,7 +51,7 @@ export function validateOrderParams(
   }
 
   // Keep leverage bounded to MAX_LEVERAGE (20x => 5% initial margin > 2.5% DefaultMrr).
-  if (!dLeverage || dLeverage.lte(0) || dLeverage.gt(MAX_LEVERAGE)) {
+  if (!leverage || leverage.lte(0) || leverage.gt(MAX_LEVERAGE)) {
     return {
       isValid: false,
       error: "INVAILD_LEVERAGE_BRO",
@@ -61,20 +61,20 @@ export function validateOrderParams(
 
   if (book.stepSize) {
     try {
-      const dStep = new Decimal(book.stepSize);
-      if (dStep.gt(0)) {
-        if (dQty.lt(dStep)) {
+      const stepSize = new Decimal(book.stepSize);
+      if (stepSize.gt(0)) {
+        if (orderQty.lt(stepSize)) {
           return {
             isValid: false,
             error: "QTY_BELOW_STEP_SIZE",
             data: "",
           };
         }
-        const rem = dQty.mod(dStep);
+        const remainder = orderQty.mod(stepSize);
         if (
-          !rem.isZero() &&
-          rem.abs().gt("1e-12") &&
-          dStep.minus(rem.abs()).gt("1e-12")
+          !remainder.isZero() &&
+          remainder.abs().gt("1e-12") &&
+          stepSize.minus(remainder.abs()).gt("1e-12")
         ) {
           return {
             isValid: false,
@@ -92,15 +92,15 @@ export function validateOrderParams(
     }
   }
 
-  if (orderType === "LIMIT" && price && book.tickSize && dPrice) {
+  if (orderType === "LIMIT" && price && book.tickSize && orderPrice) {
     try {
-      const dTick = new Decimal(book.tickSize);
-      if (dTick.gt(0)) {
-        const rem = dPrice.mod(dTick);
+      const tickSize = new Decimal(book.tickSize);
+      if (tickSize.gt(0)) {
+        const remainder = orderPrice.mod(tickSize);
         if (
-          !rem.isZero() &&
-          rem.abs().gt("1e-12") &&
-          dTick.minus(rem.abs()).gt("1e-12")
+          !remainder.isZero() &&
+          remainder.abs().gt("1e-12") &&
+          tickSize.minus(remainder.abs()).gt("1e-12")
         ) {
           return {
             isValid: false,
@@ -124,12 +124,12 @@ export function validateOrderParams(
 export function validateReduceOnlyOrder(
   command: Extract<toEngine, { messageType: "CREATE_ORDER" }>,
   position: Position | undefined,
-  dCurrentQty: Decimal,
-  dQty: Decimal,
+  currentPositionQty: Decimal,
+  orderQty: Decimal,
   side: orderSide,
 ): OrderValidationResult {
   if (command.reduceOnly) {
-    if (!position || dCurrentQty.lte(0)) {
+    if (!position || currentPositionQty.lte(0)) {
       return {
         isValid: false,
         error: "NO_OPEN_POSITION_TO_REDUCE",
@@ -148,7 +148,7 @@ export function validateReduceOnlyOrder(
       };
     }
 
-    if (dQty.gt(dCurrentQty)) {
+    if (orderQty.gt(currentPositionQty)) {
       return {
         isValid: false,
         error: "THE_REQUIRED_POSITION_AMOUNT_IS_NOT_ENOUGH",
@@ -162,13 +162,13 @@ export function validateReduceOnlyOrder(
 
 export function calculateRequiredMargin(
   reduceOnly: boolean | undefined,
-  dQty: Decimal,
-  dPrice: Decimal,
-  dLeverage: Decimal,
+  orderQty: Decimal,
+  orderPrice: Decimal,
+  leverage: Decimal,
 ): Decimal {
   return reduceOnly
     ? new Decimal(0)
-    : dQty.times(dPrice).dividedBy(dLeverage);
+    : orderQty.times(orderPrice).dividedBy(leverage);
 }
 
 // scans crossing opposing levels (skipping self-orders) so MARKET orders lock exact sweep margin even if lastTradedPrice is 0
@@ -176,62 +176,64 @@ export function estimateMarketOrderMargin(
   book: OrderBook,
   userId: string,
   side: orderSide,
-  dQty: Decimal,
-  dLeverage: Decimal,
+  orderQty: Decimal,
+  leverage: Decimal,
 ): Decimal {
   const opposingSide: orderSide = side === "BID" ? "ASK" : "BID";
   const opposingBook = side === "BID" ? book.asks : book.bids;
   const sortedPrices = getSortedBookPrices(book, opposingSide);
 
-  let dRemaining = dQty;
-  let dTotalMargin = new Decimal(0);
+  let remainingQty = orderQty;
+  let totalMargin = new Decimal(0);
 
   for (const priceKey of sortedPrices) {
-    if (dRemaining.lte(0)) break;
+    if (remainingQty.lte(0)) break;
     const level = opposingBook.get(priceKey);
     if (!level) continue;
 
-    for (const order of level.orders) {
-      if (dRemaining.lte(0)) break;
-      if (order.userId === userId) continue;
+    for (const restingOrder of level.orders) {
+      if (remainingQty.lte(0)) break;
+      if (restingOrder.userId === userId) continue;
 
-      const dOrderRem = clampZero(
-        toDecimalOrZero(order.qty).minus(toDecimalOrZero(order.filledQty)),
+      const restingRemainingQty = clampZero(
+        toDecimalOrZero(restingOrder.qty).minus(
+          toDecimalOrZero(restingOrder.filledQty),
+        ),
       );
-      if (dOrderRem.lte(0)) continue;
+      if (restingRemainingQty.lte(0)) continue;
 
-      const dFillQty = Decimal.min(dRemaining, dOrderRem);
-      dTotalMargin = dTotalMargin.plus(
-        dFillQty.times(priceKey).dividedBy(dLeverage),
+      const fillQty = Decimal.min(remainingQty, restingRemainingQty);
+      totalMargin = totalMargin.plus(
+        fillQty.times(priceKey).dividedBy(leverage),
       );
-      dRemaining = dRemaining.minus(dFillQty);
+      remainingQty = remainingQty.minus(fillQty);
     }
   }
 
-  return dTotalMargin;
+  return totalMargin;
 }
 
 // Reconciles locked vs actual fill spend so over-spend debits available_bal instead of leaking unbacked collateral.
 export function computeTakerReconcileDeltas(
-  dLockedToRelease: Decimal,
-  dTotalActualSpend: Decimal,
+  lockedToRelease: Decimal,
+  totalActualSpend: Decimal,
   hasFills: boolean,
 ): { availDelta: Decimal; lockedDelta: Decimal } {
   if (!hasFills) {
     return {
-      availDelta: dLockedToRelease,
-      lockedDelta: dLockedToRelease.neg(),
+      availDelta: lockedToRelease,
+      lockedDelta: lockedToRelease.neg(),
     };
   }
-  if (dTotalActualSpend.gt(dLockedToRelease)) {
-    const dExcessSpend = dTotalActualSpend.minus(dLockedToRelease);
+  if (totalActualSpend.gt(lockedToRelease)) {
+    const excessSpend = totalActualSpend.minus(lockedToRelease);
     return {
-      availDelta: dExcessSpend.neg(),
-      lockedDelta: dLockedToRelease.neg(),
+      availDelta: excessSpend.neg(),
+      lockedDelta: lockedToRelease.neg(),
     };
   }
   return {
-    availDelta: dLockedToRelease.minus(dTotalActualSpend),
-    lockedDelta: dLockedToRelease.neg(),
+    availDelta: lockedToRelease.minus(totalActualSpend),
+    lockedDelta: lockedToRelease.neg(),
   };
 }

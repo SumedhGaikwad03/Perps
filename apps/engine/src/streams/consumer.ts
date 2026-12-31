@@ -245,7 +245,7 @@ export async function replayStreamCatchUp(
     if (clientRead.xInfoGroups) {
       try {
         const groups = await clientRead.xInfoGroups(STREAM_KEY);
-        const engineGroup = groups.find((g) => g.name === ENGINE_GROUP);
+        const engineGroup = groups.find((group) => group.name === ENGINE_GROUP);
         if (engineGroup?.["last-delivered-id"]) {
           lastDeliveredId = engineGroup["last-delivered-id"];
         }

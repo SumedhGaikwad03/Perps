@@ -197,9 +197,9 @@ marketRouter.get("/markets", marketReadRateLimit, async (_req, res) => {
     }
   }
 
-  const marketsData = markets.map((m) => {
-    const snapshot = snapshotsByMarket.get(m.id) ?? DEFAULT_MARKET_SNAPSHOT;
-    const fills24h = fillsByMarket.get(m.id) ?? [];
+  const marketsData = markets.map((market) => {
+    const snapshot = snapshotsByMarket.get(market.id) ?? DEFAULT_MARKET_SNAPSHOT;
+    const fills24h = fillsByMarket.get(market.id) ?? [];
     const stats = computeMarket24hStats(
       fills24h,
       snapshot.markPrice,
@@ -213,13 +213,13 @@ marketRouter.get("/markets", marketReadRateLimit, async (_req, res) => {
     );
 
     return {
-      id: m.id,
-      symbol: m.symbol,
-      slug: m.slug,
-      baseToken: m.baseToken,
-      tickSize: m.tickSize,
-      stepSize: m.stepSize,
-      imgUrl: m.imgUrl,
+      id: market.id,
+      symbol: market.symbol,
+      slug: market.slug,
+      baseToken: market.baseToken,
+      tickSize: market.tickSize,
+      stepSize: market.stepSize,
+      imgUrl: market.imgUrl,
       lastTradedPrice: snapshot.lastTradedPrice,
       markPrice: snapshot.markPrice,
       fundingRate: snapshot.fundingRate,
@@ -247,18 +247,18 @@ marketRouter.get("/live", marketReadRateLimit, async (_req, res) => {
     fetchInsuranceFundBalance(),
   ]);
 
-  const liveData = markets.map((m) => {
-    const snapshot = snapshotsByMarket.get(m.id) ?? DEFAULT_MARKET_SNAPSHOT;
+  const liveData = markets.map((market) => {
+    const snapshot = snapshotsByMarket.get(market.id) ?? DEFAULT_MARKET_SNAPSHOT;
 
     return {
-      id: m.id,
-      symbol: m.symbol,
-      baseToken: m.baseToken,
+      id: market.id,
+      symbol: market.symbol,
+      baseToken: market.baseToken,
       markPrice: snapshot.markPrice,
       lastTradedPrice: snapshot.lastTradedPrice,
       fundingRate: snapshot.fundingRate,
-      tickSize: m.tickSize,
-      stepSize: m.stepSize,
+      tickSize: market.tickSize,
+      stepSize: market.stepSize,
       status: "TRADING",
     };
   });

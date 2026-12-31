@@ -9,12 +9,12 @@ export function calculateRealizedPnl(
   exitPrice: Decimal.Value,
   closedQty: Decimal.Value,
 ): Decimal {
-  const dEntry = toDecimalOrZero(entryPrice);
-  const dExit = toDecimalOrZero(exitPrice);
-  const dQty = toDecimalOrZero(closedQty);
+  const parsedEntryPrice = toDecimalOrZero(entryPrice);
+  const parsedExitPrice = toDecimalOrZero(exitPrice);
+  const parsedClosedQty = toDecimalOrZero(closedQty);
   return side === "LONG"
-    ? dExit.minus(dEntry).times(dQty)
-    : dEntry.minus(dExit).times(dQty);
+    ? parsedExitPrice.minus(parsedEntryPrice).times(parsedClosedQty)
+    : parsedEntryPrice.minus(parsedExitPrice).times(parsedClosedQty);
 }
 
 // Calculates unrealized PnL for active position quantity against mark price
@@ -26,10 +26,10 @@ export function calculateUnrealizedPnl(
   markPrice: Decimal.Value,
   qty: Decimal.Value,
 ): Decimal {
-  const dEntry = toDecimalOrZero(entryPrice);
-  const dMark = toDecimalOrZero(markPrice);
-  const dQty = toDecimalOrZero(qty);
+  const parsedEntryPrice = toDecimalOrZero(entryPrice);
+  const parsedMarkPrice = toDecimalOrZero(markPrice);
+  const parsedQty = toDecimalOrZero(qty);
   return side === "LONG"
-    ? dMark.minus(dEntry).times(dQty)
-    : dEntry.minus(dMark).times(dQty);
+    ? parsedMarkPrice.minus(parsedEntryPrice).times(parsedQty)
+    : parsedEntryPrice.minus(parsedMarkPrice).times(parsedQty);
 }

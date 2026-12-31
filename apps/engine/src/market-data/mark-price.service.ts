@@ -44,18 +44,22 @@ export function publishMarkPriceToRedis(
     );
   }
 
-  for (const [mid, book] of getAllOrderBooks()) {
+  for (const [marketId, book] of getAllOrderBooks()) {
     if (
       book.baseToken &&
       book.baseToken.toUpperCase() === baseToken.toUpperCase()
     ) {
       publisher
-        .hSet(redisHashKeys.marketMarkPrice(mid), REDIS_HASH_DATA_FIELD, priceStr)
+        .hSet(
+          redisHashKeys.marketMarkPrice(marketId),
+          REDIS_HASH_DATA_FIELD,
+          priceStr,
+        )
         .catch(() => {});
 
       if (emitPubSub && book.symbol) {
         const symbolPayloadObj: MarkPricePayload = {
-          marketId: mid,
+          marketId,
           symbol: book.symbol,
           baseToken,
           markPrice: priceStr,
@@ -87,8 +91,8 @@ export async function handleMarkPriceUpdate(
   clientRead: EngineAckClient,
 ): Promise<void> {
   const baseToken = command.baseToken?.toUpperCase();
-  const dPrice = safeDecimal(command.markPrice);
-  if (!baseToken || !dPrice || dPrice.lte(0)) {
+  const parsedMarkPrice = safeDecimal(command.markPrice);
+  if (!baseToken || !parsedMarkPrice || parsedMarkPrice.lte(0)) {
     await ackStreamEntry(clientRead, streamEntryId);
     return;
   }

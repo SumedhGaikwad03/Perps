@@ -11,16 +11,26 @@ export function computeLiquidationPrice(
   entryPrice: Decimal.Value,
   leverage: Decimal.Value,
 ): string | null {
-  const dEntry = safeDecimal(entryPrice);
-  const dLev = safeDecimal(leverage);
-  if (!dEntry || !dLev || dEntry.lte(0) || dLev.lte(0)) return null;
-  const dInvLev = new Decimal(1).dividedBy(dLev);
-  const dFactor =
+  const entryPriceDecimal = safeDecimal(entryPrice);
+  const leverageDecimal = safeDecimal(leverage);
+  if (
+    !entryPriceDecimal ||
+    !leverageDecimal ||
+    entryPriceDecimal.lte(0) ||
+    leverageDecimal.lte(0)
+  ) {
+    return null;
+  }
+  const inverseLeverage = new Decimal(1).dividedBy(leverageDecimal);
+  const liquidationFactor =
     side === "LONG"
-      ? new Decimal(1).minus(dInvLev).plus(DefaultMrr)
-      : new Decimal(1).plus(dInvLev).minus(DefaultMrr);
-  const dLiq = Decimal.max(0, dEntry.times(dFactor));
-  return dLiq.toFixed(2);
+      ? new Decimal(1).minus(inverseLeverage).plus(DefaultMrr)
+      : new Decimal(1).plus(inverseLeverage).minus(DefaultMrr);
+  const liquidationPrice = Decimal.max(
+    0,
+    entryPriceDecimal.times(liquidationFactor),
+  );
+  return liquidationPrice.toFixed(2);
 }
 
 export function pushPositionUpdatedEvent(
@@ -65,16 +75,18 @@ export function applyPositionMarginChange(
   markPrice: Decimal.Value | undefined,
   dbEvents: DbEventEntry[],
 ): Position {
-  const dSafeMargin = clampZero(toDecimalOrZero(newMargin));
-  const dQty = toDecimalOrZero(pos.qty);
-  const dMark = safeDecimal(markPrice);
-  const dRefPrice = dMark?.gt(0) ? dMark : toDecimalOrZero(pos.entryPrice);
-  const dNotional = dQty.times(dRefPrice);
+  const clampedMargin = clampZero(toDecimalOrZero(newMargin));
+  const positionQty = toDecimalOrZero(pos.qty);
+  const parsedMarkPrice = safeDecimal(markPrice);
+  const referencePrice = parsedMarkPrice?.gt(0)
+    ? parsedMarkPrice
+    : toDecimalOrZero(pos.entryPrice);
+  const notionalValue = positionQty.times(referencePrice);
 
-  pos.margin = dSafeMargin.toString();
+  pos.margin = clampedMargin.toString();
 
-  if (dSafeMargin.gt(0) && dNotional.gt(0)) {
-    const newLeverage = dNotional.dividedBy(dSafeMargin).toFixed(2);
+  if (clampedMargin.gt(0) && notionalValue.gt(0)) {
+    const newLeverage = notionalValue.dividedBy(clampedMargin).toFixed(2);
     pos.leverage = newLeverage;
     pos.liquidationPrice = computeLiquidationPrice(
       pos.side,
@@ -101,27 +113,27 @@ export function updatePositionFills(
   const posKey = `${userId}:${marketId}`;
   const existingPosition = getPosition(posKey);
 
-  const dIncomingQty = safeDecimal(fillQty);
-  const dIncomingPrice = safeDecimal(fillPrice);
-  const dIncomingLeverage = safeDecimal(leverage);
+  const incomingQty = safeDecimal(fillQty);
+  const incomingPrice = safeDecimal(fillPrice);
+  const incomingLeverage = safeDecimal(leverage);
 
   if (
-    !dIncomingQty ||
-    !dIncomingPrice ||
-    !dIncomingLeverage ||
-    dIncomingQty.lte(0) ||
-    dIncomingLeverage.lte(0)
+    !incomingQty ||
+    !incomingPrice ||
+    !incomingLeverage ||
+    incomingQty.lte(0) ||
+    incomingLeverage.lte(0)
   ) {
     throw new Error("INVALID_POSITION_FILL_PARAMS");
   }
 
-  const dExistingQtyCheck = existingPosition
+  const existingQtyCheck = existingPosition
     ? safeDecimal(existingPosition.qty)
     : null;
-  if (!existingPosition || !dExistingQtyCheck || dExistingQtyCheck.isZero()) {
-    const margin = dIncomingQty
-      .times(dIncomingPrice)
-      .dividedBy(dIncomingLeverage)
+  if (!existingPosition || !existingQtyCheck || existingQtyCheck.isZero()) {
+    const margin = incomingQty
+      .times(incomingPrice)
+      .dividedBy(incomingLeverage)
       .toString();
 
     setPosition(posKey, {
@@ -138,20 +150,20 @@ export function updatePositionFills(
     return;
   }
 
-  const dExistingQty = new Decimal(existingPosition.qty);
-  const dExistingPrice = new Decimal(existingPosition.entryPrice);
-  const dExistingMargin = new Decimal(existingPosition.margin);
+  const existingQty = new Decimal(existingPosition.qty);
+  const existingPrice = new Decimal(existingPosition.entryPrice);
+  const existingMargin = new Decimal(existingPosition.margin);
 
   if (existingPosition.side === side) {
-    const newQty = dExistingQty.plus(dIncomingQty);
-    const avgEntryPrice = dExistingQty
-      .times(dExistingPrice)
-      .plus(dIncomingQty.times(dIncomingPrice))
+    const newQty = existingQty.plus(incomingQty);
+    const avgEntryPrice = existingQty
+      .times(existingPrice)
+      .plus(incomingQty.times(incomingPrice))
       .dividedBy(newQty);
-    const addedMargin = dIncomingQty
-      .times(dIncomingPrice)
-      .dividedBy(dIncomingLeverage);
-    const totalNewMargin = dExistingMargin.plus(addedMargin);
+    const addedMargin = incomingQty
+      .times(incomingPrice)
+      .dividedBy(incomingLeverage);
+    const totalNewMargin = existingMargin.plus(addedMargin);
     const totalNotionalValue = newQty.times(avgEntryPrice);
 
     const blendedLeverage = totalNotionalValue.dividedBy(totalNewMargin);
@@ -172,32 +184,32 @@ export function updatePositionFills(
     return;
   }
 
-  const dClosedQty = Decimal.min(dExistingQty, dIncomingQty);
-  const dMarginReduction = dClosedQty
-    .dividedBy(dExistingQty)
-    .times(dExistingMargin);
+  const closedQty = Decimal.min(existingQty, incomingQty);
+  const marginReduction = closedQty
+    .dividedBy(existingQty)
+    .times(existingMargin);
 
-  const dRealizedPnl = calculateRealizedPnl(
+  const realizedPnl = calculateRealizedPnl(
     existingPosition.side,
-    dExistingPrice,
-    dIncomingPrice,
-    dClosedQty,
+    existingPrice,
+    incomingPrice,
+    closedQty,
   );
 
   adjustBalance(
     userId,
-    { availDelta: dMarginReduction.plus(dRealizedPnl) },
+    { availDelta: marginReduction.plus(realizedPnl) },
     dbEvents,
   );
 
-  if (dIncomingQty.gte(dExistingQty)) {
+  if (incomingQty.gte(existingQty)) {
     deletePosition(posKey);
 
-    const leftOverQty = dIncomingQty.minus(dExistingQty);
+    const leftOverQty = incomingQty.minus(existingQty);
     if (leftOverQty.gt(0)) {
       const leftOverMargin = leftOverQty
-        .times(dIncomingPrice)
-        .dividedBy(dIncomingLeverage);
+        .times(incomingPrice)
+        .dividedBy(incomingLeverage);
 
       setPosition(posKey, {
         userId,
@@ -212,12 +224,12 @@ export function updatePositionFills(
       });
     }
   } else {
-    const remainingQty = dExistingQty.minus(dIncomingQty);
+    const remainingQty = existingQty.minus(incomingQty);
     const remainingMargin = Decimal.max(
       0,
-      dExistingMargin.minus(dMarginReduction),
+      existingMargin.minus(marginReduction),
     );
-    const remainingNotionalValue = remainingQty.times(dExistingPrice);
+    const remainingNotionalValue = remainingQty.times(existingPrice);
 
     const currentLeverage = remainingMargin.gt(0)
       ? remainingNotionalValue.dividedBy(remainingMargin)

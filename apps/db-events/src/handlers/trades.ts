@@ -31,7 +31,7 @@ export async function handleTradeExecuted(
     fills,
   );
   const existing = await tx.fill.findMany({
-    where: { id: { in: candidates.map((c) => c.id) } },
+    where: { id: { in: candidates.map((candidate) => candidate.id) } },
     select: { id: true },
   });
   const existingIds = new Set(existing.map((row) => row.id));
@@ -63,12 +63,12 @@ export async function handleTradeExecuted(
   );
 
   // update sequentially on the single transaction client in deterministic order
-  for (const upd of updates) {
+  for (const orderUpdate of updates) {
     await tx.order.update({
-      where: { id: upd.id },
+      where: { id: orderUpdate.id },
       data: {
-        filledQty: upd.filledQty,
-        status: upd.status,
+        filledQty: orderUpdate.filledQty,
+        status: orderUpdate.status,
       },
     });
   }

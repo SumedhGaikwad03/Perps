@@ -31,13 +31,13 @@ export function getUserOpenOrdersMap(
 export function MirrorOpenOrder(order: MirroredOpenOrderInput): void {
   const book = getOrderBook(order.marketId);
   const filledQty = order.filledQty || "0";
-  const dFilled = safeDecimal(filledQty);
+  const filledQtyDecimal = safeDecimal(filledQty);
   const payloadToStore: MirroredOpenOrder = {
     ...order,
     symbol: order.symbol || book?.symbol || "",
     filledQty,
     status:
-      order.status || (dFilled?.gt(0) ? "PARTIALLY_FILLED" : "OPEN"),
+      order.status || (filledQtyDecimal?.gt(0) ? "PARTIALLY_FILLED" : "OPEN"),
   };
 
   // keep RAM open_orders index in sync even before async redis hSet finishes

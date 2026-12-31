@@ -102,13 +102,13 @@ export async function handleCancelOrder(
     return;
   }
 
-  const dUnexecutedQty = clampZero(
+  const unexecutedQty = clampZero(
     toDecimalOrZero(foundOrder.qty).minus(toDecimalOrZero(foundOrder.filledQty)),
   );
-  const unfilledQty = dUnexecutedQty.toString();
+  const unfilledQty = unexecutedQty.toString();
 
   level.totalQty = clampZero(
-    toDecimalOrZero(level.totalQty).minus(dUnexecutedQty),
+    toDecimalOrZero(level.totalQty).minus(unexecutedQty),
   ).toString();
   if (level.orders.length === 0) {
     deleteBookPriceLevel(book, side === "BID" ? "BID" : "ASK", priceKey);
@@ -181,27 +181,31 @@ export function purgeUserOrderFromBook(
 
   if (targetLevels.size === 0) return new Decimal(0);
 
-  let dCollectedCollateral = new Decimal(0);
+  let collectedCollateral = new Decimal(0);
   const ordersToDelete: string[] = [];
 
   for (const { sideBook, levelSide, priceKey } of targetLevels.values()) {
     const level = sideBook.get(priceKey);
     if (!level) continue;
 
-    let dRemovedQty = new Decimal(0);
+    let removedQty = new Decimal(0);
     const remainingOrders: OpenOrder[] = [];
 
-    for (const o of level.orders) {
-      if (o.userId === userId) {
-        dCollectedCollateral = dCollectedCollateral.plus(
-          toDecimalOrZero(o.lockedMargin),
+    for (const restingOrder of level.orders) {
+      if (restingOrder.userId === userId) {
+        collectedCollateral = collectedCollateral.plus(
+          toDecimalOrZero(restingOrder.lockedMargin),
         );
-        ordersToDelete.push(o.originalOrderId);
-        dRemovedQty = dRemovedQty.plus(
-          clampZero(toDecimalOrZero(o.qty).minus(toDecimalOrZero(o.filledQty))),
+        ordersToDelete.push(restingOrder.originalOrderId);
+        removedQty = removedQty.plus(
+          clampZero(
+            toDecimalOrZero(restingOrder.qty).minus(
+              toDecimalOrZero(restingOrder.filledQty),
+            ),
+          ),
         );
       } else {
-        remainingOrders.push(o);
+        remainingOrders.push(restingOrder);
       }
     }
 
@@ -210,17 +214,17 @@ export function purgeUserOrderFromBook(
     } else {
       level.orders = remainingOrders;
       level.totalQty = clampZero(
-        toDecimalOrZero(level.totalQty).minus(dRemovedQty),
+        toDecimalOrZero(level.totalQty).minus(removedQty),
       ).toString();
     }
   }
 
   if (ordersToDelete.length > 0) {
-    for (const id of ordersToDelete) {
-      deleteMirroredOpenOrder(userId, id);
+    for (const orderId of ordersToDelete) {
+      deleteMirroredOpenOrder(userId, orderId);
     }
     mirrorOrderBookDepth(marketId);
   }
 
-  return dCollectedCollateral;
+  return collectedCollateral;
 }

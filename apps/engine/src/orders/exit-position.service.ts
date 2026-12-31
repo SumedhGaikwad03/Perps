@@ -33,22 +33,22 @@ export async function executeReverseCloseOrder(params: {
 
   const posKey = `${userId}:${marketId}`;
   const position = getPosition(posKey);
-  const dCurrentPosQty = safeDecimal(position?.qty);
+  const currentPositionQty = safeDecimal(position?.qty);
 
-  if (!position || !dCurrentPosQty || dCurrentPosQty.lte(0)) {
+  if (!position || !currentPositionQty || currentPositionQty.lte(0)) {
     return {
       executed: false,
       error: "YOUR_POSITION_IN_MARKET_NOT_FOUND_BRO",
     };
   }
 
-  const dRequestedQty = qty ? safeDecimal(qty) : dCurrentPosQty;
-  if (!dRequestedQty || dRequestedQty.lte(0)) {
+  const requestedQty = qty ? safeDecimal(qty) : currentPositionQty;
+  if (!requestedQty || requestedQty.lte(0)) {
     return { executed: false, error: "INVALID_EXIT_QTY_BRO" };
   }
 
   const exitSide = position.side === "LONG" ? "ASK" : "BID";
-  const dExitQty = Decimal.min(dRequestedQty, dCurrentPosQty);
+  const exitQty = Decimal.min(requestedQty, currentPositionQty);
 
   const syntheticOrder: Extract<toEngine, { messageType: "CREATE_ORDER" }> = {
     messageType: "CREATE_ORDER",
@@ -56,7 +56,7 @@ export async function executeReverseCloseOrder(params: {
     marketId,
     userId,
     side: exitSide,
-    qty: dExitQty.toString(),
+    qty: exitQty.toString(),
     price: limitPrice,
     leverage: position.leverage || "1",
     reduceOnly: true,

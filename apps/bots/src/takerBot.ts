@@ -102,9 +102,11 @@ export class TakerBot {
 				TAKER_CONFIG.healthCheckIntervalMs,
 			);
 			if (!live) return;
-			const dAvail = safeDecimal(live.balances?.available_bal ?? "0");
-			const avail = dAvail ? dAvail.toNumber() : Number.NaN;
-			if (Number.isFinite(avail) && avail < 100_000) {
+			const availableDecimal = safeDecimal(live.balances?.available_bal ?? "0");
+			const availableBalance = availableDecimal
+				? availableDecimal.toNumber()
+				: Number.NaN;
+			if (Number.isFinite(availableBalance) && availableBalance < 100_000) {
 				await this.client.onRamp(1_000_000);
 			}
 		} catch (err) {

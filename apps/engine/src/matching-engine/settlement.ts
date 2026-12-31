@@ -15,7 +15,7 @@ export function settleMatchedFills(
 ): void {
   if (fills.length === 0) return;
 
-  const { command, book, isBid, dLeverage, dbEvents, snapshotUsers } = ctx;
+  const { command, book, isBid, leverage, dbEvents, snapshotUsers } = ctx;
   const { userId, marketId } = command;
 
   const lastFill = fills[fills.length - 1];
@@ -28,15 +28,15 @@ export function settleMatchedFills(
   const affectedUsers = new Set<string>();
 
   for (const fill of fills) {
-    const dFillQty = new Decimal(fill.qty);
-    const dFillPrice = new Decimal(fill.price);
-    const makerBal = getBalance(fill.makerUserId);
-    const dMakerMarginToRelease = toDecimalOrZero(fill.makerMarginToRealase);
+    const fillQty = new Decimal(fill.qty);
+    const fillPrice = new Decimal(fill.price);
+    const makerBalance = getBalance(fill.makerUserId);
+    const makerMarginToRelease = toDecimalOrZero(fill.makerMarginToRealase);
 
-    if (makerBal && dMakerMarginToRelease.gt(0)) {
+    if (makerBalance && makerMarginToRelease.gt(0)) {
       adjustBalance(
         fill.makerUserId,
-        { lockedDelta: dMakerMarginToRelease.neg() },
+        { lockedDelta: makerMarginToRelease.neg() },
         dbEvents,
       );
     }
@@ -48,7 +48,7 @@ export function settleMatchedFills(
       takerSide,
       fill.qty,
       fill.price,
-      dLeverage.toString(),
+      leverage.toString(),
       dbEvents,
     );
 
@@ -66,7 +66,7 @@ export function settleMatchedFills(
     // Charge maker fee after fill position updates so realized PnL covers closing fees.
     const makerFeeResult = collectTradeFee(
       fill.makerUserId,
-      dFillQty.times(dFillPrice),
+      fillQty.times(fillPrice),
     );
     fill.makerFee = makerFeeResult.fee.toString();
     dbEvents.push(...makerFeeResult.events);

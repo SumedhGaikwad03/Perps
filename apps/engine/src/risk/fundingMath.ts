@@ -19,8 +19,11 @@ export function createPremiumBucket(): PremiumBucket {
 }
 
 // keep running average clamped between -5 bps and +5 bps so funding spikes stay bounded bro
-export function clampFundingRate(dRate: Decimal): Decimal {
-  return Decimal.min(Decimal.max(dRate, FUNDING_RATE_CLAMP.neg()), FUNDING_RATE_CLAMP);
+export function clampFundingRate(fundingRate: Decimal): Decimal {
+  return Decimal.min(
+    Decimal.max(fundingRate, FUNDING_RATE_CLAMP.neg()),
+    FUNDING_RATE_CLAMP,
+  );
 }
 
 // Computes (perp - mark) / mark when both inputs are strictly positive.
@@ -28,12 +31,12 @@ export function computeSpotPremium(
   perpPrice: Decimal.Value,
   markPrice: Decimal.Value,
 ): Decimal | null {
-  const dPerp = safeDecimal(perpPrice);
-  const dMark = safeDecimal(markPrice);
-  if (!dPerp || !dMark || dPerp.lte(0) || dMark.lte(0)) {
+  const perpDecimal = safeDecimal(perpPrice);
+  const markDecimal = safeDecimal(markPrice);
+  if (!perpDecimal || !markDecimal || perpDecimal.lte(0) || markDecimal.lte(0)) {
     return null;
   }
-  return dPerp.minus(dMark).div(dMark);
+  return perpDecimal.minus(markDecimal).div(markDecimal);
 }
 
 // Pushes a new sample into a bounded TWAP bucket and returns the clamped running average.
@@ -50,31 +53,31 @@ export function pushPremiumSample(
       bucket.sum = bucket.sum.minus(oldest);
     }
   }
-  const dAvg = bucket.sum.div(bucket.samples.length);
-  return clampFundingRate(dAvg);
+  const averagePremium = bucket.sum.div(bucket.samples.length);
+  return clampFundingRate(averagePremium);
 }
 
 // Positive rate charges LONGs to pay SHORTs; negative rate charges SHORTs to pay LONGs.
 export function isFundingPayer(
   posSide: "LONG" | "SHORT",
-  dPremiumRate: Decimal,
+  premiumRate: Decimal,
 ): boolean {
-  return dPremiumRate.gt(0) ? posSide === "LONG" : posSide === "SHORT";
+  return premiumRate.gt(0) ? posSide === "LONG" : posSide === "SHORT";
 }
 
 export function calculateFundingPayment(
   qty: Decimal.Value,
-  dMarkPrice: Decimal,
-  dAbsRate: Decimal,
+  markPrice: Decimal,
+  absRate: Decimal,
 ): Decimal {
-  return toDecimalOrZero(qty).mul(dMarkPrice).mul(dAbsRate);
+  return toDecimalOrZero(qty).mul(markPrice).mul(absRate);
 }
 
 // pull funding from free avail balance first, then dig into position margin, and flag bankruptcy if even that runs out
 export function computePayerFundingSplit(
-  dAvail: Decimal,
-  dCurrentMargin: Decimal,
-  dPaymentValue: Decimal,
+  availableBalance: Decimal,
+  currentMargin: Decimal,
+  paymentValue: Decimal,
 ): {
   nextAvail: Decimal;
   nextMargin: Decimal;
@@ -83,24 +86,24 @@ export function computePayerFundingSplit(
   unpaidAfterMargin: Decimal;
   isBankrupt: boolean;
 } {
-  if (dAvail.gte(dPaymentValue)) {
+  if (availableBalance.gte(paymentValue)) {
     return {
-      nextAvail: dAvail.minus(dPaymentValue),
-      nextMargin: dCurrentMargin,
+      nextAvail: availableBalance.minus(paymentValue),
+      nextMargin: currentMargin,
       marginChanged: false,
-      collectedBeforePurge: dPaymentValue,
+      collectedBeforePurge: paymentValue,
       unpaidAfterMargin: new Decimal(0),
       isBankrupt: false,
     };
   }
 
-  const dShortfall = dPaymentValue.minus(dAvail);
-  if (dCurrentMargin.gt(dShortfall)) {
+  const shortfall = paymentValue.minus(availableBalance);
+  if (currentMargin.gt(shortfall)) {
     return {
       nextAvail: new Decimal(0),
-      nextMargin: dCurrentMargin.minus(dShortfall),
+      nextMargin: currentMargin.minus(shortfall),
       marginChanged: true,
-      collectedBeforePurge: dPaymentValue,
+      collectedBeforePurge: paymentValue,
       unpaidAfterMargin: new Decimal(0),
       isBankrupt: false,
     };
@@ -110,37 +113,37 @@ export function computePayerFundingSplit(
     nextAvail: new Decimal(0),
     nextMargin: new Decimal(0),
     marginChanged: true,
-    collectedBeforePurge: dAvail.plus(dCurrentMargin),
-    unpaidAfterMargin: dShortfall.minus(dCurrentMargin),
+    collectedBeforePurge: availableBalance.plus(currentMargin),
+    unpaidAfterMargin: shortfall.minus(currentMargin),
     isBankrupt: true,
   };
 }
 
 // Reconciles bad debt against collateral reclaimed from purged resting orders.
 export function finalizeBankruptOrderRecovery(
-  dPaymentValue: Decimal,
-  dUnpaidAfterMargin: Decimal,
-  dCollectedFromOrders: Decimal,
+  paymentValue: Decimal,
+  unpaidAfterMargin: Decimal,
+  collectedFromOrders: Decimal,
 ): {
   nextAvail: Decimal;
   collected: Decimal;
   badDebt: Decimal;
 } {
-  const dRecovered = Decimal.min(dCollectedFromOrders, dUnpaidAfterMargin);
-  const dBadDebt = dUnpaidAfterMargin.minus(dRecovered);
-  const nextAvail = dCollectedFromOrders.minus(dRecovered);
-  const collected = Decimal.max(0, dPaymentValue.minus(dBadDebt));
+  const recovered = Decimal.min(collectedFromOrders, unpaidAfterMargin);
+  const badDebt = unpaidAfterMargin.minus(recovered);
+  const nextAvail = collectedFromOrders.minus(recovered);
+  const collected = Decimal.max(0, paymentValue.minus(badDebt));
 
-  return { nextAvail, collected, badDebt: dBadDebt };
+  return { nextAvail, collected, badDebt };
 }
 
 // cap total payouts to what we actually collected (plus insurance reserve) so funding stays zero-sum
 export function computeFundingPayoutScale(
-  dTotalOwed: Decimal,
-  dTotalCollected: Decimal,
+  totalOwed: Decimal,
+  totalCollected: Decimal,
 ): Decimal {
-  if (dTotalOwed.lte(0) || dTotalCollected.lte(0)) {
+  if (totalOwed.lte(0) || totalCollected.lte(0)) {
     return new Decimal(0);
   }
-  return Decimal.min(1, dTotalCollected.div(dTotalOwed));
+  return Decimal.min(1, totalCollected.div(totalOwed));
 }

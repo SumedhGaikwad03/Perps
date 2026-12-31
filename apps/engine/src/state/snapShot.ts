@@ -187,23 +187,23 @@ export async function loadEngineSnapshot(
     setPosition(posKey, pos);
   }
 
-  for (const ob of snapshot.orderbooks) {
-    const bidsMap = restoreSideLevels(ob.bids);
-    const asksMap = restoreSideLevels(ob.asks);
+  for (const snapshotBook of snapshot.orderbooks) {
+    const bidsMap = restoreSideLevels(snapshotBook.bids);
+    const asksMap = restoreSideLevels(snapshotBook.asks);
 
-    const rawLtp = String(ob.lastTradedPrice ?? "0");
+    const rawLastTradedPrice = String(snapshotBook.lastTradedPrice ?? "0");
     const book: OrderBook = {
-      marketId: ob.marketId,
-      symbol: ob.symbol,
-      baseToken: ob.baseToken,
-      tickSize: ob.tickSize,
-      stepSize: ob.stepSize,
-      lastTradedPrice: safeDecimal(rawLtp)?.toString() ?? "0",
+      marketId: snapshotBook.marketId,
+      symbol: snapshotBook.symbol,
+      baseToken: snapshotBook.baseToken,
+      tickSize: snapshotBook.tickSize,
+      stepSize: snapshotBook.stepSize,
+      lastTradedPrice: safeDecimal(rawLastTradedPrice)?.toString() ?? "0",
       bids: bidsMap,
       asks: asksMap,
     };
 
-    setOrderBook(ob.marketId, book);
+    setOrderBook(snapshotBook.marketId, book);
 
     // rebuild userOpenOrders RAM index + Redis mirror preserving status, leverage, and reduceOnly
     for (const [sideMap, orderSide] of [
@@ -212,17 +212,17 @@ export async function loadEngineSnapshot(
     ] as const) {
       for (const [price, level] of sideMap) {
         for (const order of level.orders) {
-          const dFilled = safeDecimal(order.filledQty || "0");
+          const filledQtyDecimal = safeDecimal(order.filledQty || "0");
           MirrorOpenOrder({
             orderId: order.originalOrderId,
             userId: order.userId,
-            marketId: ob.marketId,
+            marketId: snapshotBook.marketId,
             orderSide,
             orderType: "LIMIT",
             price,
             qty: order.qty,
             filledQty: order.filledQty,
-            status: dFilled?.gt(0) ? "PARTIALLY_FILLED" : "OPEN",
+            status: filledQtyDecimal?.gt(0) ? "PARTIALLY_FILLED" : "OPEN",
             leverage: order.leverage,
             reduceOnly: Boolean(order.reduceOnly),
             lockedMargin: order.lockedMargin,
@@ -230,7 +230,7 @@ export async function loadEngineSnapshot(
         }
       }
     }
-    mirrorOrderBookDepth(ob.marketId);
+    mirrorOrderBookDepth(snapshotBook.marketId);
   }
 
   await flushDirtyBalances();
