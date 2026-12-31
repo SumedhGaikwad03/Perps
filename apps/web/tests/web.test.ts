@@ -44,6 +44,7 @@ import { loadStoredSession, useAuthStore } from "../src/stores/useAuthStore";
 import { useMarketStore } from "../src/stores/useMarketStore";
 import { useUserStore } from "../src/stores/useUserStore";
 import {
+  DEFAULT_CHART_TIMEFRAME,
   formatCandleResponse,
   mergeTradeIntoCandles,
   TIMEFRAME_SECONDS,
@@ -124,6 +125,7 @@ describe("apps/web format utilities", () => {
 
 describe("apps/web candles utilities", () => {
   it("normalizes, deduplicates, and sorts historical candle responses", () => {
+    expect(DEFAULT_CHART_TIMEFRAME).toBe("15m");
     expect(TIMEFRAME_SECONDS["15m"]).toBe(900);
     const bars = formatCandleResponse([
       { time: 120, open: 100, high: 105, low: 99, close: 103, volume: 2 },

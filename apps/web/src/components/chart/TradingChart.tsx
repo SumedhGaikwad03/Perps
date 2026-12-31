@@ -11,6 +11,7 @@ import { marketService } from "../../services/api";
 import { useMarketStore } from "../../stores/useMarketStore";
 import type { CandleBar, CandleInterval } from "../../types";
 import {
+  DEFAULT_CHART_TIMEFRAME,
   formatCandleResponse,
   mergeTradeIntoCandles,
   TIMEFRAME_SECONDS,
@@ -31,7 +32,9 @@ export const TradingChart: React.FC = () => {
   const candlesRef = useRef<CandleBar[]>([]);
   const fetchSeqRef = useRef(0);
 
-  const [activeTimeframe, setActiveTimeframe] = useState<CandleInterval>("1m");
+  const [activeTimeframe, setActiveTimeframe] = useState<CandleInterval>(
+    DEFAULT_CHART_TIMEFRAME,
+  );
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [hasCandles, setHasCandles] = useState(false);
 

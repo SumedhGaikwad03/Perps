@@ -123,6 +123,7 @@ export interface CandleFetchDeps {
     sinceDate: Date,
     limit: number,
   ) => Promise<NormalizedCandle[]>;
+  queryLatestFillTime?: (marketId: string) => Promise<Date | null>;
   now?: () => number;
 }
 
@@ -176,6 +177,14 @@ const defaultCandleFetchDeps: CandleFetchDeps = {
     await redisClient.set(key, value, { EX: ttlSec });
   },
   queryCandles: queryMarketCandlesFromDb,
+  queryLatestFillTime: async (marketId) => {
+    const latest = await prisma.fill.findFirst({
+      where: { marketId },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    });
+    return latest?.createdAt ?? null;
+  },
   now: () => Date.now(),
 };
 
@@ -217,12 +226,30 @@ export async function fetchMarketCandles(
       fetchLimit,
       nowMs,
     );
-    const freshCandles = await deps.queryCandles(
+    let freshCandles = await deps.queryCandles(
       marketId,
       bucketSeconds,
       sinceDate,
       fetchLimit,
     );
+
+    // For idle/paused markets with no recent fills, re-anchor lookback to the latest fill timestamp.
+    if (freshCandles.length === 0 && deps.queryLatestFillTime) {
+      const latestFillTime = await deps.queryLatestFillTime(marketId);
+      if (latestFillTime && latestFillTime.getTime() < sinceDate.getTime()) {
+        const anchoredSince = computeCandleLookbackStart(
+          bucketSeconds,
+          fetchLimit,
+          latestFillTime.getTime(),
+        );
+        freshCandles = await deps.queryCandles(
+          marketId,
+          bucketSeconds,
+          anchoredSince,
+          fetchLimit,
+        );
+      }
+    }
 
     try {
       await deps.writeCache(

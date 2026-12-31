@@ -4,6 +4,8 @@ import type { CandleBar, CandleInterval } from "../types";
 export const TIMEFRAME_SECONDS: Record<CandleInterval, number> =
   CANDLE_INTERVAL_SECONDS;
 
+export const DEFAULT_CHART_TIMEFRAME: CandleInterval = "15m";
+
 // normalizes backend candle payload into ascending finite OHLCV bars safe for Lightweight Charts
 export function formatCandleResponse(raw: unknown): CandleBar[] {
   if (!Array.isArray(raw)) return [];

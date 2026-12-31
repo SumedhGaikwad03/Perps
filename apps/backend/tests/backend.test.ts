@@ -1094,4 +1094,48 @@ describe("backend boundary safety & error mapping", () => {
     });
     expect(secondQueryCalls).toBe(1);
   });
+
+  it("anchors candle lookback to latest fill when a paused market has no fills inside recent window", async () => {
+    const fixedNow = 1_700_800_000_000;
+    const latestFill = new Date(1_700_000_000_000);
+    const anchoredSince = computeCandleLookbackStart(
+      60,
+      CANDLE_CACHE_MAX_LIMIT,
+      latestFill.getTime(),
+    );
+    const historicalBars = [
+      { time: 1_699_999_980, open: 90, high: 92, low: 89, close: 91, volume: 4 },
+    ];
+    const seenSinceMs: number[] = [];
+
+    const bars = await fetchMarketCandles("mkt-idle", 60, 300, {
+      readCache: async () => null,
+      writeCache: async () => {},
+      now: () => fixedNow,
+      queryLatestFillTime: async () => latestFill,
+      queryCandles: async (_marketId, _bucket, sinceDate) => {
+        seenSinceMs.push(sinceDate.getTime());
+        return seenSinceMs.length === 1 ? [] : historicalBars;
+      },
+    });
+
+    expect(seenSinceMs).toHaveLength(2);
+    expect(seenSinceMs[1]).toBe(anchoredSince.getTime());
+    expect(bars).toEqual(historicalBars);
+
+    // Brand-new markets with zero fills must stop after checking latest fill without looping
+    let emptyQueries = 0;
+    const emptyBars = await fetchMarketCandles("mkt-empty", 60, 300, {
+      readCache: async () => null,
+      writeCache: async () => {},
+      now: () => fixedNow,
+      queryLatestFillTime: async () => null,
+      queryCandles: async () => {
+        emptyQueries += 1;
+        return [];
+      },
+    });
+    expect(emptyQueries).toBe(1);
+    expect(emptyBars).toEqual([]);
+  });
 });
