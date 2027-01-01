@@ -22,43 +22,14 @@ An event-driven **perpetual futures exchange** built with **TypeScript**, **Bun*
 
 ```mermaid
 flowchart LR
-    subgraph Edge ["Client & Edge"]
-        UI["Web Terminal UI (React 19 + Lightweight Charts)"]
-        EdgeProxy["Cloudflare + Caddy Reverse Proxy"]
-    end
-
-    subgraph Gateways ["Stateless Gateways"]
-        API["REST API (Express 5 :3000)"]
-        WS["WebSocket Gateway (Bun :3001)"]
-    end
-
-    subgraph Redis ["Redis 7 Event Bus & Mirrors"]
-        Streams["Streams: engine | db-events"]
-        PubSub["Pub/Sub: pub:depth | pub:trades | pub:markPrice | pub:user | pub:backend"]
-        Cache["Hashes & Recovery: market:* | user:* | cache:candles:* | engine:snapshot:latest"]
-    end
-
-    subgraph Workers ["Core Daemons & Storage"]
-        Engine["Matching & Risk Engine (Single-Writer CLOB)"]
-        DBWorker["DB Events Worker (Transactional Batcher)"]
-        Bots["Market-Maker & Taker Bots"]
-        Postgres[("PostgreSQL 16 (Prisma 7)")]
-        Binance["Binance Spot Ticker Stream"]
-    end
-
-    UI -->|HTTPS / WSS| EdgeProxy
-    EdgeProxy -->|/api/*| API
-    EdgeProxy -->|/ws| WS
-
-    API <-->|XADD engine + pub:backend RPC| Redis
-    API -->|Candles / History / Markets| Postgres
-    Engine -->|XREADGROUP engine + MULTI/EXEC| Redis
-    Binance -->|Live Mark Ticks| Engine
-    WS <--|pSubscribe pub:*| Redis
-    DBWorker -->|XREADGROUP db-events| Redis
-    DBWorker -->|Coalesced $transaction| Postgres
-    Bots -->|REST Orders| API
-    Bots <-->|Live Feeds| WS
+    UI["React Terminal"] -->|HTTPS| API["REST API"]
+    UI <-->|WSS| WS["WS Gateway"]
+    API <-->|Stream & Cache| Redis[("Redis 7")]
+    Redis -->|Pub/Sub| WS
+    Engine["Matching Engine"] <-->|Streams & Hashes| Redis
+    Binance["Binance Stream"] -->|Mark Ticks| Engine
+    Redis -->|db-events| DB["DB Worker"]
+    DB -->|Transactions| PG[("PostgreSQL 16")]
 ```
 
 ---
@@ -69,26 +40,17 @@ How `apps/backend` gives callers immediate HTTP responses while keeping `apps/en
 
 ```mermaid
 sequenceDiagram
-    actor Trader as Trader UI
-    participant API as REST API
-    participant Redis as Redis 7
+    actor Trader
+    participant API as Backend API
+    participant Redis
     participant Engine as Matching Engine
-    participant WS as WebSocket Gateway
-    participant DB as DB Events Worker
-    participant PG as PostgreSQL 16
 
-    Trader->>API: POST /api/v1/order (JWT + Rate Limit)
-    API->>Redis: XADD engine (loopbackId, CREATE_ORDER)
-    Engine->>Redis: XREADGROUP engine (inside withEngineLock)
-    Note over Engine: Validate tick/step/margin, STP, FIFO match, update RAM
-    Engine->>Redis: MULTI/EXEC (XADD db-events + user balances)
-    Engine->>Redis: PUBLISH pub:backend, pub:trades, pub:user
-    Redis-->>API: Resolve loopbackId
-    API-->>Trader: HTTP 200 (orderId, status, fills)
-    Redis-->>WS: Broadcast depth, trade tape & USER_SNAPSHOT
-    WS-->>Trader: Real-time UI stream updates
-    DB->>Redis: XREADGROUP db-events
-    DB->>PG: Coalesced $transaction (Fills, Orders, Positions)
+    Trader->>API: POST /api/v1/order
+    API->>Redis: XADD engine (loopbackId)
+    Engine->>Redis: Execute inside withEngineLock
+    Engine->>Redis: Commit db-events & Pub/Sub updates
+    Redis-->>API: Reply on pub:backend
+    API-->>Trader: HTTP 200 (orderId, fills)
 ```
 
 ---
