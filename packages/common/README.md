@@ -18,7 +18,8 @@ Prefer narrow subpaths over the root barrel so browser UI (`apps/web`), HTTP API
 | `common/demo` | `demo.ts` | `DEMO_*`, `isDemoUsername`, `PurgeDemoUserCommand`, `DemoUserPurgedPayload` |
 | `common/engine` | `engine.ts` | `toEngine` (`ON_RAMP`, `OFF_RAMP`, `CREATE_ORDER`, `CANCEL_ORDER`, `EXIT_POSITION`, `CREATE_MARKET`, `MARK_PRICE_UPDATE`, `FUNDING_SAMPLE`, `SETTLE_FUNDING`, `PURGE_DEMO_USER`), `EngineResponseStatus`, `EngineResponsePayload` |
 | `common/db-events` | `db-events.ts` | `DbEventPayloadMap`, `dbEvent`, `DbEventMessage` (`TRADE_EXECUTED`, `ORDER_ACCEPTED`, `ORDER_CANCELLED`, `POSITION_UPDATED`, `WALLET_UPDATE`, `POSITION_LIQUIDATED`, `POSITION_BANKRUPT`, `DEMO_USER_PURGED`) |
-| `common/redis` | `redis.ts` | `REDIS_HASH_DATA_FIELD`, `MARKET_PUBSUB_PATTERNS`, `USER_PUBSUB_PATTERN`, `redisPubChannels`, `redisHashKeys` |
+| `common/redis` | `redis.ts` | `REDIS_HASH_DATA_FIELD`, `MARKET_PUBSUB_PATTERNS`, `USER_PUBSUB_PATTERN`, `redisStreams`, `redisPubChannels`, `redisHashKeys` |
+| `common/env` | `env.ts` | `DEFAULT_REDIS_URL`, `getRequiredEnv`, `getJwtSecret`, `getRedisUrl` *(server-only; never import into browser bundles)* |
 | `common/ws` | `ws-protocol.ts` | `MARKET_FEED_PREFIXES`, `wsChannels`, `WsClientMessage`, `WsServerMessage`, `DepthSnapshotPayload`, `TradeTapePayload`, `MarkPricePayload`, `UserSnapshotPayload`, type guards |
 | `common/rate-limit` | `rateLimit.ts` | `MM_USER_ID`, `TAKER_USER_ID`, `EXEMPT_BOT_USER_IDS`, `isExemptBotUser`, `isRateLimitEnabled`, `normalizeIp`, `stepTokenBucket` |
 | `common` | `index.ts` | Thin root barrel re-exporting all modules above for convenience |

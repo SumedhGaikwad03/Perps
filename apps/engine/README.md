@@ -1,22 +1,22 @@
 # Matching Engine (`apps/engine`)
 
-The **Matching Engine** is the high-performance in-memory core of the Perps Trading Platform. It processes incoming trading commands sequentially from Redis Streams, matches orders, calculates margin and leverage, conducts liquidations, and settles funding.
+The **Matching Engine** is the deterministic single-writer in-memory core of the Perps Trading Platform. It processes trading commands, market price ticks, and funding events sequentially from the `engine` Redis Stream inside `withEngineLock`.
 
-For detailed algorithms and formulas, see [apps/engine Documentation](file:///c:/Users/777su/Desktop/Perps_Project/Perps/docs/applications/MATCHING_ENGINE.md) and [Trading Lifecycle](file:///c:/Users/777su/Desktop/Perps_Project/Perps/docs/trading/TRADING_LIFECYCLE.md).
+For detailed algorithms and formulas, see [apps/engine Documentation](../../docs/applications/MATCHING_ENGINE.md) and [Trading Lifecycle](../../docs/trading/TRADING_LIFECYCLE.md).
 
 ---
 
 ## Key Features
 
-* **Deterministic In-Memory Orderbook**: Custom price-time priority (FIFO) orderbook using nested Maps and arrays.
-* **Stream-Based Ingestion**: Consumes from Redis stream `engine` with consumer group `engine-consumer-group`.
-* **Zero-Lag State Mirroring**: Immediately writes updated L2 depth ladders, balances, open orders, and positions to Redis Hashes and Pub/Sub topics.
-* **Risk Engine**:
-  - Validates initial margin: $\text{Margin} = (\text{Qty} \times \text{Price}) / \text{Leverage}$.
-  - Continuous 1-second liquidation sweeper: Liquidates positions when $\text{Equity} \le \text{MMR}$ ($\text{DefaultMrr} = 0.025$).
-  - Continuous 1-hour funding rate settlements anchored to spot mark prices.
-* **Oracle Integration**: Persistent WebSocket feed from Binance futures (`btcusdt`, `ethusdt`, `solusdt`).
-* **Startup Hydration**: Restores all active markets, wallets, positions, and open resting orders from PostgreSQL before opening stream processing.
+* **Deterministic In-Memory CLOB**: Price-time priority (FIFO) `OrderBook` keyed by `marketId`, using canonicalized decimal price keys and `decimal.js` arithmetic with Cancel-Maker Self-Trade Prevention.
+* **Single-Stream Execution (`engine`)**: Consumes external commands and internally enqueued Binance ticks / funding timers in one ordered stream under `engine-consumer-group`.
+* **Hybrid Crash Recovery**: Restores RAM and TWAP risk state from `engine:snapshot:latest`, replays committed un-snapshotted entries silently before draining pending (`PEL`) entries, and falls back to PostgreSQL (`bootstrapEngine()`) on cold start.
+* **Risk Engine & Funding**:
+  - Enforces initial margin (`(qty * price) / leverage`, up to `MAX_LEVERAGE = 20`) and exact multi-level sweep estimation for `MARKET` orders.
+  - Sweeps liquidations deterministically inside `MARK_PRICE_UPDATE` and `SETTLE_FUNDING` turns when `equity <= qty * markPrice * 0.025`, closing via reverse `IOC` orders and Auto-Deleveraging (ADL) fallback.
+  - Samples `(perp - mark) / mark` every `10s` for bounded TWAP funding and settles every UTC hour.
+* **Binance Market Price Oracle**: Persistent WebSocket stream (`wss://stream.binance.com:9443/stream`) for configured base tokens (`btcusdt`, `ethusdt`, `solusdt`).
+* **Atomic State Mirroring**: Commits `"db-events"` entries and dirty user balance hashes together via `multi().exec()`, alongside debounced depth snapshots and instant `pub:user:*` / `pub:trades:*` broadcasts.
 
 ---
 
@@ -26,12 +26,11 @@ For detailed algorithms and formulas, see [apps/engine Documentation](file:///c:
 # Install dependencies
 bun install
 
-# Run matching engine daemon
-bun run index.ts
+# Run matching engine daemon loading monorepo root .env
+bun run start
 
-# Type check & tests
+# Type check, lint & unit tests
 bun run typecheck
-bun run check-types
 bun run lint
 bun test
 ```

@@ -1,15 +1,15 @@
 # Integration Test Suite (`apps/tests`)
 
-The **Integration Test Suite** is an end-to-end integration and system verification harness built with Bun's native test runner (`bun:test`).
+The **Integration Test Suite** is a full-stack end-to-end integration and system verification harness built with Bun's native test runner (`bun:test`).
 
-For the complete inventory of test suites, see [Testing Documentation](file:///c:/Users/777su/Desktop/Perps_Project/Perps/docs/applications/TESTING.md).
+For the complete inventory of test suites, see [Testing Documentation](../../docs/applications/TESTING.md).
 
 ---
 
 ## Key Features
 
-* **3,275 Lines of Integration Tests**: 24 distinct test suites evaluating every aspect of the trading system.
-* **Full Stack Verification**: Dispatches real HTTP requests to the REST backend and directly queries PostgreSQL via Prisma to verify asynchronous persistence.
+* **Multi-Suite End-to-End Harness (`index.test.ts`)**: Exercises live trading workflows across the complete stack.
+* **Full Stack Verification**: Dispatches real HTTP requests and WebSocket frames while querying PostgreSQL and Redis directly to verify asynchronous persistence and state mirroring.
 * **Coverage Scope**:
   1. Authentication & JWT validation
   2. Protected admin market creation
@@ -25,7 +25,7 @@ For the complete inventory of test suites, see [Testing Documentation](file:///c
 
 ## Running Tests
 
-Ensure all platform services (`apps/backend`, `apps/engine`, `apps/ws`, `apps/db-events`, PostgreSQL, Redis) are running before executing tests:
+Ensure all platform services (`apps/backend`, `apps/engine`, `apps/ws`, `apps/db-events`, PostgreSQL, Redis) and root `.env` variables are running before executing integration tests:
 
 ```bash
 # Run all integration tests
@@ -33,4 +33,7 @@ bun test index.test.ts
 
 # Run specific suite by pattern
 bun test index.test.ts -t "Authentication"
+
+# Typecheck test files
+bun run typecheck
 ```
