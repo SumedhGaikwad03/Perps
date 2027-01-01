@@ -1,153 +1,119 @@
 # Perps Trading Platform
 
-A high-performance, event-driven perpetual futures exchange built with **TypeScript**, **Bun**, **Turborepo**, **Express**, **Redis Streams**, **PostgreSQL** ([Prisma ORM](https://www.prisma.io)), and **React** (Vite + Tailwind CSS).
+An event-driven **perpetual futures exchange** built with **TypeScript**, **Bun**, **Turborepo**, **Express 5**, **Redis 7** (Streams, Pub/Sub, Hash Mirrors), **PostgreSQL 16** (Prisma 7), and **React 19** (Vite + TradingView Lightweight Charts).
 
-For complete technical and architectural documentation, refer to the [docs/](docs/README.md) directory.
+> **Live Production Terminal:** [https://packbag.sumedhgaikwad.com](https://packbag.sumedhgaikwad.com)
+> Click **"Demo Mode"** in the terminal to spin up an instant disposable session (`POST /api/v1/demo-login`) pre-funded with `$25,000` paper USDC collateral — no signup required.
 
 ---
 
-## Architecture Overview
+## Core Engineering Highlights
 
-```text
-                      ┌───────────────────────┐
-                      │    Web Terminal UI    │
-                      │       (apps/web)      │
-                      └───────────┬───────────┘
-                                  │ HTTP / WS
-            ┌─────────────────────┴─────────────────────┐
-            ▼                                           ▼
-┌───────────────────────┐                   ┌───────────────────────┐
-│     REST Gateway      │                   │   WebSocket Gateway   │
-│     (apps/backend)    │                   │       (apps/ws)       │
-└───────────┬───────────┘                   └───────────▲───────────┘
-            │ xAdd 'engine'                             │ Pub/Sub & Hashes
-            ▼                                           │
-┌───────────────────────────────────────────────────────┴───────────┐
-│                           Redis 7 Server                          │
-│   Streams:  engine | db-events                                    │
-│   Hashes:   market:*:depth | market:*:markPrice | market:markPrices│
-│             user:*:balances | user:*:positions | user:*:open_orders│
-│   Cache & Recovery: cache:candles:* | engine:snapshot:latest      │
-│   Pub/Sub:  pub:depth:* | pub:trades:* | pub:markPrice:*          │
-│             pub:user:* | pub:backend:<instanceId>                 │
-└───────────▲───────────────────────────────────────────▲───────────┘
-            │ xReadGroup                                │ xAdd
-            ▼                                           │
-┌───────────────────────┐                   ┌───────────┴───────────┐
-│    Matching Engine    │                   │   DB Events Worker    │
-│     (apps/engine)     │                   │    (apps/db-events)   │
-└───────────▲───────────┘                   └───────────┬───────────┘
-            │ Mark Prices                               │ Prisma Transactions
-            │                                           ▼
-┌───────────┴───────────┐                   ┌───────────────────────┐
-│ Binance Market Stream │                   │  PostgreSQL Database  │
-└───────────────────────┘                   └───────────────────────┘
+* **Single-Writer In-Memory CLOB (`apps/engine`):** Matches limit (`GTC`, `FOK`, `IOC`) and market orders in price-time priority (`FIFO`) inside `withEngineLock`, using binary-search sorted price levels, Cancel-Maker Self-Trade Prevention (STP), and multi-level sweep margin estimation.
+* **Fixed-Precision Financial Math:** Uses `decimal.js` across order validation, PnL, liquidations, funding, and 24h metrics, with canonical decimal `string` serialization across REST, WebSockets, Redis, and PostgreSQL to eliminate IEEE-754 float drift.
+* **Risk Engine, Liquidations, ADL & Funding:** Executes stream-sequenced liquidation sweeps on mark-price and funding turns (`equity <= qty * markPrice * 0.025`), routing bankruptcy closes through reverse `IOC` orders + profitable-counterparty Auto-Deleveraging (ADL), backed by 10s TWAP sampling (`±5 bps` clamp) and hourly zero-sum funding settlements.
+* **Crash-Safe Hybrid State Recovery:** Snapshots RAM orderbooks, balances, positions, and TWAP buckets to `engine:snapshot:latest`, silently replays committed un-snapshotted `engine` stream entries on reboot before draining pending (`PEL`) entries, and falls back to PostgreSQL hydration (`bootstrapEngine()`) on cold start.
+* **Low-Latency Reads, Caching & Backpressure (`apps/backend`, `apps/ws`, `apps/db-events`):** Routes writes via per-instance Redis Pub/Sub loopback (`503` overload shedding / `504` timeouts), protects routes with bounded token-bucket & fixed-window rate limits, caches time-bounded OHLCV SQL queries in Redis (`15s` TTL with stampede coalescing), and persists Postgres batches asynchronously with idempotent `Fill` IDs and poison-pill isolation.
+* **Automated CI/CD & Production Infrastructure:** GitHub Actions ([`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)) runs workspace typechecks, Biome linting, Vite bundle builds, and unit tests before deploying over SSH to AWS EC2 running Caddy (trusted Cloudflare proxy headers), PM2 workers, and Dockerized PostgreSQL + Redis.
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    subgraph Edge ["Client & Edge"]
+        UI["Web Terminal UI (React 19 + Lightweight Charts)"]
+        EdgeProxy["Cloudflare + Caddy Reverse Proxy"]
+    end
+
+    subgraph Gateways ["Stateless Gateways"]
+        API["REST API (Express 5 :3000)"]
+        WS["WebSocket Gateway (Bun :3001)"]
+    end
+
+    subgraph Redis ["Redis 7 Event Bus & Mirrors"]
+        Streams["Streams: engine | db-events"]
+        PubSub["Pub/Sub: pub:depth | pub:trades | pub:markPrice | pub:user | pub:backend"]
+        Cache["Hashes & Recovery: market:* | user:* | cache:candles:* | engine:snapshot:latest"]
+    end
+
+    subgraph Workers ["Core Daemons & Storage"]
+        Engine["Matching & Risk Engine (Single-Writer CLOB)"]
+        DBWorker["DB Events Worker (Transactional Batcher)"]
+        Bots["Market-Maker & Taker Bots"]
+        Postgres[("PostgreSQL 16 (Prisma 7)")]
+        Binance["Binance Spot Ticker Stream"]
+    end
+
+    UI -->|HTTPS / WSS| EdgeProxy
+    EdgeProxy -->|/api/*| API
+    EdgeProxy -->|/ws| WS
+
+    API <-->|XADD engine + pub:backend RPC| Redis
+    API -->|Candles / History / Markets| Postgres
+    Engine -->|XREADGROUP engine + MULTI/EXEC| Redis
+    Binance -->|Live Mark Ticks| Engine
+    WS <--|pSubscribe pub:*| Redis
+    DBWorker -->|XREADGROUP db-events| Redis
+    DBWorker -->|Coalesced $transaction| Postgres
+    Bots -->|REST Orders| API
+    Bots <-->|Live Feeds| WS
 ```
 
 ---
 
-## Applications & Packages
+## Order Lifecycle: Synchronous HTTP over an Async Stream
 
-### Applications (`apps/`)
-* **[apps/backend](apps/backend/README.md)**: Express 5 REST gateway providing JWT auth, 1-click Demo Mode (`POST /api/v1/demo-login`), order routing via per-instance Redis Pub/Sub loopback with overload shedding (`503`/`504`), token-bucket & fixed-window rate limiting, and Redis-cached OHLCV candle queries.
-* **[apps/engine](apps/engine/README.md)**: Single-writer in-memory L2 CLOB (`withEngineLock`), `decimal.js` fixed-precision risk & margin engine, Cancel-Maker Self-Trade Prevention, stream-sequenced liquidations + Auto-Deleveraging (ADL) fallback, 10s TWAP / hourly UTC funding settlements, Binance market price oracle, and hybrid crash recovery (`engine:snapshot:latest` + prefix replay + Postgres fallback).
-* **[apps/ws](apps/ws/README.md)**: Stateless Bun WebSocket gateway bridging Redis Pub/Sub feeds (`depth`, `trades`, `markPrice`, `user`) to browsers with per-IP socket limits and message throttling.
-* **[apps/db-events](apps/db-events/README.md)**: Transactional Redis Stream consumer worker coalescing balance/position snapshots and persisting idempotent fills, orders, and positions to PostgreSQL.
-* **[apps/web](apps/web/README.md)**: Vite + React 19 trading terminal with lazy-loaded views (`/live`, `/markets`, `/portfolio`), TradingView Lightweight Charts (default `15m` candles), 1-click paper trading demo login, real-time portfolio risk metrics, and L2 orderbook ladders.
-* **[apps/bots](apps/bots/README.md)**: Automated market-maker and retail taker liquidity bots subscribed to `apps/ws` mark-price and private fill feeds.
-* **[apps/tests](apps/tests/README.md)**: End-to-end integration test harness executing multi-party trading simulations against live services.
+How `apps/backend` gives callers immediate HTTP responses while keeping `apps/engine` strictly single-threaded and deterministic:
 
-### Shared Packages (`packages/`)
-* **[packages/common](packages/common/README.md)**: Shared domain constants, `Decimal` helpers, rate-limit primitives, Redis/WS channel contracts, and stream/event payloads (`common/*` subpaths).
-* **[packages/db](packages/db/README.md)**: PostgreSQL Prisma 7 schema, lazy client initialization (`requireDb()`), and `@prisma/adapter-pg` connection adapter.
-* **[packages/typescript-config](packages/typescript-config/package.json)**: Shared Bun `tsconfig` preset (`@repo/typescript-config/bun.json`).
+```mermaid
+sequenceDiagram
+    actor Trader as Trader UI
+    participant API as REST API
+    participant Redis as Redis 7
+    participant Engine as Matching Engine
+    participant WS as WebSocket Gateway
+    participant DB as DB Events Worker
+    participant PG as PostgreSQL 16
 
----
-
-## Quick Start
-
-### 1. Prerequisites
-* [Bun v1.4.3+](https://bun.com)
-* Docker & Docker Compose (runs PostgreSQL 16 and Redis 7 via [`deploy/docker-compose.infra.yml`](deploy/docker-compose.infra.yml))
-
-### 2. Environment & Infrastructure Setup
-```bash
-# 1. Create root .env from the template and review POSTGRES_PORT / secrets
-cp .env.example .env
-
-# 2. Start PostgreSQL 16 (:5432 default, or POSTGRES_PORT from .env) and Redis 7 (:6379)
-docker compose --env-file .env -f deploy/docker-compose.infra.yml up -d --wait
-```
-*(Note: [`scripts/start-all.ts`](scripts/start-all.ts) checks Redis on `:6379` and Postgres on `:5435` if you configure a non-default local Docker port.)*
-
-### 3. Install Dependencies & Sync Schema
-```bash
-# Install workspace dependencies
-bun install
-
-# Generate Prisma client and push schema to PostgreSQL
-bun run --cwd packages/db db:generate
-bun run --cwd packages/db db:push
-
-# Optionally seed local bot accounts
-bun run --cwd apps/bots seed
-```
-
-### 4. Launching Services
-Start the full stack together with [`scripts/start-all.ts`](scripts/start-all.ts):
-```bash
-# Single terminal runner (supports --verbose or --no-bots)
-bun run start
-
-# Or open each service in its own Windows Terminal tab
-bun run start:tabs
-```
-
-Or run services individually (using each workspace's `start` script so root `.env` is loaded via `--env-file=../../.env`):
-```bash
-bun run --cwd apps/engine start
-bun run --cwd apps/db-events start
-bun run --cwd apps/backend start
-bun run --cwd apps/ws start
-bun run --cwd apps/web dev
-bun run --cwd apps/bots start
+    Trader->>API: POST /api/v1/order (JWT + Rate Limit)
+    API->>Redis: XADD engine (loopbackId, CREATE_ORDER)
+    Engine->>Redis: XREADGROUP engine (inside withEngineLock)
+    Note over Engine: Validate tick/step/margin, STP, FIFO match, update RAM
+    Engine->>Redis: MULTI/EXEC (XADD db-events + user balances)
+    Engine->>Redis: PUBLISH pub:backend, pub:trades, pub:user
+    Redis-->>API: Resolve loopbackId
+    API-->>Trader: HTTP 200 (orderId, status, fills)
+    Redis-->>WS: Broadcast depth, trade tape & USER_SNAPSHOT
+    WS-->>Trader: Real-time UI stream updates
+    DB->>Redis: XREADGROUP db-events
+    DB->>PG: Coalesced $transaction (Fills, Orders, Positions)
 ```
 
 ---
 
-## Monorepo Commands
+## Monorepo Components
 
-* **Start all services:** `bun run start` (`scripts/start-all.ts`)
-* **Build frontend bundle:** `bun run build`
-* **Typecheck all workspaces:** `bun run check-types`
-* **Lint all workspaces:** `bun run lint`
-* **Format code:** `bun run format`
-* **Run offline unit test suites:**
-  ```bash
-  bun test --cwd apps/backend
-  bun test --cwd apps/engine
-  bun test --cwd apps/db-events
-  bun test --cwd apps/ws
-  bun test --cwd apps/bots
-  bun test --cwd apps/web
-  ```
+| Module | Role | Spec |
+| :--- | :--- | :--- |
+| **`apps/engine`** | In-memory CLOB, risk/liquidation engine, ADL, TWAP funding, Binance oracle, crash recovery | [README](apps/engine/README.md) |
+| **`apps/backend`** | Express 5 REST gateway, auth/demo accounts, Redis loopback RPC, rate limiting, cached OHLCV candles | [README](apps/backend/README.md) |
+| **`apps/ws`** | Stateless Bun WebSocket fan-out bridging Redis Pub/Sub topics to browsers & bots | [README](apps/ws/README.md) |
+| **`apps/db-events`** | Transactional Redis Stream worker coalescing wallet/position snapshots and idempotent fills | [README](apps/db-events/README.md) |
+| **`apps/web`** | React 19 trading terminal (`/live`, lazy-loaded `/markets` & `/portfolio`, Lightweight Charts) | [README](apps/web/README.md) |
+| **`apps/bots`** | Multi-level market-maker and taker bots maintaining live orderbook depth | [README](apps/bots/README.md) |
+| **`apps/tests`** | End-to-end integration harness validating multi-party trading, WS, and Postgres state | [README](apps/tests/README.md) |
+| **`packages/common`** | Shared `Decimal` math helpers, rate-limit primitives, WS/Redis contracts, engine/DB payloads | [README](packages/common/README.md) |
+| **`packages/db`** | Prisma 7 schema (`User`, `Market`, `Wallet`, `Position`, `Order`, `Fill`) and `@prisma/adapter-pg` client | [README](packages/db/README.md) |
+| **`deploy/`** | Production [`deploy.sh`](deploy/deploy.sh), [`Caddyfile`](deploy/Caddyfile), PM2 configs, Docker Postgres/Redis | [`deploy.sh`](deploy/deploy.sh) |
 
 ---
 
-## Production Deployment & CI/CD
+## Architecture Documentation
 
-* **CI/CD ([`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)):** Runs monorepo typecheck, Biome lint, Vite build, and all 6 workspace unit test suites on push/PR to `main`, then deploys over SSH on `main` pushes.
-* **Single-VM Stack ([`deploy/`](deploy/deploy.sh)):** Provisions Postgres 16 + Redis 7 via Docker Compose, builds `apps/web`, manages Bun workers with PM2 ([`ecosystem.config.cjs`](deploy/ecosystem.config.cjs), [`ecosystem.bots.config.cjs`](deploy/ecosystem.bots.config.cjs)), and serves traffic behind Caddy + Cloudflare edge proxies ([`Caddyfile`](deploy/Caddyfile)).
-
----
-
-## Detailed Documentation Directory
-
-For guides, schemas, and specifications, explore [docs/](docs/README.md):
-* [Architecture & Request Lifecycle](docs/architecture/SYSTEM_OVERVIEW.md)
-* [REST API Reference](docs/api/REST_API_REFERENCE.md)
-* [WebSocket Protocol](docs/api/WEBSOCKET_API.md)
-* [Trading Lifecycle & Risk Engine](docs/trading/TRADING_LIFECYCLE.md)
-* [Redis Topology & Events](docs/infrastructure/REDIS_ARCHITECTURE.md)
-* [Database Schema & Models](docs/infrastructure/DATABASE_SCHEMA.md)
-* [Local Setup & Deployment](docs/development/SETUP.md)
+For API payloads, risk math formulas, and state diagrams, see [`docs/`](docs/README.md):
+* [System Overview](docs/architecture/SYSTEM_OVERVIEW.md) · [Application Flow](docs/architecture/APPLICATION_FLOW.md)
+* [Trading Lifecycle](docs/trading/TRADING_LIFECYCLE.md) · [Risk Engine](docs/trading/RISK_ENGINE.md) · [Matching Engine](docs/trading/MATCHING_ENGINE.md)
+* [REST API Reference](docs/api/REST_API_REFERENCE.md) · [WebSocket Protocol](docs/api/WEBSOCKET_API.md)
+* [Redis Topology](docs/infrastructure/REDIS_ARCHITECTURE.md) · [Database Schema](docs/infrastructure/DATABASE_SCHEMA.md) · [VM Deployment](docs/infrastructure/VM_DEPLOYMENT.md)
